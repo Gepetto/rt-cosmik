@@ -4,8 +4,9 @@ Settings name a model generically; which file is actually loaded can depend on
 the runtime setup. The detector is the case in point: TensorRT engines are
 exported non-dynamic, so an engine only accepts the exact batch size it was
 built for. ``scripts/bash/fetch_models.sh`` builds one engine per supported
-camera count, named ``<stem>_b<N><suffix>``, and this module picks the one
-matching the cameras in use.
+camera count, named ``<stem>_b<N><suffix>`` (``<stem>_b<N>_<imgsz><suffix>`` for an
+input size other than 640), and this module picks the one matching the cameras
+in use.
 
 Kept next to config_loader rather than under nlf/ because it resolves detector
 weights, not NLF weights, and is used by the pipeline as well.
@@ -17,10 +18,14 @@ from pathlib import Path
 LOGGER = logging.getLogger(__name__)
 
 
-def engine_path_for(base_path, num_cameras):
+DEFAULT_IMGSZ = 640
+
+
+def engine_path_for(base_path, num_cameras, imgsz=DEFAULT_IMGSZ):
     """Return the per-camera-count engine path derived from a base path."""
     base = Path(base_path)
-    return base.with_name(f"{base.stem}_b{num_cameras}{base.suffix}")
+    size = "" if int(imgsz) == DEFAULT_IMGSZ else f"_{int(imgsz)}"
+    return base.with_name(f"{base.stem}_b{num_cameras}{size}{base.suffix}")
 
 
 def engine_batch_size(engine_path):
@@ -30,6 +35,15 @@ def engine_batch_size(engine_path):
         return None
     try:
         return int(meta_path.read_text().strip().split(",")[0])
+    except (OSError, ValueError, IndexError):
+        return None
+
+
+def engine_imgsz(engine_path):
+    """Read the input size an engine was built for, or None if unrecorded."""
+    meta_path = Path(f"{engine_path}.meta")
+    try:
+        return int(meta_path.read_text().strip().split(",")[1])
     except (OSError, ValueError, IndexError):
         return None
 
@@ -47,9 +61,9 @@ def available_camera_counts(base_path):
     return sorted(counts)
 
 
-def resolve_detector_engine(base_path, num_cameras):
+def resolve_detector_engine(base_path, num_cameras, imgsz=DEFAULT_IMGSZ):
     """
-    Pick the detector engine built for ``num_cameras``.
+    Pick the detector engine built for ``num_cameras`` at input size ``imgsz``.
 
     Falls back to ``base_path`` when no per-count engine exists, so an install
     predating the per-count layout keeps working as long as its single engine
@@ -58,7 +72,7 @@ def resolve_detector_engine(base_path, num_cameras):
     Raises:
         FileNotFoundError: no engine matches and the fallback is unusable.
     """
-    candidate = engine_path_for(base_path, num_cameras)
+    candidate = engine_path_for(base_path, num_cameras, imgsz)
     if candidate.is_file():
         recorded = engine_batch_size(candidate)
         if recorded not in (None, num_cameras):
@@ -66,11 +80,16 @@ def resolve_detector_engine(base_path, num_cameras):
                 f"{candidate} is named for {num_cameras} camera(s) but records batch={recorded}. "
                 f"Rebuild it with: BATCHES={num_cameras} bash scripts/bash/fetch_models.sh"
             )
+        size = engine_imgsz(candidate)
+        if size not in (None, int(imgsz)):
+            raise RuntimeError(
+                f"{candidate} is named for input size {imgsz} but records {size}. "
+                f"Rebuild it with: BATCHES={num_cameras} bash scripts/bash/fetch_models.sh")
         LOGGER.info("Using detector engine for %d camera(s): %s", num_cameras, candidate)
         return str(candidate)
 
     base = Path(base_path)
-    if base.is_file():
+    if int(imgsz) == DEFAULT_IMGSZ and base.is_file():
         recorded = engine_batch_size(base)
         if recorded in (None, num_cameras):
             LOGGER.info("Using detector engine %s for %d camera(s)", base, num_cameras)
@@ -83,7 +102,7 @@ def resolve_detector_engine(base_path, num_cameras):
     raise FileNotFoundError(
         f"No '{model}' detector engine for {num_cameras} camera(s) ({hint}).\n"
         f"Build one with: YOLO_MODELS={model} BATCHES={num_cameras} "
-        f"bash scripts/bash/fetch_models.sh\n"
+        f"bash scripts/bash/fetch_models.sh (yolo_imgsz = {imgsz} in settings.py)\n"
         f"(the detector is chosen by settings.yolo_model)"
     )
 
@@ -120,17 +139,30 @@ def tiled_detector_engine(base_path, imgsz):
         f"No detector engine for tiled detection at {size} ({candidates[0][0]}).\n{rebuild}")
 
 
+DETECTION_MODES = ("per_view", "per_view_gpu", "tiled")
+
+
+def tracking_arguments(settings):
+    """How often the detector runs, and the box made from the keypoints in between."""
+    return {"detection_interval": int(getattr(settings, "detection_interval", 1)),
+            "keypoint_box": tuple(getattr(settings, "keypoint_box", (1.0, 1.0, 0.0, 0.0)))}
+
+
 def detector_arguments(settings, num_cameras):
     """The estimator's detector arguments for ``settings.detection_mode``."""
     mode = settings.detection_mode
-    if mode not in ("per_view", "tiled"):
+    if mode not in DETECTION_MODES:
         raise ValueError(f"unknown detection_mode {mode!r}")
     imgsz = tuple(settings.yolo_tiled_imgsz)
-    if mode == "per_view" or num_cameras == 1:
-        path = resolve_detector_engine(settings.yolo_path, num_cameras)
-        return {"yolo_path": path, "detection": "per_view", "tiled_imgsz": imgsz}
-    return {"yolo_path": tiled_detector_engine(settings.yolo_path, imgsz),
-            "detection": "tiled", "tiled_imgsz": imgsz}
+    tracking = tracking_arguments(settings)
+    if mode == "tiled" and num_cameras > 1:
+        return {"yolo_path": tiled_detector_engine(settings.yolo_path, imgsz),
+                "detection": "tiled", "tiled_imgsz": imgsz, **tracking}
+    if mode == "tiled":
+        mode = "per_view"
+    path = resolve_detector_engine(settings.yolo_path, num_cameras,
+                                   getattr(settings, "yolo_imgsz", DEFAULT_IMGSZ))
+    return {"yolo_path": path, "detection": mode, "tiled_imgsz": imgsz, **tracking}
 
 
 def estimator_arguments(settings, num_cameras):

@@ -7,7 +7,7 @@ It does not measure the cameras' acquisition delay. Rates are processing rates o
 ## What is needed
 
 - The Docker image of `main` and a clone of this branch.
-- The models and engines. `bash scripts/bash/fetch_models.sh` downloads the models and builds the detector engines. Run it again with `nlf_backend = "tensorrt"` in `settings.py` for the NLF engine, and once more with `detection_mode = "tiled"` for the tiled detector engine; then put `settings.py` back. The IK solver is generated on the first run.
+- The models and engines. `bash scripts/bash/fetch_models.sh` downloads the models and builds the detector engines. `python3 scripts/python/core/export_nlf_engine.py` builds the NLF engine (`fetch_models.sh` does not, whatever `nlf_backend` says). Run `fetch_models.sh` once more with `detection_mode = "tiled"` in `settings.py` for the tiled detector engine; then put `settings.py` back. The IK solver is generated on the first run.
 - The COMFI subset: participant 1012, tasks Screwing, Polishing, SideOverhead, RobotPolishing, RobotWelding, Lifting, with `videos/1012/<task>/camera_{0,2,4,6}.mp4`, `cam_params/1012` and `metadata/1012.yaml`.
 - For the IK cost, the NLF output of the same trials, recorded once by the `views` stage below.
 - An idle machine: no other job on the GPU or the CPU. The report states the load average at start.

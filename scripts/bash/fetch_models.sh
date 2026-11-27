@@ -95,7 +95,13 @@ done
 # pick the matching one at runtime (see rtcosmik.model_weights).
 DEVICE="${DEVICE:-0}"
 BATCHES="${BATCHES:-1 2 3 4 5 6}"
-IMGSZ=640
+# Detector input size of the per-view engines: settings.yolo_imgsz. Engines for a
+# size other than 640 are named <model>_b<N>_<size>.engine.
+IMGSZ="$(PYTHONPATH="${SRC_DIR}" python3 -c \
+  'from rtcosmik.config_loader import settings; print(int(settings.yolo_imgsz))' \
+  2>/dev/null || echo 640)"
+SIZE_SUFFIX=""
+[[ "${IMGSZ}" == 640 ]] || SIZE_SUFFIX="_${IMGSZ}"
 
 if ! command -v yolo >/dev/null 2>&1; then
   echo "[ERR] 'yolo' CLI not found. Install ultralytics in this environment." >&2
@@ -122,7 +128,7 @@ for MODEL in ${YOLO_EXPORT_MODELS}; do
 YOLO_PT="${YOLO_DIR}/${MODEL}.pt"
 YOLO_ENGINE="${YOLO_DIR}/${MODEL}.engine"
 for BATCH in ${BATCHES}; do
-  ENGINE="${YOLO_DIR}/${MODEL}_b${BATCH}.engine"
+  ENGINE="${YOLO_DIR}/${MODEL}_b${BATCH}${SIZE_SUFFIX}.engine"
   META_PATH="${ENGINE}.meta"
 
   # An existing engine is only reusable if it was built for the same batch and
@@ -131,7 +137,7 @@ for BATCH in ${BATCHES}; do
     EXISTING_META=""
     [[ -f "${META_PATH}" ]] && EXISTING_META="$(cat "${META_PATH}")"
     if [[ "${EXISTING_META}" == "${BATCH},${IMGSZ}" ]]; then
-      echo "[OK] ${MODEL} engine for ${BATCH} camera(s) already present"
+      echo "[OK] ${MODEL} engine for ${BATCH} camera(s) at ${IMGSZ} already present"
       continue
     fi
     echo "[INFO] engine for ${BATCH} camera(s) was built for '${EXISTING_META:-unknown}'; re-exporting."

@@ -41,12 +41,29 @@ TASKS = ("Screwing", "Polishing", "SideOverhead", "RobotPolishing", "RobotWeldin
 #: The trials timed: one participant, the six tasks, about six minutes of video.
 SUBSET = tuple(("1012", task) for task in TASKS)
 CAMERAS = (0, 2, 4, 6)
-#: name -> (NLF backend, detection mode)
+#: name -> (NLF backend, detection mode, other settings); the first three are the paper's
+#: published passes and what ``replay`` runs by default.
 CONFIGURATIONS = {
-    "torchscript": ("torchscript", "per_view"),
-    "tensorrt": ("tensorrt", "per_view"),
-    "tensorrt_tiled": ("tensorrt", "tiled"),
+    "torchscript": ("torchscript", "per_view", {}),
+    "tensorrt": ("tensorrt", "per_view", {}),
+    "tensorrt_tiled": ("tensorrt", "tiled", {}),
+    # The detector once a second (40 frames at 40 Hz), keypoint boxes in between.
+    "tensorrt_gpu_i40": ("tensorrt", "per_view_gpu", {"detection_interval": 40}),
+    "tensorrt_tiled_i40": ("tensorrt", "tiled", {"detection_interval": 40}),
+    # The same with a smaller detector input.
+    "tensorrt_gpu320_i40": ("tensorrt", "per_view_gpu", {"detection_interval": 40, "yolo_imgsz": 320}),
+    "tensorrt_tiled384_i40": ("tensorrt", "tiled", {"detection_interval": 40,
+                                                    "yolo_tiled_imgsz": (384, 640)}),
 }
+DEFAULT_CONFIGURATIONS = ("torchscript", "tensorrt", "tensorrt_tiled")
+
+
+def configure(settings, name):
+    """Apply configuration ``name`` to ``settings``."""
+    settings.nlf_backend, settings.detection_mode, extra = CONFIGURATIONS[name]
+    for key, value in extra.items():
+        setattr(settings, key, value)
+    return settings
 #: OpenCap LabValidation: one subject, every dynamic trial, four of its five cameras at 60 Hz.
 OPENCAP_SUBJECT = "subject4"
 OPENCAP_CAMERAS = (0, 1, 3, 4)
@@ -128,11 +145,11 @@ def timed_trial(source, estimator, projections, world, settings, solve_first, so
 COLUMNS = ["frame", *STAGES, "inference_other", "processing"]
 
 
-def _describe(folder, settings, cameras, trials):
+def _describe(folder, settings, cameras, trials, extra=None):
     folder.mkdir(parents=True, exist_ok=True)
     (folder / "pass.json").write_text(json.dumps(
         {"period_ms": 1e3 / settings.fs, "cameras": list(cameras), "trials": trials,
-         "image": [settings.width, settings.height]}))
+         "image": [settings.width, settings.height], "settings": extra or {}}))
 
 
 def replay_configuration(job):
@@ -145,11 +162,10 @@ def replay_configuration(job):
     from rtcosmik.utils.VideoReader import OfflineVideoSource
 
     dataset, out, name = job
-    base = _settings()
-    base.nlf_backend, base.detection_mode = CONFIGURATIONS[name]
+    base = configure(_settings(), name)
     cameras = list(CAMERAS)
     folder = out / "replay" / name
-    _describe(folder, base, cameras, len(SUBSET))
+    _describe(folder, base, cameras, len(SUBSET), CONFIGURATIONS[name][2])
     for participant, task in SUBSET:
         landmark_map = landmark_maps.select(base, participant)
         landmark_maps.require_out_of_fold(landmark_map, participant, base)
@@ -182,8 +198,7 @@ def replay_opencap(job):
     from rtcosmik.utils.VideoReader import OfflineVideoSource
 
     dataset, out, name = job
-    base = opencap_eval._settings()
-    base.nlf_backend, base.detection_mode = CONFIGURATIONS[name]
+    base = configure(opencap_eval._settings(), name)
     cameras = list(OPENCAP_CAMERAS)
     subject_dir = dataset / OPENCAP_SUBJECT
     landmark_map = landmark_maps.select(base, OPENCAP_SUBJECT)
@@ -350,15 +365,18 @@ def main():
     ap.add_argument("--dataset", type=Path, required=True)
     ap.add_argument("--out", type=Path, required=True)
     ap.add_argument("--views", type=Path, help="recorded NLF output of the subset (stages views and ik)")
+    ap.add_argument("--configurations", nargs="+", choices=list(CONFIGURATIONS),
+                    default=list(DEFAULT_CONFIGURATIONS),
+                    help="replay and opencap: configurations to run (default: the paper's three)")
     args = ap.parse_args()
     args.out.mkdir(parents=True, exist_ok=True)
 
     if args.stage == "replay":
         (args.out / "machine.json").write_text(json.dumps(machine(), indent=1))
-        for name in CONFIGURATIONS:
+        for name in args.configurations:
             print(f"replayed {_fresh(replay_configuration, (args.dataset, args.out, name))}", flush=True)
     elif args.stage == "opencap":
-        for name in CONFIGURATIONS:
+        for name in args.configurations:
             print(f"replayed {_fresh(replay_opencap, (args.dataset, args.out, name))}", flush=True)
     elif args.stage == "views":
         record_views(args.dataset, args.views)

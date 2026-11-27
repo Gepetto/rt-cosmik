@@ -129,3 +129,26 @@ def test_no_detection_gives_an_empty_result_per_view():
 def test_detector_image_must_be_a_multiple_of_the_stride():
     with pytest.raises(ValueError, match="32"):
         tiling.layout(4, VIEW, (720, 1280))
+
+
+def test_letterbox_centres_a_view_as_ultralytics_does():
+    layout = tiling.letterbox(VIEW, 640)
+    assert layout.tile == (360, 640) and layout.origins == [(0, 140)]
+    assert layout.scale == pytest.approx((0.5, 0.5))
+    assert tiling.letterbox(VIEW, 320).origins == [(0, 70)]
+
+
+def test_letterboxed_views_are_grey_around_the_resized_images():
+    images = torch.ones(2, 3, *VIEW)
+    canvas = tiling.letterbox_views(images, tiling.letterbox(VIEW, 640))
+    assert canvas.shape == (2, 3, 640, 640)
+    assert torch.all(canvas[:, :, 140:500] == 1)
+    assert torch.all(canvas[:, :, :140] == tiling.PAD) and torch.all(canvas[:, :, 500:] == tiling.PAD)
+
+
+def test_letterbox_boxes_come_back_in_view_pixels_and_clipped_to_the_view():
+    layout = tiling.letterbox(VIEW, 640)
+    boxes = torch.tensor([[100.0, 140.0, 300.0, 500.0], [600.0, 400.0, 700.0, 600.0]])
+    found = tiling.unletterbox_boxes(boxes, torch.tensor([0.9, 0.8]), layout).boxes
+    assert found.xyxy.tolist() == [[200.0, 0.0, 600.0, 720.0], [1200.0, 520.0, 1280.0, 720.0]]
+    assert found.conf.tolist() == pytest.approx([0.9, 0.8])

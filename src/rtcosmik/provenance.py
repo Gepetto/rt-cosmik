@@ -100,6 +100,13 @@ def estimator_identity(settings, num_cameras=None):
     if num_cameras == 1:
         mode = "per_view"
     identity = {"nlf_backend": backend, "detection_mode": mode}
+    # Recorded only when not the defaults, so earlier stamps stay comparable.
+    if mode != "tiled" and int(getattr(settings, "yolo_imgsz", 640)) != 640:
+        identity["yolo_imgsz"] = int(settings.yolo_imgsz)
+    interval = int(getattr(settings, "detection_interval", 1))
+    if interval > 1:
+        identity["detection_interval"] = interval
+        identity["keypoint_box"] = [float(v) for v in settings.keypoint_box]
     if mode == "tiled":
         from rtcosmik.model_weights import tiled_detector_engine
         imgsz = tuple(int(v) for v in settings.yolo_tiled_imgsz)

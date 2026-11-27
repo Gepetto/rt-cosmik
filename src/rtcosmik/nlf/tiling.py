@@ -73,3 +73,34 @@ def split_boxes(xyxy, conf, layout):
     keep = (local[:, 2] > local[:, 0]) & (local[:, 3] > local[:, 1])
     return [Detection(Boxes(local[keep & (owner == v)], conf[keep & (owner == v)]))
             for v in range(len(layout.origins))]
+
+
+def letterbox(view_hw, size):
+    """One view in a square detector image of ``size``, as ultralytics' centred letterbox."""
+    h, w = view_hw
+    r = min(size / h, size / w)
+    tile = round(h * r), round(w * r)
+    top = round((size - tile[0]) / 2 - 0.1)
+    left = round((size - tile[1]) / 2 - 0.1)
+    return Layout((size, size), (size, size), tile, (tile[1] / w, tile[0] / h), [(left, top)],
+                  tuple(view_hw))
+
+
+def letterbox_views(images, layout, canvas=None):
+    """(C, 3, H, W) images as (C, 3, size, size) letterboxed detector images (one per view)."""
+    if canvas is None:
+        canvas = torch.full((len(images), 3, *layout.canvas), PAD, dtype=images.dtype,
+                            device=images.device)
+    small = F.interpolate(images, size=layout.tile, mode="area")
+    (x0, y0), (h, w) = layout.origins[0], layout.tile
+    canvas[:, :, y0:y0 + h, x0:x0 + w] = small
+    return canvas
+
+
+def unletterbox_boxes(xyxy, conf, layout):
+    """Boxes of one letterboxed detector image as a :class:`Detection` in the view's pixels."""
+    (x0, y0), (h, w) = layout.origins[0], layout.view
+    local = (xyxy - xyxy.new_tensor([x0, y0, x0, y0])) / xyxy.new_tensor(layout.scale).repeat(2)
+    local = torch.minimum(local.clamp(min=0), local.new_tensor([w, h, w, h]))
+    keep = (local[:, 2] > local[:, 0]) & (local[:, 3] > local[:, 1])
+    return Detection(Boxes(local[keep], conf[keep]))

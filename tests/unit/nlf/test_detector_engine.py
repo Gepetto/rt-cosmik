@@ -86,3 +86,33 @@ def test_a_single_view_is_detected_per_view_in_either_mode(weights):
 def test_unknown_detection_mode_is_refused(weights):
     with pytest.raises(ValueError, match="detection_mode"):
         detector_arguments(settings(weights, "mosaic"), 4)
+
+
+def test_per_view_detection_at_another_input_size_loads_the_engine_named_for_it(weights):
+    engine(weights, "det_b4_320.engine", "4,320")
+    s = settings(weights, "per_view")
+    s.yolo_imgsz = 320
+    assert detector_arguments(s, 4)["yolo_path"] == str(weights / "det_b4_320.engine")
+
+
+def test_engine_recording_another_input_size_is_refused(weights):
+    engine(weights, "det_b4_320.engine", "4,640")
+    s = settings(weights, "per_view")
+    s.yolo_imgsz = 320
+    with pytest.raises(RuntimeError, match="input size 320 but records 640"):
+        detector_arguments(s, 4)
+
+
+def test_gpu_letterboxed_detection_loads_the_per_view_engine(weights):
+    args = detector_arguments(settings(weights, "per_view_gpu"), 4)
+    assert args["yolo_path"] == str(weights / "det_b4.engine")
+    assert args["detection"] == "per_view_gpu"
+
+
+def test_the_detector_runs_on_every_frame_unless_settings_say_otherwise(weights):
+    args = detector_arguments(settings(weights, "per_view"), 4)
+    assert args["detection_interval"] == 1
+    s = settings(weights, "tiled")
+    s.detection_interval, s.keypoint_box = 40, (1.2, 1.0, 0.0, 0.0)
+    args = detector_arguments(s, 4)
+    assert args["detection_interval"] == 40 and args["keypoint_box"] == (1.2, 1.0, 0.0, 0.0)

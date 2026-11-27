@@ -128,8 +128,10 @@ class NLFEstimator:
         conf: minimum detection confidence.
         imgsz: detector input size, in pixels.
         detection: ``"per_view"`` gives the detector one image per view;
-            ``"tiled"`` gives it all the views in one image, in one call
-            (``settings.detection_mode``). A single view is always per view.
+            ``"per_view_gpu"`` the same, letterboxed on the GPU from the uploaded
+            images instead of on the CPU by ultralytics; ``"tiled"`` gives it all
+            the views in one image, in one call (``settings.detection_mode``). A
+            single view is always per view.
         tiled_imgsz: (height, width) of the detector image of the tiled mode;
             ``yolo_path`` must be a batch-1 engine built for it.
         device: torch device; a CUDA device is required.
@@ -137,6 +139,13 @@ class NLFEstimator:
         warmup: run a few inferences on random images at construction, so that
             the first real frame does not pay for lazy initialization.
         warmup_iters: number of warm-up inferences.
+        detection_interval: frames between two detector passes
+            (``settings.detection_interval``); 1 runs the detector on every frame.
+            In between, each view's box is made from the previous frame's 2D
+            keypoints with ``keypoint_box``.
+        keypoint_box: (width factor, height factor, x offset, y offset) from the
+            box of the keypoints to the box given to NLF, the offsets as fractions
+            of the keypoint box (``settings.keypoint_box``).
     """
 
     def __init__(
@@ -157,10 +166,12 @@ class NLFEstimator:
         engine_path=None,
         detection="per_view",
         tiled_imgsz=(736, 1280),
+        detection_interval=1,
+        keypoint_box=(1.0, 1.0, 0.0, 0.0),
     ):
         if backend not in ("torchscript", "tensorrt"):
             raise ValueError(f"unknown nlf_backend {backend!r}")
-        if detection not in ("per_view", "tiled"):
+        if detection not in ("per_view", "per_view_gpu", "tiled"):
             raise ValueError(f"unknown detection_mode {detection!r}")
         if not torch.cuda.is_available():
             raise RuntimeError("CUDA not available")
@@ -194,7 +205,8 @@ class NLFEstimator:
                 self.weights = self.nlf0.get_weights_for_canonical_points(pts)
 
         self.geom_dtype = torch.float32
-        K_stack = np.stack(cam_Ks, axis=0) 
+        K_stack = np.stack(cam_Ks, axis=0)
+        self._K64 = K_stack.astype(np.float64)   # the crop cameras are computed on the CPU
         self.Kt = torch.from_numpy(K_stack).to(self.device, dtype=self.geom_dtype)  # (C,3,3)
 
         self.C = self.Kt.shape[0]
@@ -210,15 +222,25 @@ class NLFEstimator:
         self._gpu_hwc_u8 = torch.empty((self.C, self.H, self.W, 3), device=self.device, dtype=torch.uint8)
         self._gpu_chw_u8 = torch.empty((self.C, 3, self.H, self.W), device=self.device, dtype=torch.uint8)
 
-        # temp for channel swap (BGR->RGB) without extra alloc
-        self._tmp_ch = torch.empty((self.C, self.H, self.W), device=self.device, dtype=torch.uint8)
+        # channel order of the BGR -> RGB swap
+        self._rgb_from_bgr = torch.tensor([2, 1, 0], device=self.device)
 
         # final tensor for NLF
         self._gpu_fp16 = torch.empty((self.C, 3, self.H, self.W), device=self.device, dtype=torch.float16)
 
         self._inv255 = 1.0 / 255.0
 
+        self.detection_interval = max(1, int(detection_interval))
+        self.keypoint_box = torch.tensor(keypoint_box, device=self.device, dtype=self.geom_dtype)
+        self._keypoint_boxes_next = None
+        self._frames_since_detection = 0
+
         self.layout = None
+        self.letterbox = None
+        if detection == "per_view_gpu":
+            self.letterbox = tiling.letterbox((self.H, self.W), int(imgsz))
+            self._letterboxed = torch.full((self.C, 3, *self.letterbox.canvas), tiling.PAD,
+                                           device=self.device, dtype=torch.float16)
         if detection == "tiled" and self.C > 1:
             self.layout = tiling.layout(self.C, (self.H, self.W), tuple(tiled_imgsz))
             self._canvas = torch.full((1, 3, *self.layout.canvas), tiling.PAD,
@@ -268,6 +290,13 @@ class NLFEstimator:
 
     def detect(self, frames_bgr, imgs):
         """People in each view: one detector image per view, or all views tiled in one."""
+        if self.letterbox is not None:
+            results = self.yolo.predict(
+                tiling.letterbox_views(imgs, self.letterbox, self._letterboxed),
+                imgsz=self.letterbox.canvas[0], classes=0, conf=self.conf, device=self.device,
+                verbose=False, half=True)
+            return [tiling.unletterbox_boxes(r.boxes.xyxy, r.boxes.conf, self.letterbox)
+                    for r in results]
         if self.layout is None:
             return self.yolo.predict(
                 frames_bgr, imgsz=self.imgsz, classes=0, conf=self.conf,
@@ -297,8 +326,8 @@ class NLFEstimator:
             timings["crop_ms"] = timings["nlf_ms"] = 0.0
         else:
             K = self.Kt[ids]
-            K_crop, R, zoom = crops.crop_cameras(K, torch.cat(boxes))
-            images = crops.perspective_crops(imgs, K, K_crop, R, zoom, ids)
+            boxes64 = torch.cat(boxes).double().cpu().numpy()
+            images, K_crop, R = crops.crop_views(imgs, self._K64[ids], boxes64, ids)
             timings["crop_ms"] = self._elapsed_ms(t0)
             t1 = time.perf_counter()
             points, sigma = self.engine(images, K_crop, self.rows)
@@ -342,6 +371,8 @@ class NLFEstimator:
         """Forget the person tracked in each view, for a new recording."""
         self._locked_boxes_xyxy = [None for _ in range(self.C)]
         self._lock_missing_count = [0 for _ in range(self.C)]
+        self._keypoint_boxes_next = None
+        self._frames_since_detection = 0
 
     def tracking_state(self):
         """The person tracked in each view, to hand back to :meth:`restore_tracking`."""
@@ -352,6 +383,32 @@ class NLFEstimator:
         boxes, missing = state
         self._locked_boxes_xyxy = [None if b is None else b.clone() for b in boxes]
         self._lock_missing_count = list(missing)
+        self._keypoint_boxes_next = None          # the next frame runs the detector
+
+    def _keypoint_boxes(self, poses2d):
+        """Each view's xyxy box for the next frame from this frame's 2D keypoints.
+
+        None when a view has nobody or its box is not usable (not finite, under
+        16 pixels, or less than a quarter of it inside the image): the next frame
+        then runs the detector.
+        """
+        if any(len(p) == 0 for p in poses2d):
+            return None
+        points = torch.stack([p[0] for p in poses2d]).to(self.geom_dtype)    # (C, J, 2)
+        lo, hi = points.amin(1), points.amax(1)
+        size = hi - lo
+        centre = (lo + hi) / 2 + size * self.keypoint_box[2:]
+        half = size * self.keypoint_box[:2] / 2
+        box = torch.cat((centre - half, centre + half), 1)                     # (C, 4)
+        limit = box.new_tensor([self.W, self.H, self.W, self.H])
+        clipped = torch.minimum(box.clamp(min=0), limit)
+        area = (box[:, 2] - box[:, 0]) * (box[:, 3] - box[:, 1])
+        inside = (clipped[:, 2] - clipped[:, 0]) * (clipped[:, 3] - clipped[:, 1])
+        usable = (torch.isfinite(box).all(1) & (clipped[:, 2] - clipped[:, 0] >= 16)
+                  & (clipped[:, 3] - clipped[:, 1] >= 16) & (inside >= 0.25 * area))
+        if not bool(usable.all()):
+            return None
+        return list(clipped)
 
     def _select_locked_box_xywh(self, res, cam_idx):
         """
@@ -424,17 +481,12 @@ class NLFEstimator:
         # 2) async H2D copy
         self._gpu_hwc_u8.copy_(self._cpu_pinned, non_blocking=True)
 
-        # 3) HWC -> CHW into a contiguous buffer
-        self._gpu_chw_u8.copy_(self._gpu_hwc_u8.permute(0, 3, 1, 2), non_blocking=True)
-
-        # 4) in-place BGR -> RGB using a persistent temp channel (no alloc)
-        self._tmp_ch.copy_(self._gpu_chw_u8[:, 0], non_blocking=True)      # B
-        self._gpu_chw_u8[:, 0].copy_(self._gpu_chw_u8[:, 2], non_blocking=True)  # R -> slot 0
-        self._gpu_chw_u8[:, 2].copy_(self._tmp_ch, non_blocking=True)      # B -> slot 2
-
-        # 5) cast + normalize into persistent fp16 tensor (copy_ does casting)
-        self._gpu_fp16.copy_(self._gpu_chw_u8, non_blocking=True)
-        self._gpu_fp16.mul_(self._inv255)
+        # 3) HWC BGR -> CHW RGB in one pass, then 4) cast and scale in one pass. The
+        # product is taken in fp32 and rounded to fp16, as fp16 * scalar is: the
+        # result is the same, bit for bit, as casting first and scaling after.
+        torch.index_select(self._gpu_hwc_u8.permute(0, 3, 1, 2), 1, self._rgb_from_bgr,
+                           out=self._gpu_chw_u8)
+        torch.mul(self._gpu_chw_u8, self._inv255, out=self._gpu_fp16)
 
         return self._gpu_fp16
 
@@ -457,25 +509,43 @@ class NLFEstimator:
         """
         t_cpu0 = time.perf_counter()
         t0 = time.perf_counter()
-        tiled = self.layout is not None
+        tracked = (self.detection_interval > 1 and self._keypoint_boxes_next is not None
+                   and self._frames_since_detection + 1 < self.detection_interval)
+        uploaded_first = tracked or self.layout is not None or self.letterbox is not None
         imgs = None
-        if tiled:      # the tiles are cut from the uploaded images
+        if uploaded_first:      # the detector or the keypoint boxes need no CPU image
             imgs = self.preprocess_batch(frames_bgr)
             upload_ms = self._elapsed_ms(t0)
 
         t1 = time.perf_counter()
-        yres = self.detect(frames_bgr, imgs)
+        if tracked:
+            # Boxes from the previous frame's keypoints; they become the tracked boxes.
+            boxes, yres = [], []
+            for i, xyxy in enumerate(self._keypoint_boxes_next):
+                self._locked_boxes_xyxy[i] = xyxy
+                self._lock_missing_count[i] = 0
+                boxes.append(self._xyxy_to_xywh(xyxy))
+                yres.append(tiling.Detection(tiling.Boxes(xyxy[None], xyxy.new_full((1,), float("nan")))))
+            self._frames_since_detection += 1
+        else:
+            yres = self.detect(frames_bgr, imgs)
+            boxes = [self._select_locked_box_xywh(y, i) for i, y in enumerate(yres)]
+            self._frames_since_detection = 0
         yolo_ms = self._elapsed_ms(t1)
 
-        boxes = [self._select_locked_box_xywh(y, i) for i, y in enumerate(yres)]
-
-        if not tiled:
+        if not uploaded_first:
             t2 = time.perf_counter()
             imgs = self.preprocess_batch(frames_bgr)
             upload_ms = self._elapsed_ms(t2)
 
         stages = {}
         out = self.landmarks(imgs, boxes, stages)
+        if self.detection_interval > 1:
+            # The next frame's boxes; timed with the detection, which they replace.
+            t2 = time.perf_counter()
+            missed = (not tracked) and any(len(y.boxes) == 0 for y in yres)
+            self._keypoint_boxes_next = None if missed else self._keypoint_boxes(out["poses2d"])
+            yolo_ms += self._elapsed_ms(t2)
         t_end = time.perf_counter()
 
         timings = {

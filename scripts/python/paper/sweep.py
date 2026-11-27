@@ -5,8 +5,9 @@ Writes one summary row per trial to a CSV, and the usual joint_angles.csv /
 markers.csv per run. Resumable: a trial already present in the summary is
 skipped, so a long sweep can be interrupted and restarted, and a crash on one
 trial costs only that trial. A pass with another NLF backend or detection mode
-needs its own --tag and --summary: the default tag carries ``_trt`` / ``_tiled``,
-and a run folder made with another estimator is refused.
+needs its own --tag and --summary: the default tag carries ``_trt`` / ``_tiled`` /
+``_gpu``, the detector interval (``_i40``) and input size (``_320``), and a run folder
+made with another estimator is refused.
 
     python3 scripts/python/paper/sweep.py --arm mmpose --cameras 0 2 4 6 \
         --dataset /root/workspace/COMFI --summary results/mmpose_4cam.csv
@@ -126,7 +127,9 @@ def _nlf_estimator(mtxs, num_cameras, settings, indices=None):
     if indices is None:
         indices = settings.nlf_indices
     key = (settings.nlf_backend, settings.nlf_engine_path, settings.detection_mode,
-           tuple(settings.yolo_tiled_imgsz), num_cameras, tuple(indices),
+           tuple(settings.yolo_tiled_imgsz), int(getattr(settings, "yolo_imgsz", 640)),
+           int(getattr(settings, "detection_interval", 1)),
+           tuple(getattr(settings, "keypoint_box", ())), num_cameras, tuple(indices),
            tuple(np.asarray(m).round(4).tobytes() for m in mtxs))
     if key not in _ESTIMATORS:
         _ESTIMATORS.clear()          # only ever keep one on the GPU
@@ -368,7 +371,8 @@ def run_fastsam(dataset, participant, task, cameras, out_dir, settings,
 
 
 NLF_ARMS = ("nlf", "nlf2d")
-_ESTIMATOR_KEYS = ("nlf_backend", "detection_mode", "tiled_imgsz")
+_ESTIMATOR_KEYS = ("nlf_backend", "detection_mode", "tiled_imgsz", "yolo_imgsz",
+                   "detection_interval", "keypoint_box")
 
 
 def _estimator(settings, cameras):
@@ -378,17 +382,24 @@ def _estimator(settings, cameras):
 
 
 def default_tag(arm, cameras, settings):
-    """``<n>cam_<arm>``, with ``_trt`` and ``_tiled`` when an NLF arm runs them."""
+    """``<n>cam_<arm>``, with ``_trt``, ``_tiled`` or ``_gpu``, ``_i<interval>`` and
+    ``_<input size>`` when an NLF arm runs them."""
     tag = f"{len(cameras)}cam_{arm}"
     if arm in NLF_ARMS:
         estimator = _estimator(settings, cameras)
         tag += "_trt" * (estimator["nlf_backend"] == "tensorrt")
         tag += "_tiled" * (estimator["detection_mode"] == "tiled")
+        tag += "_gpu" * (estimator["detection_mode"] == "per_view_gpu")
+        if estimator["detection_interval"]:
+            tag += f"_i{estimator['detection_interval']}"
+        if estimator["yolo_imgsz"]:
+            tag += f"_{estimator['yolo_imgsz']}"
     return tag
 
 
 def require_same_estimator(out_dir, cameras, settings):
-    """Refuse a run folder made with another NLF backend or detection mode."""
+    """Refuse a run folder made with another NLF backend, detection mode, detector input
+    size or detector interval."""
     import json
     path = Path(out_dir) / "run_info.json"
     if not path.exists():

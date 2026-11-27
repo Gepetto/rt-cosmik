@@ -138,8 +138,17 @@ class DefaultSettings:
     yolo_path: str = field(init=False)
     yolo_conf: float = 0.2
     yolo_imgsz: int = 640
-    detection_mode: str = "per_view"  # or "tiled"
+    detection_mode: str = "per_view"  # or "per_view_gpu" or "tiled"
     yolo_tiled_imgsz: tuple = (736, 1280)
+    # Frames between two detector passes: 1 runs the detector on every frame. Above 1,
+    # each view's box between passes is the box of the previous frame's NLF keypoints,
+    # scaled and shifted by keypoint_box (width and height factors, then x and y offsets
+    # as fractions of the keypoint box); the detector runs again early when a view loses
+    # its person or its keypoint box is not usable. keypoint_box is the median relation
+    # of the detector box to the keypoint box on the sample participant (2112,
+    # RobotWelding, data/comfi_sample), detection on every frame: median IoU 0.90.
+    detection_interval: int = 1
+    keypoint_box: tuple = (1.16, 1.03, 0.01, 0.0)
 
     # IK
     ik_type: str = "mhe"

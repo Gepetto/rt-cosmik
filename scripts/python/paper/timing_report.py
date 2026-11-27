@@ -29,7 +29,7 @@ def _line(label, stats):
 def replay_section(folder):
     """Stage table and latency of every configuration of one pass."""
     lines = []
-    for name, (backend, detection) in CONFIGURATIONS.items():
+    for name, (backend, detection, extra) in CONFIGURATIONS.items():
         trials = _trials(folder / name)
         if not trials:
             continue
@@ -37,7 +37,14 @@ def replay_section(folder):
         period_ms = described["period_ms"]
         pooled = {key: np.concatenate([t[key] for t in trials.values()]) for key in next(iter(trials.values()))}
         frames = len(pooled["processing"])
-        lines += [f"### NLF backend `{backend}`, detection `{detection}`", "",
+        title = f"### NLF backend `{backend}`, detection `{detection}`"
+        if "detection_interval" in extra:
+            title += f", detector every {extra['detection_interval']} frames"
+        if "yolo_imgsz" in extra:
+            title += f", detector input {extra['yolo_imgsz']}"
+        if "yolo_tiled_imgsz" in extra:
+            title += f", detector image {extra['yolo_tiled_imgsz'][0]}x{extra['yolo_tiled_imgsz'][1]}"
+        lines += [title, "",
                   f"{len(trials)} trials, {frames} frames, cameras {described['cameras']}, "
                   f"{1e3 / period_ms:.0f} Hz.", "",
                   "| Stage (ms) | Median | 95th | 99th | Max |", "|---|---|---|---|---|"]

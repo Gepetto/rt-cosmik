@@ -7,9 +7,11 @@ import pytest
 import sweep
 
 
-def settings(backend="torchscript", mode="per_view"):
+def settings(backend="torchscript", mode="per_view", interval=1, imgsz=640):
     return SimpleNamespace(nlf_backend=backend, detection_mode=mode, yolo_tiled_imgsz=(736, 1280),
-                           nlf_engine_path="missing.engine", yolo_path="missing.engine")
+                           nlf_engine_path="missing.engine", yolo_path="missing.engine",
+                           detection_interval=interval, keypoint_box=(1.16, 1.03, 0.01, 0.0),
+                           yolo_imgsz=imgsz)
 
 
 @pytest.mark.parametrize("backend, mode, cameras, tag", [
@@ -22,6 +24,25 @@ def settings(backend="torchscript", mode="per_view"):
 def test_default_tag_names_a_backend_or_detection_mode_that_is_not_the_default(
         backend, mode, cameras, tag):
     assert sweep.default_tag("nlf", cameras, settings(backend, mode)) == tag
+
+
+@pytest.mark.parametrize("mode, interval, imgsz, tag", [
+    ("per_view_gpu", 1, 640, "4cam_nlf_trt_gpu"),
+    ("per_view_gpu", 40, 640, "4cam_nlf_trt_gpu_i40"),
+    ("tiled", 40, 640, "4cam_nlf_trt_tiled_i40"),
+    ("per_view_gpu", 40, 320, "4cam_nlf_trt_gpu_i40_320"),
+])
+def test_default_tag_names_the_detector_interval_and_input_size(mode, interval, imgsz, tag):
+    assert sweep.default_tag("nlf", [0, 2, 4, 6], settings("tensorrt", mode, interval, imgsz)) == tag
+
+
+def test_run_folder_of_detection_on_every_frame_is_refused_to_a_tracked_pass(tmp_path):
+    made = {"estimator": {"nlf_backend": "tensorrt", "detection_mode": "tiled",
+                          "tiled_imgsz": [736, 1280], "detector_engine": None}}
+    run = _run_folder(tmp_path / "run", made)
+    sweep.require_same_estimator(run, [0, 2, 4, 6], settings("tensorrt", "tiled"))
+    with pytest.raises(RuntimeError, match="detection_interval.*--tag"):
+        sweep.require_same_estimator(run, [0, 2, 4, 6], settings("tensorrt", "tiled", 40))
 
 
 def test_default_tag_of_an_arm_without_nlf_ignores_the_estimator_settings():
