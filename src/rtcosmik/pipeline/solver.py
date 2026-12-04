@@ -121,14 +121,17 @@ class HumanSolver:
             markers=self.settings.keys_to_track_list)
 
         ik_type = self.settings.ik_type
-        if ik_type == "sbs":
-            q = self._calibrate_sbs(mks_dict)
-        elif ik_type == "mhe":
-            q = self._calibrate_mhe(mks_dict)
-        else:
+        if ik_type not in ("sbs", "mhe"):
             raise ValueError(
                 "Invalid ik type, should be sbs (sample by sample) or mhe "
                 "(moving horizon estimation)")
+        # Both IK types share the first-frame fit, so they differ only in tracking.
+        q = self._fit_first_frame(mks_dict)
+        if ik_type == "sbs":
+            self._init_sbs(q, mks_dict)
+        else:
+            self._ik = self._build_mhe_solver()
+        self._reseed = self._branch_reseed()
 
         self.data = self.model.createData()
         self.calibrated = True
@@ -143,8 +146,6 @@ class HumanSolver:
         """
         if not self.calibrated:
             raise RuntimeError("HumanSolver.start_trial called before calibrate")
-        if self.settings.ik_type != "mhe":
-            raise ValueError("start_trial supports the MHE only")
         settings = self.settings
         keys = settings.keys_to_track_list
         centre = lambda frame: np.mean([frame[k] for k in keys], axis=0)
@@ -161,7 +162,10 @@ class HumanSolver:
             self._x, self._u = np.array(x), np.array(u)
         self._reseed = self._branch_reseed()
         self._reseed(self._x, self._u)
-        return np.array(self._x[:self.model.nq, -1]).flatten()
+        q = np.array(self._x[:self.model.nq, -1]).flatten()
+        if settings.ik_type == "sbs":
+            self._init_sbs(q, mks_dict)
+        return q
 
     def _branch_reseed(self):
         return BranchReseed(self.model, round(HOLD_SECONDS * self.settings.fs))
@@ -179,23 +183,9 @@ class HumanSolver:
 
     # -- calibration internals -------------------------------------------
 
-    def _calibrate_sbs(self, mks_dict):
-        omega = {key: 1 for key in self.settings.keys_to_track_list}
-        q = pin.neutral(self.model)
-        self._ik = RT_IK(self.model, mks_dict, q, self.settings.keys_to_track_list,
-                         self.settings.dt, omega)
-        q = self._ik.solve_ik_sample_casadi()
-        self._ik._q0 = q
-
-        # Recalibrate briefly the markers translation in joint frames
-        self.model = recalibrate_marker_frames_in_joint_space(
-            self.model, q, mks_dict, self.settings.marker_names)
-        self._ik = RT_IK(self.model, mks_dict, q, self.settings.keys_to_track_list,
-                         self.settings.dt, omega)
-        self._reseed = self._branch_reseed()
-        return q
-
-    def _calibrate_mhe(self, mks_dict):
+    def _fit_first_frame(self, mks_dict):
+        """Fit the posture of the first frame by the MHE, pulled toward the zero
+        posture, then move each marker onto its measurement in that posture."""
         settings = self.settings
         self._reseed = None
         self._ik = RT_SWIKA_FATROP(self.model, settings.keys_to_track_list,
@@ -209,13 +199,16 @@ class HumanSolver:
 
         q = self._solve_mhe(mks_dict, append=False)
 
-        # Recalibrate briefly the markers translation in joint frames
         self.model = recalibrate_marker_frames_in_joint_space(
             self.model, q, mks_dict, settings.marker_names)
         self._seed_ik, self._seed_q, self._seed_markers = self._ik, np.array(q), mks_dict
-        self._ik = self._build_mhe_solver()
-        self._reseed = self._branch_reseed()
         return q
+
+    def _init_sbs(self, q, mks_dict):
+        omega = {key: 1 for key in self.settings.keys_to_track_list}
+        self._ik = RT_IK(self.model, mks_dict, q, self.settings.keys_to_track_list,
+                         self.settings.dt, omega)
+        self._ik._q0 = q
 
     def _build_mhe_solver(self):
         """The steady-state MHE solver, on whichever backend is configured.
