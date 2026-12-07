@@ -246,7 +246,8 @@ def test_declared_families():
     assert st.EQUIVALENCE_MARGIN_DEG == 1.0
     arms = st.FAMILIES["arms"].comparisons
     assert ("nlf_0-2-4-6", "mmpose_0-2-4-6") in arms
-    assert {(f"fastsam_{c}", f"nlf_{c}") for c in ("2", "4-6", "2-4", "2-4-6")} <= set(arms)
+    assert {("fastsam_2", "nlf_0"), ("fastsam_4-6", "nlf_0-2"), ("fastsam_2-4", "nlf_0-4"),
+            ("fastsam_2-4-6", "nlf_2-4-6")} <= set(arms)          # FastSAM against the Table I arms
     assert not any(a == "fastsam_0" for a, _ in arms)      # no camera-0 meshes are stored
     ik = st.FAMILIES["ik_filter"].comparisons
     assert all(b == "mhe_N7_1e_c2_b15" for _, b in ik)

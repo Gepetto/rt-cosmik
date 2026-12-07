@@ -19,11 +19,11 @@ class Family:
 
 _PAPER_SETTING = "mhe_N7_1e_c2_b15"
 FAMILIES = {f.name: f for f in (
-    Family("arms", "proposed pipeline against its baselines, camera ladder and placement, FastSAM-3D at matched views", (
+    Family("arms", "proposed pipeline against its baselines, camera ladder and placement, FastSAM-3D against the Table I arms", (
         ("nlf_0-2-4-6", "mmpose_0-2-4-6"), ("nlf_0-2-4-6", "nlf2d_0-2-4-6"),
         ("nlf_0", "nlf_0-2"), ("nlf_0-2", "nlf_0-2-4-6"), ("nlf_0", "nlf_0-2-4-6"),
         ("nlf_0-2", "nlf_0-4"),
-        ("fastsam_2", "nlf_2"), ("fastsam_4-6", "nlf_4-6"), ("fastsam_2-4", "nlf_2-4"),
+        ("fastsam_2", "nlf_0"), ("fastsam_4-6", "nlf_0-2"), ("fastsam_2-4", "nlf_0-4"),
         ("fastsam_2-4-6", "nlf_2-4-6"))),
     Family("ik_filter", "IK and filter variants against the paper setting (MHE, N = 7, tuned 1-euro filter)",
            tuple((v, _PAPER_SETTING) for v in (
