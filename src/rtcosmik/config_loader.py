@@ -30,6 +30,7 @@ CHOICES = {
     "ik_code": ("c", "python"),
     "fourcc": ("MJPG", "YUYV"),
     "human_gender": ("m", "f"),
+    "shoulder_reseed": (False, True),
 }
 
 
@@ -161,6 +162,7 @@ class DefaultSettings:
     # IK
     ik_type: str = "mhe"
     ik_code: str = "c"
+    shoulder_reseed: bool = False
     mhe_backend: str = "acados"  # "acados" or "fatrop" (validated reference)
     mhe_profile: str = "realtime"  # "realtime" or "accurate"
     cost_weights: list = field(default_factory=lambda: [1, 1e-3, 1e-5])

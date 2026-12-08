@@ -20,6 +20,7 @@ from rtcosmik.human_model.model_utils import (
     scale_human_model, mks_registration, recalibrate_marker_frames_in_joint_space)
 from rtcosmik.ik.ik import RT_IK, RT_SWIKA_FATROP, RT_SWIKA_ACADOS
 from rtcosmik.ik import ocp_model
+from rtcosmik.ik.shoulder_branch import BranchReseed, HOLD_SECONDS
 
 LOGGER = logging.getLogger(__name__)
 
@@ -64,6 +65,7 @@ class HumanSolver:
         self.calibrated = False
 
         self._ik = None
+        self._reseed = None
         self._x = None
         self._u = None
         self._window = None
@@ -91,7 +93,9 @@ class HumanSolver:
 
         Both IK types start from the same first-frame fit
         (:meth:`_fit_first_frame`), so they differ only in how later frames are
-        tracked.
+        tracked. With ``settings.shoulder_reseed``, every later frame then moves
+        a shoulder pinned on a joint limit to its other angle triple
+        (:class:`~rtcosmik.ik.shoulder_branch.BranchReseed`).
         """
         ik_type = self.settings.ik_type
         if ik_type not in ("sbs", "mhe"):
@@ -114,6 +118,8 @@ class HumanSolver:
             self._init_sbs(q, mks_dict)
         else:
             self._ik = self._build_mhe_solver()
+        if self.settings.shoulder_reseed:
+            self._reseed = BranchReseed(self.model, round(HOLD_SECONDS * self.settings.fs))
 
         self.data = self.model.createData()
         self.calibrated = True
@@ -127,6 +133,8 @@ class HumanSolver:
         if self.settings.ik_type == "sbs":
             self._ik._dict_m = mks_dict
             q = self._ik.solve_ik_sample_quadprog()
+            if self._reseed is not None:
+                q = self._reseed.posture(q)
             self._ik._q0 = q
             return q
         return self._solve_mhe(mks_dict)
@@ -137,6 +145,7 @@ class HumanSolver:
         """Fit the posture of the first frame by the MHE, pulled toward the zero
         posture, then move each marker onto its measurement in that posture."""
         settings = self.settings
+        self._reseed = None                       # the fit itself is never re-seeded
         self._ik = RT_SWIKA_FATROP(self.model, settings.keys_to_track_list,
                                    settings.N)
         self._x = np.zeros((self.model.nq + self.model.nv, settings.N))
@@ -294,6 +303,10 @@ class HumanSolver:
         self._x, self._u = self._ik.solve(
             self._x, self._u, measurements, self._x[:, -1],
             settings.cost_weights, settings.dt)
+        if self._reseed is not None:
+            # The re-seed rewrites the window in place; fatrop returns CasADi matrices.
+            self._x, self._u = np.array(self._x), np.array(self._u)
+            self._reseed(self._x, self._u)
 
         q = pin.neutral(self.model)
         q[:] = np.array(self._x[:self.model.nq, -1]).flatten()

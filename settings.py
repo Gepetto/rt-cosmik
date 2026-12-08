@@ -139,6 +139,10 @@ class Settings:
     # fatrop only: "python" runs the CasADi function directly, "c" loads the
     # pre-compiled OCP from <repo>/ocp/fatrop (see run_ocp_codegen.py).
     ik_code: str = "c"
+    # Move a shoulder pinned on a joint limit to its other, equivalent angle
+    # triple (docs/inverse-kinematics.md, "Shoulder branch"). Off until validated
+    # on the full model.
+    shoulder_reseed: bool = False
 
     # if ik_type = "mhe"
     mhe_backend: str = "acados" # solver backend: "fatrop" (validated reference) or "acados"

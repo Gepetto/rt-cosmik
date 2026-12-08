@@ -94,6 +94,7 @@ stop lagging.
 | `N` | `10` | Horizon: number of frames the moving-horizon problem fits at once. |
 | `cost_weights` | `[1, 1e-3, 1e-5]` | Weights of the landmark, state and acceleration costs. |
 | `ik_code` | `"c"` | fatrop only: `"c"` loads the generated, compiled solver; `"python"` runs the CasADi function directly. |
+| `shoulder_reseed` | `False` | Move a shoulder pinned on a joint limit to its equivalent angle triple. See [Inverse kinematics](inverse-kinematics.md#shoulder-branch). |
 | `acados_export_dir` | `None` | Where generated solvers are kept; `None` means `ocp/` in the repository. `RTCOSMIK_OCP_DIR` overrides both. |
 | `acados_source_dir` | `None` | acados installation; `None` reads `ACADOS_SOURCE_DIR`. |
 

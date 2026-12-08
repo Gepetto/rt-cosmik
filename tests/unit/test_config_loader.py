@@ -124,6 +124,7 @@ ALLOWED = {
     "ik_code": ("c", "python"),
     "fourcc": ("MJPG", "YUYV"),
     "human_gender": ("m", "f"),
+    "shoulder_reseed": (False, True),
 }
 
 #: A realistic mistake for each of them.
@@ -136,6 +137,7 @@ MISTAKES = {
     "ik_code": "C",              # today: silently the Python OCP
     "fourcc": "mjpg",            # today: silently raw YUYV
     "human_gender": "male",      # today: silently the female tables
+    "shoulder_reseed": "yes",
 }
 
 

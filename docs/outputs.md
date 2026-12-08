@@ -45,6 +45,10 @@ The joints and their degrees of freedom:
 | Elbow, left and right | `Flexion_Extension`, `Pronation_Supination` |
 | Wrist, left and right | `Flexion_Extension`, `Radial_Ulnar_Deviation` |
 
+With `shoulder_reseed` on, a shoulder's three angles can jump to the other angle
+triple that describes the same arm orientation; see
+[Inverse kinematics](inverse-kinematics.md#shoulder-branch).
+
 Columns are named `<Side>_<Joint>_<motion>[rad]` (`Lumbar_...`, `Thoracic_...`,
 `Cervical_...` have no side), in the model's own order; `joint_angles_names` in
 `settings.py` lists them all. They are the column names of the COMFI dataset's
