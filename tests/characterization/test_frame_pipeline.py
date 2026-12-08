@@ -1,0 +1,145 @@
+"""FramePipeline against the characterization reference, and its per-frame contract.
+
+The parity test replays the recorded front-end output through FramePipeline
+with an injected front end and compares to ``reference.npz``, which was written
+by today's chain (see replay.py). The behaviour tests use synthetic views and
+stub the solver, so they run without the fixture.
+"""
+import json
+
+import numpy as np
+import pytest
+
+from replay import fixture_dir, load_views
+from test_pipeline_characterization import Q_ATOL
+
+from rtcosmik.nlf.nlf import Views
+from rtcosmik.pipeline.frame_pipeline import (
+    Calibration, FramePipeline, FrameStatus)
+
+
+class RecordedFrontEnd:
+    """Stands in for the detector + NLF: returns the next recorded ``Views``."""
+
+    def __init__(self, views):
+        self._views = iter(views)
+
+    def __call__(self, frames):
+        return next(self._views), {}
+
+
+def test_frame_pipeline_matches_reference():
+    directory = fixture_dir()
+    if not (directory / "reference.npz").is_file():
+        pytest.skip(f"no fixture and reference in {directory}; see test_pipeline_characterization.py")
+    meta = json.loads((directory / "meta.json").read_text())
+    with np.load(directory / "frontend.npz") as data:
+        frontend = {key: data[key] for key in data.files}
+    with np.load(directory / "reference.npz") as data:
+        reference = {key: data[key] for key in data.files}
+
+    calibration = Calibration(intrinsics=None, projections=frontend["projections"],
+                              world_R=frontend["world_R1_cam"], world_T=frontend["world_T1_cam"])
+    subject = meta["subject"]
+    from rtcosmik.config_loader import settings
+    pipeline = FramePipeline(settings, calibration,
+                             subject=(subject["height"], subject["weight"], subject["gender"]),
+                             front_end=RecordedFrontEnd(load_views(frontend)))
+
+    out = {"frame": [], "fused": [], "markers": [], "q": []}
+    statuses = []
+    for frame in range(frontend["valid"].shape[0]):
+        result = pipeline.process(frames=None)
+        statuses.append(result.status)
+        if result.status is FrameStatus.LOST:
+            continue
+        out["frame"].append(frame)
+        out["fused"].append(result.fused)
+        out["markers"].append(result.markers)
+        out["q"].append(result.q)
+
+    assert statuses[0] is FrameStatus.CALIBRATING
+    np.testing.assert_array_equal(np.asarray(out["frame"]), reference["frame"])
+    np.testing.assert_array_equal(np.asarray(out["fused"]), reference["fused"])
+    np.testing.assert_array_equal(np.asarray(out["markers"]), reference["markers"])
+    np.testing.assert_allclose(np.asarray(out["q"]), reference["q"], rtol=0, atol=Q_ATOL)
+
+
+# ---- Per-frame contract, on synthetic views with a stub solver ----
+
+C, J = 2, 43
+
+
+class StubSolver:
+    """Records calls instead of solving; q is the call count."""
+
+    instances = []
+
+    def __init__(self, *args, **kwargs):
+        self.calls = []
+        StubSolver.instances.append(self)
+
+    def calibrate(self, mks):
+        self.calls.append("calibrate")
+        return np.array([0.0])
+
+    def step(self, mks):
+        self.calls.append("step")
+        return np.array([float(len(self.calls))])
+
+
+def _calibration():
+    projections = np.stack([np.hstack([np.eye(3), np.zeros((3, 1))])] * C)
+    return Calibration(intrinsics=None, projections=projections,
+                       world_R=np.eye(3), world_T=np.zeros(3))
+
+
+def _seen():
+    pose = np.random.default_rng(0).normal(size=(J, 3)).astype(np.float32)
+    return Views([np.zeros((J, 2), np.float32)] * C, [pose] * C, None, list(range(C)))
+
+
+def _unseen():
+    return Views([None] * C, [None] * C, None, [])
+
+
+@pytest.fixture
+def stub_solver(monkeypatch):
+    """Replace HumanSolver inside frame_pipeline; yields the created stub's calls."""
+    import rtcosmik.pipeline.frame_pipeline as module
+    StubSolver.instances = []
+    monkeypatch.setattr(module, "HumanSolver", StubSolver)
+    return StubSolver.instances
+
+
+def _pipeline(views):
+    from rtcosmik.config_loader import settings
+    return FramePipeline(settings, _calibration(), front_end=RecordedFrontEnd(views))
+
+
+def test_lost_frames_reach_neither_filter_nor_solver(stub_solver):
+    pipeline = _pipeline([_unseen(), _seen(), _unseen(), _seen()])
+
+    results = [pipeline.process(None) for _ in range(4)]
+
+    assert [r.status for r in results] == [FrameStatus.LOST, FrameStatus.CALIBRATING,
+                                           FrameStatus.LOST, FrameStatus.TRACKING]
+    assert stub_solver[0].calls == ["calibrate", "step"]
+    lost = results[0]
+    assert lost.fused is None and lost.markers is None and lost.q is None
+
+
+def test_first_fused_frame_calibrates_then_tracks(stub_solver):
+    pipeline = _pipeline([_seen()] * 3)
+
+    statuses = [pipeline.process(None).status for _ in range(3)]
+
+    assert statuses == [FrameStatus.CALIBRATING, FrameStatus.TRACKING, FrameStatus.TRACKING]
+    assert stub_solver[0].calls == ["calibrate", "step", "step"]
+
+
+def test_views_for_another_camera_count_are_refused(stub_solver):
+    three_views = Views([None] * 3, [None] * 3, None, [])
+    pipeline = _pipeline([three_views])
+    with pytest.raises(ValueError, match="3 views but the calibration has 2 cameras"):
+        pipeline.process(None)

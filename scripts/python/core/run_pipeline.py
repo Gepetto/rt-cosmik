@@ -20,10 +20,7 @@ import pinocchio as pin
 from pinocchio.visualize import MeshcatVisualizer
 
 from rtcosmik.config_loader import settings
-from rtcosmik.nlf.nlf import NLFEstimator, extract_views
-from rtcosmik.triangulation.triangulation import reconstruct_3d
-from rtcosmik.filtering.iir import MarkerFilter
-from rtcosmik.pipeline.solver import HumanSolver
+from rtcosmik.pipeline.frame_pipeline import Calibration, FramePipeline, FrameStatus
 from rtcosmik.camera.cam_utils import (
     anchor_first, load_camera_parameters, load_world_transformation, select_live_cameras)
 from rtcosmik.camera.camera import Camera
@@ -35,7 +32,6 @@ from rtcosmik.viewer.async_display import AsyncDisplay
 from rtcosmik.viewer.comfi_scene import ComfiScene, TrialAssets
 from rtcosmik.utils.dataset import (
     TRIAL_CLI_EPILOG, add_trial_arguments, load_subject, resolve_trial, run_variant)
-from rtcosmik.model_weights import resolve_detector_engine
 from rtcosmik.pipeline.pipeline import PipelineProcess
 
 from multiprocessing import set_start_method, Value, Event as MPEvent
@@ -233,26 +229,15 @@ def main(args):
             frames_read = 0
             frames_written = 0
 
-            est = NLFEstimator(
-                yolo_path=resolve_detector_engine(settings.yolo_path, NUM_CAMERAS),
-                nlf_path=settings.nlf_path,
-                cano_path=settings.cano_path,
-                image_size=(W, H),
-                cam_Ks=mtxs,
-                indices=settings.nlf_indices,
-                conf=settings.yolo_conf,
-                imgsz=settings.yolo_imgsz,
-                device=settings.device,
+            # Front end, fusion, world transform, filter and IK (docs/adr/0005).
+            pipeline = FramePipeline(
+                settings,
+                Calibration(intrinsics=mtxs, projections=projections,
+                            world_R=world_R1_cam, world_T=world_T1_cam),
+                subject=(subject_height, subject_weight, subject_gender),
+                logger=LOGGER,
             )
-
-            # Init for the rest
-            solver = HumanSolver(settings, gender=subject_gender, height=subject_height,
-                                 weight=subject_weight, logger=LOGGER)
-            first_sample = True
-
-            # Filter
-            num_channel = 3*len(settings.marker_names)
-            marker_filter = MarkerFilter(len(settings.marker_names), settings)
+            solver = pipeline.solver
 
             display = AsyncDisplay(logger=LOGGER)
             display.__enter__()
@@ -274,23 +259,16 @@ def main(args):
                     break
                 frames_read += 1
 
-                nlf_out, infer_ms, yres, boxes = est.estimate_from_frames(frames)
-                t_pose=time.perf_counter()
-                pose_parts["yolo"].append(infer_ms.get("yolo_ms", float("nan")))
-                pose_parts["h2d+pre"].append(infer_ms.get("h2d+pre_ms", float("nan")))
-                pose_parts["nlf"].append(infer_ms.get("nlf_ms", float("nan")))
-
-                views = extract_views(nlf_out, NUM_CAMERAS)
-                p3d = reconstruct_3d(views, projections)
-                t_rec=time.perf_counter()
-                if len(p3d) == 0:
+                result = pipeline.process(frames)
+                frame_ms = result.timings_ms
+                pose_parts["yolo"].append(frame_ms.get("yolo_ms", float("nan")))
+                pose_parts["h2d+pre"].append(frame_ms.get("h2d+pre_ms", float("nan")))
+                pose_parts["nlf"].append(frame_ms.get("nlf_ms", float("nan")))
+                if result.status is FrameStatus.LOST:
                     continue
 
-                p3d_in_world=np.array([np.dot(world_R1_cam,point) + world_T1_cam for point in p3d])
-
-                # One frame in, one filtered frame out. IIR.filter is stateful,
-                # so it must see each sample exactly once.
-                augmented_markers = marker_filter(p3d_in_world)
+                augmented_markers = result.markers
+                q = result.q
 
                 # VISUALISATION OF AUGMENTED MARKERS in RED
                 colors = np.zeros_like(augmented_markers.T)
@@ -307,15 +285,13 @@ def main(args):
 
                 mks_dict = dict(zip(settings.marker_names, augmented_markers))
 
-                if first_sample:
+                if result.status is FrameStatus.CALIBRATING:
                     # Kept OUT of the per-frame IK statistics: this call builds
                     # and scales the model, registers the markers, runs an IPOPT
                     # solve and loads the OCP. It is seconds, happens once, and
                     # would otherwise sit in the same distribution as the
                     # millisecond steady-state solves.
-                    t_ik0=time.perf_counter()
-                    q = solver.calibrate(mks_dict)
-                    calibration_ms = (time.perf_counter()-t_ik0)*1e3
+                    calibration_ms = frame_ms["ik"]
                     first_frame_calibration_ms = calibration_ms
                     human_model, human_data = solver.model, solver.data
 
@@ -355,12 +331,8 @@ def main(args):
                         viz_human.viewer["/Background"].set_property("bottom_color", [0.65, 0.65, 0.65])
                     viewer_setup_ms = (time.perf_counter()-t_viz0)*1e3
                     viewer_total_ms = viewer_setup_ms
-
-                    first_sample = False
                 else:
-                    t_ik0=time.perf_counter()
-                    q = solver.step(mks_dict)
-                    stage_ms["ik"].append((time.perf_counter()-t_ik0)*1e3)
+                    stage_ms["ik"].append(frame_ms["ik"])
 
                 t_disp1=time.perf_counter()
                 if scene is not None:
@@ -395,8 +367,8 @@ def main(args):
                 # perf_counter is in SECONDS; this used to be printed as "ms",
                 # understating every timing by a factor of 1000.
                 stage_ms["read"].append((t_read-t0)*1e3)
-                stage_ms["pose"].append((t_pose-t_read)*1e3)
-                stage_ms["reconstruct"].append((t_rec-t_pose)*1e3)
+                stage_ms["pose"].append(frame_ms["pose"])
+                stage_ms["reconstruct"].append(frame_ms["reconstruct"])
                 # One-off setup is charged to its own line, not to this frame. Both
                 # of them: the model build and the viewer upload happen on frame 0
                 # and together were showing up as a ~1000 ms "frame" outlier.
