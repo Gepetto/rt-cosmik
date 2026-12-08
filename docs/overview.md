@@ -38,6 +38,9 @@ where $\mathbf{p}_{c,i}$ is landmark $i$ in camera $c$, $\sigma_{c,i}$ its
 uncertainty, and $(\mathbf{R}_c, \mathbf{t}_c)$ maps the reference frame to
 camera $c$. A landmark a view is unsure of, typically an occluded one, counts
 less in that view only. The result is then expressed in the world frame.
+Inverse-variance weighting is the default; the `fusion` setting also offers the
+unweighted `mean` or `median` of the views, the median resisting one outlying
+view out of three or more (see [Configuration](configuration.md#fusion)).
 
 Each view's landmarks form a coherent body, so averaging them keeps segment
 lengths stable and cancels the depth error a single view has. With one camera,

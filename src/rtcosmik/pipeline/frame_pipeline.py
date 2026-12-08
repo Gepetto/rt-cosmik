@@ -19,7 +19,7 @@ import numpy as np
 
 from rtcosmik.filtering.iir import MarkerFilter
 from rtcosmik.pipeline.solver import HumanSolver
-from rtcosmik.triangulation.triangulation import reconstruct_3d
+from rtcosmik.triangulation.triangulation import FUSION_RULES, reconstruct_3d
 
 
 @dataclass(frozen=True)
@@ -111,9 +111,18 @@ class FramePipeline:
         front_end: a callable ``frames -> (Views, timings_ms)``; None builds
             :class:`NLFFrontEnd`.
         logger: passed to the IK solver.
+
+    Raises:
+        ValueError: ``settings.fusion`` is not one of
+            :data:`~rtcosmik.triangulation.triangulation.FUSION_RULES`.
     """
 
     def __init__(self, settings, calibration, subject=None, front_end=None, logger=None):
+        # Checked first: a mistyped rule must fail at startup, not after the
+        # models have loaded or on the first frame.
+        if settings.fusion not in FUSION_RULES:
+            raise ValueError(f"settings.fusion is {settings.fusion!r}; "
+                             f"expected one of {FUSION_RULES}")
         self.settings = settings
         self.calibration = calibration
         height, weight, gender = subject or (None, None, None)
@@ -135,7 +144,8 @@ class FramePipeline:
         if len(views.poses3d) != self.calibration.num_cameras:
             raise ValueError(f"{len(views.poses3d)} views but the calibration has "
                              f"{self.calibration.num_cameras} cameras")
-        p3d = reconstruct_3d(views, self.calibration.projections)
+        p3d = reconstruct_3d(views, self.calibration.projections,
+                             weighting=self.settings.fusion)
         timings["reconstruct"] = (time.perf_counter() - t_pose) * 1e3
         if len(p3d) == 0:
             return FrameResult(FrameStatus.LOST, timings_ms=timings)

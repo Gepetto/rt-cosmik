@@ -52,6 +52,12 @@ Offline runs of a dataset read the person from the dataset's metadata instead
 | `nlf_path`, `cano_path`, `yolo_path` | *computed* | Model files under `weights/`. |
 | `device` | *computed* | `"cuda:0"` when a GPU is available, else `"cpu"`. |
 
+## Fusion
+
+| Setting | Default | Meaning |
+|---|---|---|
+| `fusion` | `"invvar"` | How the views' 3D landmarks are combined: `"invvar"` weights each view's landmark by NLF's inverse variance; `"mean"` is their unweighted mean; `"median"` their unweighted median per axis, which resists one outlying view out of three or more. Any other value stops the pipeline at startup. |
+
 ## Filtering
 
 | Setting | Default | Meaning |

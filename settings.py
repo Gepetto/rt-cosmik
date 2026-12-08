@@ -92,6 +92,11 @@ class Settings:
         9120,9002,616,6,9929,9448,  # face: Nose, Head, REar, LEar, REye, LEye
     ]
 
+    # How the views' 3D landmarks are fused: "invvar" (each view's landmark
+    # weighted by NLF's inverse variance), "mean" (unweighted) or "median"
+    # (unweighted, per axis; resists one outlying view out of three or more).
+    fusion: str = "invvar"
+
     ### YOLO detector ###
     # Which detector to run. fetch_models.sh downloads all of these and exports
     # a TensorRT engine for whichever is named here.

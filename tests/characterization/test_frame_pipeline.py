@@ -145,6 +145,42 @@ def test_views_for_another_camera_count_are_refused(stub_solver):
         pipeline.process(None)
 
 
+def _settings_with_fusion(rule):
+    import copy
+    from rtcosmik.config_loader import settings
+    configured = copy.copy(settings)
+    configured.fusion = rule
+    return configured
+
+
+def test_an_unknown_fusion_setting_is_refused_before_the_front_end_loads(stub_solver,
+                                                                         monkeypatch):
+    import rtcosmik.pipeline.frame_pipeline as module
+    monkeypatch.setattr(module, "NLFFrontEnd",
+                        lambda *a, **k: pytest.fail("front end built despite a bad setting"))
+    with pytest.raises(ValueError, match="settings.fusion is 'mode'"):
+        FramePipeline(_settings_with_fusion("mode"), _calibration())
+
+
+def test_the_configured_fusion_rule_is_used(stub_solver):
+    from rtcosmik.triangulation.triangulation import reconstruct_3d
+    # Three views of one body, the third 0.3 m off: median and mean disagree.
+    projections = np.stack([np.hstack([np.eye(3), np.zeros((3, 1))])] * 3)
+    calibration = Calibration(intrinsics=None, projections=projections,
+                              world_R=np.eye(3), world_T=np.zeros(3))
+    pose = np.random.default_rng(1).normal(size=(J, 3))
+    views = Views([None] * 3, [pose, pose + 0.01, pose + 0.3], None, [0, 1, 2])
+
+    fused = {}
+    for rule in ("median", "mean"):
+        pipeline = FramePipeline(_settings_with_fusion(rule), calibration,
+                                 front_end=RecordedFrontEnd([views]))
+        fused[rule] = pipeline.process(None).fused
+        np.testing.assert_array_equal(fused[rule],
+                                      reconstruct_3d(views, projections, weighting=rule))
+    assert np.abs(fused["median"] - fused["mean"]).min() > 0.05
+
+
 def test_default_front_end_uses_the_given_image_size(monkeypatch):
     """PipelineProcess sizes NLF from its frame shape, not from the settings."""
     import rtcosmik.nlf.nlf as nlf
