@@ -8,29 +8,20 @@ fixture alone.
     RTCOSMIK_WRITE_REFERENCE=1 python3 -m pytest tests/characterization   # (re)write reference.npz
     python3 -m pytest tests/characterization                              # compare against it
 
-Markers are compared for exact equality. Joint angles too when the reference
-was written with the same library versions and machine type; otherwise within
-an absolute tolerance, since the IK runs compiled solver code.
+Fused and filtered markers are compared for exact equality. Joint angles are
+compared within an absolute tolerance of 1e-9: on the same machine, a process
+that generates and compiles the acados OCP gives q up to about 2e-12 away from
+one that loads the existing artifacts, each path being deterministic on its own.
 """
 import json
 import os
-import platform
 
 import numpy as np
 import pytest
 
 from replay import fixture_dir, replay
 
-Q_ATOL = 1e-6  # rad for joint angles, m for the free-flyer translation
-
-
-def _environment():
-    """What decides whether a bit-identical IK can be expected. No host name."""
-    import casadi
-    import pinocchio
-    return {"machine": platform.machine(), "python": platform.python_version(),
-            "numpy": np.__version__, "pinocchio": pinocchio.__version__,
-            "casadi": casadi.__version__}
+Q_ATOL = 1e-9  # rad for joint angles, m for the free-flyer translation
 
 
 @pytest.fixture(scope="module")
@@ -63,11 +54,9 @@ def test_fixture_matches_current_settings(recording):
 def test_chain_matches_reference(recording, replayed):
     directory, _, _ = recording
     reference_path = directory / "reference.npz"
-    environment = _environment()
 
     if os.environ.get("RTCOSMIK_WRITE_REFERENCE") == "1":
-        np.savez_compressed(reference_path, **replayed,
-                            environment=json.dumps(environment, sort_keys=True))
+        np.savez_compressed(reference_path, **replayed)
         pytest.skip(f"reference written to {reference_path}; rerun without "
                     "RTCOSMIK_WRITE_REFERENCE to compare")
 
@@ -79,15 +68,13 @@ def test_chain_matches_reference(recording, replayed):
     np.testing.assert_array_equal(replayed["frame"], reference["frame"])
     np.testing.assert_array_equal(replayed["fused"], reference["fused"])
     np.testing.assert_array_equal(replayed["markers"], reference["markers"])
-    if json.loads(str(reference["environment"])) == environment:
-        np.testing.assert_array_equal(replayed["q"], reference["q"])
-    else:
-        np.testing.assert_allclose(replayed["q"], reference["q"], rtol=0, atol=Q_ATOL)
+    np.testing.assert_allclose(replayed["q"], reference["q"], rtol=0, atol=Q_ATOL)
 
 
 def test_replay_is_deterministic(recording, replayed):
-    """Two replays in one process agree exactly: the reference is not luck."""
+    """Two replays in one process agree: the reference is not luck."""
     _, meta, frontend = recording
     again = replay(frontend, meta["subject"])
-    for key in ("frame", "fused", "markers", "q"):
+    for key in ("frame", "fused", "markers"):
         np.testing.assert_array_equal(again[key], replayed[key], err_msg=key)
+    np.testing.assert_allclose(again["q"], replayed["q"], rtol=0, atol=Q_ATOL, err_msg="q")
