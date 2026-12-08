@@ -39,6 +39,23 @@ saw the person.
 from rtcosmik.model_weights import resolve_detector_engine
 
 
+def set_inference_precision():
+    """Set the numeric precision NLF runs at, for the whole calling process.
+
+    TF32 for float32 matrix products and convolutions, and no cuDNN autotuning.
+    These are process-wide torch flags, and a process starts from torch's
+    defaults, in which float32 matrix products do not use TF32. They used to be
+    set only by the offline scripts, in their own process: the live pipeline (a
+    spawned process) and the ROS node ran NLF without TF32 matrix products, and
+    on the same frame their landmarks differed from offline by up to 4.8 mm.
+    :class:`NLFEstimator` calls this, so every process that runs NLF gets the
+    same results. TF32 is also slightly faster.
+    """
+    torch.backends.cuda.matmul.allow_tf32 = True
+    torch.backends.cudnn.allow_tf32 = True
+    torch.backends.cudnn.benchmark = False
+
+
 def extract_views(nlf_out, num_cameras):
     """Pull per-camera 2D keypoints and per-joint uncertainties out of an NLF output.
 
@@ -144,6 +161,8 @@ class NLFEstimator:
     ):
         if not torch.cuda.is_available():
             raise RuntimeError("CUDA not available")
+        # Before anything runs on the GPU, warm-up included.
+        set_inference_precision()
 
         self.device = device
         self.logger = logger or LOGGER

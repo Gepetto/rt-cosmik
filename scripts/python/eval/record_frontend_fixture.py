@@ -147,12 +147,8 @@ class FrontendRecorder:
 
 
 def main(args):
-    # The same backend switches as run_pipeline.py's main(), which the front
-    # end's numerics depend on.
-    torch.backends.cudnn.benchmark = False
-    torch.backends.cuda.matmul.allow_tf32 = True
-    torch.backends.cudnn.allow_tf32 = True
-
+    # The front end's numerics depend on the inference precision, which
+    # NLFEstimator sets itself (rtcosmik.nlf.nlf.set_inference_precision).
     W, H = settings.width, settings.height
     cam_params_path, video_paths, subject_path, _ = resolve_trial(args)
     camera_ids = list(args.cameras)

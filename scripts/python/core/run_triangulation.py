@@ -39,10 +39,6 @@ logging.basicConfig(
 LOGGER = logging.getLogger(__name__)
 
 def main(args):
-    torch.backends.cudnn.benchmark = False
-    torch.backends.cuda.matmul.allow_tf32 = True
-    torch.backends.cudnn.allow_tf32 = True
-
     # Determine size
     W = settings.width
     H = settings.height
