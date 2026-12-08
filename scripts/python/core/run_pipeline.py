@@ -434,9 +434,13 @@ def main(args):
                     "mhe_profile": settings.mhe_profile if settings.ik_type == "mhe" else None,
                 },
                 "filter": {
-                    "order": settings.order,
-                    "cutoff_hz": settings.cutoff_freq,
+                    "order": settings.order if settings.filter_type == "lowpass" else None,
+                    "cutoff_hz": settings.cutoff_freq if settings.filter_type == "lowpass" else None,
                     "type": settings.filter_type,
+                    "one_euro_min_cutoff": (settings.one_euro_min_cutoff
+                                            if settings.filter_type == "one_euro" else None),
+                    "one_euro_beta": (settings.one_euro_beta
+                                      if settings.filter_type == "one_euro" else None),
                 },
                 "variant": run_variant(args.cameras),
                 "subject": {"height": subject_height,

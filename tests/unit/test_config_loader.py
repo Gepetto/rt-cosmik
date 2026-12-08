@@ -117,7 +117,7 @@ def test_without_any_settings_file_the_defaults_are_used(monkeypatch, tmp_path, 
 #: The settings with a closed set of values, and what each accepts.
 ALLOWED = {
     "fusion": ("invvar", "mean", "median"),
-    "filter_type": ("lowpass",),
+    "filter_type": ("lowpass", "one_euro"),
     "ik_type": ("mhe", "sbs"),
     "mhe_backend": ("acados", "fatrop"),
     "mhe_profile": ("realtime", "accurate"),

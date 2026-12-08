@@ -23,7 +23,7 @@ LOGGER = logging.getLogger(__name__)
 #: checks both); the others are compared as strings where they are read.
 CHOICES = {
     "fusion": ("invvar", "mean", "median"),
-    "filter_type": ("lowpass",),
+    "filter_type": ("lowpass", "one_euro"),
     "ik_type": ("mhe", "sbs"),
     "mhe_backend": ("acados", "fatrop"),
     "mhe_profile": ("realtime", "accurate"),
@@ -145,7 +145,9 @@ class DefaultSettings:
     # FILTER
     order: int = 4
     cutoff_freq: float = 10
-    filter_type: str = "lowpass"
+    filter_type: str = "lowpass"  # or "one_euro", which ignores order and cutoff_freq
+    one_euro_min_cutoff: float = 1.0  # Hz, cutoff at rest
+    one_euro_beta: float = 0.0  # Hz per (m/s), how fast the cutoff rises with speed
 
     # MODELS
     cano_path: str = field(init=False)

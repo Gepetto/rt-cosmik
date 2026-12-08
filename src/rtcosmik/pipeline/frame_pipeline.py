@@ -114,7 +114,8 @@ class FramePipeline:
 
     Raises:
         ValueError: ``settings.fusion`` is not one of
-            :data:`~rtcosmik.triangulation.triangulation.FUSION_RULES`.
+            :data:`~rtcosmik.triangulation.triangulation.FUSION_RULES`, or a
+            One-Euro parameter is out of range.
     """
 
     def __init__(self, settings, calibration, subject=None, front_end=None, logger=None):
@@ -126,10 +127,11 @@ class FramePipeline:
         self.settings = settings
         self.calibration = calibration
         height, weight, gender = subject or (None, None, None)
+        # Built first too: a bad filter parameter fails before the models load.
+        self._filter = MarkerFilter(len(settings.marker_names), settings)
         self.front_end = front_end or NLFFrontEnd(settings, calibration)
         self.solver = HumanSolver(settings, gender=gender, height=height, weight=weight,
                                   logger=logger)
-        self._filter = MarkerFilter(len(settings.marker_names), settings)
         self._calibrated = False
 
     def process(self, frames):

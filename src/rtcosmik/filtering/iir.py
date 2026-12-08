@@ -1,12 +1,14 @@
 """Causal filtering of multi-channel signals, one sample at a time.
 
-:class:`IIR` filters any number of channels; :class:`MarkerFilter` applies it
-to the fused landmarks, frame by frame.
+:class:`IIR` filters any number of channels; :class:`MarkerFilter` applies it,
+or the One-Euro filter, to the fused landmarks, frame by frame.
 """
 from dataclasses import dataclass, field
 from scipy import signal
 from typing import Union, Sequence, List
 import numpy as np
+
+from rtcosmik.filtering.one_euro import OneEuro
 
 
 class DimensionError(Exception):
@@ -113,6 +115,11 @@ class IIR:
 class MarkerFilter:
     """Low-pass a stream of marker frames, one frame at a time.
 
+    ``settings.filter_type`` selects the filter: ``"lowpass"``, the Butterworth
+    filter of ``settings.order`` and ``settings.cutoff_freq``, or ``"one_euro"``,
+    the One-Euro filter of ``settings.one_euro_min_cutoff`` and
+    ``settings.one_euro_beta`` (:class:`~rtcosmik.filtering.one_euro.OneEuro`).
+
     :class:`IIR` is stateful -- every call advances ``past_zi`` by as many
     samples as it is handed -- so it must be fed exactly one new sample per
     frame. Handing it a buffer of the last N frames instead, as this pipeline
@@ -133,6 +140,11 @@ class MarkerFilter:
     def __init__(self, marker_count, settings):
         self.marker_count = marker_count
         self.channels = 3 * marker_count
+        self.iir = self.one_euro = None
+        if settings.filter_type == "one_euro":
+            self.one_euro = OneEuro(settings.fs, settings.one_euro_min_cutoff,
+                                    settings.one_euro_beta)
+            return
         self.iir = IIR(num_channel=self.channels,
                        sampling_frequency=settings.fs)
         self.iir.add_filter(order=settings.order, cutoff=settings.cutoff_freq,
@@ -144,5 +156,7 @@ class MarkerFilter:
         The first call seeds the filter state from that frame, so the output
         starts at the signal rather than ramping up from zero.
         """
+        if self.one_euro is not None:
+            return self.one_euro(frame)
         flat = np.asarray(frame, dtype=float).reshape(1, self.channels)
         return self.iir.filter(flat).reshape(self.marker_count, 3)

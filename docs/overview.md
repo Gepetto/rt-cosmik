@@ -53,7 +53,11 @@ accurate, and ill-conditioned when cameras face each other.
 
 The fused landmarks are low-pass filtered by a causal Butterworth filter, one
 frame at a time: fourth order, 10 Hz cutoff by default (`order`, `cutoff_freq`).
-A lower cutoff is smoother and lags more.
+A lower cutoff is smoother and lags more. `filter_type = "one_euro"` selects the
+One-Euro filter instead, whose cutoff rises with speed: each coordinate is
+filtered at $f_c = f_{\min} + \beta\,|\dot{x}|$, the speed itself smoothed at
+1 Hz, so a still body is smoothed hard and a fast one followed with little lag
+(see [Configuration](configuration.md#filtering)).
 
 ### 4. Fitting the model to the person, once
 

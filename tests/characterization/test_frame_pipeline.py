@@ -145,11 +145,12 @@ def test_views_for_another_camera_count_are_refused(stub_solver):
         pipeline.process(None)
 
 
-def _settings_with_fusion(rule):
+def _settings_with(**values):
     import copy
     from rtcosmik.config_loader import settings
     configured = copy.copy(settings)
-    configured.fusion = rule
+    for name, value in values.items():
+        setattr(configured, name, value)
     return configured
 
 
@@ -159,7 +160,17 @@ def test_an_unknown_fusion_setting_is_refused_before_the_front_end_loads(stub_so
     monkeypatch.setattr(module, "NLFFrontEnd",
                         lambda *a, **k: pytest.fail("front end built despite a bad setting"))
     with pytest.raises(ValueError, match="settings.fusion is 'mode'"):
-        FramePipeline(_settings_with_fusion("mode"), _calibration())
+        FramePipeline(_settings_with(fusion="mode"), _calibration())
+
+
+def test_a_broken_filter_setting_is_refused_before_the_front_end_loads(stub_solver,
+                                                                       monkeypatch):
+    import rtcosmik.pipeline.frame_pipeline as module
+    monkeypatch.setattr(module, "NLFFrontEnd",
+                        lambda *a, **k: pytest.fail("front end built despite a bad setting"))
+    broken = _settings_with(filter_type="one_euro", one_euro_min_cutoff=0.0)
+    with pytest.raises(ValueError, match="One-Euro min_cutoff"):
+        FramePipeline(broken, _calibration())
 
 
 def test_the_configured_fusion_rule_is_used(stub_solver):
@@ -173,7 +184,7 @@ def test_the_configured_fusion_rule_is_used(stub_solver):
 
     fused = {}
     for rule in ("median", "mean"):
-        pipeline = FramePipeline(_settings_with_fusion(rule), calibration,
+        pipeline = FramePipeline(_settings_with(fusion=rule), calibration,
                                  front_end=RecordedFrontEnd([views]))
         fused[rule] = pipeline.process(None).fused
         np.testing.assert_array_equal(fused[rule],

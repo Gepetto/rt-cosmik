@@ -72,7 +72,17 @@ Offline runs of a dataset read the person from the dataset's metadata instead
 |---|---|---|
 | `order` | `4` | Order of the Butterworth filter applied to the fused landmarks. |
 | `cutoff_freq` | `10` | Cutoff frequency (Hz): lower is smoother, higher reacts faster. |
-| `filter_type` | `"lowpass"` | Filter type; `"lowpass"` is the only one for now. |
+| `filter_type` | `"lowpass"` | `"lowpass"`: the Butterworth filter of `order` and `cutoff_freq`; `"one_euro"`: the One-Euro filter, which ignores them. |
+| `one_euro_min_cutoff` | `1.0` | One-Euro cutoff (Hz) at rest; must be positive. |
+| `one_euro_beta` | `0.0` | How fast the One-Euro cutoff rises with speed (Hz per m/s); zero or positive. |
+
+The One-Euro filter (Casiez et al., CHI 2012) low-passes each coordinate at a
+cutoff that rises with its speed, `one_euro_min_cutoff + one_euro_beta × |speed|`:
+a still body is smoothed hard, a fast one followed with little lag. With
+`one_euro_beta = 0` it is a first-order low-pass at `one_euro_min_cutoff`. To
+tune it, start with `one_euro_beta = 0` and lower `one_euro_min_cutoff` until a
+still person stops jittering, then raise `one_euro_beta` until fast movements
+stop lagging.
 
 ## Inverse kinematics
 
