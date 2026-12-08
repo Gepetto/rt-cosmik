@@ -65,8 +65,12 @@ On the first frame, the human model of
 [example-robot-data](https://github.com/Gepetto/example-robot-data/tree/devel/robots/human_description)
 is scaled from the person's height, mass and sex with anthropometric tables,
 then its segment lengths and the positions of the landmarks on its segments are
-set from the measured landmarks. The person should stand still and fully in
-view for this. The model is described in [Outputs](outputs.md#the-human-model).
+set from the measured landmarks. The posture of that first frame is then fitted
+by the moving-horizon problem on that frame alone, pulled toward the zero
+posture, and each landmark is moved onto its measurement in that posture. Both
+types of inverse kinematics start from this fit. The person should stand still
+and fully in view for this. The model is described in
+[Outputs](outputs.md#the-human-model).
 
 ### 5. Inverse kinematics
 

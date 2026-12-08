@@ -6,7 +6,7 @@ kinematics methods, chosen by `ik_type` in `settings.py`:
 | `ik_type` | Method | When to use it |
 |---|---|---|
 | `"mhe"` (default) | Moving-horizon estimation: the model is fitted to the landmarks of the last `N` frames at once, under joint limits, with a smoothness cost. The newest pose is returned. | Always, unless you need the last millisecond. On COMFI it was 1.4° more accurate than `"sbs"` for 1.7 ms more per frame. |
-| `"sbs"` | Sample by sample: a damped quadratic program per frame. | Debugging, or a machine without a generated solver. |
+| `"sbs"` | Sample by sample: a damped quadratic program per frame, starting from the same first-frame fit as `"mhe"`. | Debugging, or a machine without a generated solver. |
 
 The moving-horizon problem is
 

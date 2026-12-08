@@ -87,7 +87,17 @@ class HumanSolver:
         return self.step(mks_dict)
 
     def calibrate(self, mks_dict):
-        """Build and calibrate the model against one frame, returning its ``q``."""
+        """Build and calibrate the model against one frame, returning its ``q``.
+
+        Both IK types start from the same first-frame fit
+        (:meth:`_fit_first_frame`), so they differ only in how later frames are
+        tracked.
+        """
+        ik_type = self.settings.ik_type
+        if ik_type not in ("sbs", "mhe"):
+            raise ValueError(
+                "Invalid ik type, should be sbs (sample by sample) or mhe "
+                "(moving horizon estimation)")
         human = robex.human.HumanLoader(
             height=self.height, weight=self.weight, gender=self.gender).robot
         self.model = human.model
@@ -99,15 +109,11 @@ class HumanSolver:
         self.model = mks_registration(
             self.model, mks_dict, gender=self.gender, subject_height=self.height)
 
-        ik_type = self.settings.ik_type
+        q = self._fit_first_frame(mks_dict)
         if ik_type == "sbs":
-            q = self._calibrate_sbs(mks_dict)
-        elif ik_type == "mhe":
-            q = self._calibrate_mhe(mks_dict)
+            self._init_sbs(q, mks_dict)
         else:
-            raise ValueError(
-                "Invalid ik type, should be sbs (sample by sample) or mhe "
-                "(moving horizon estimation)")
+            self._ik = self._build_mhe_solver()
 
         self.data = self.model.createData()
         self.calibrated = True
@@ -127,22 +133,9 @@ class HumanSolver:
 
     # -- calibration internals -------------------------------------------
 
-    def _calibrate_sbs(self, mks_dict):
-        omega = {key: 1 for key in self.settings.keys_to_track_list}
-        q = pin.neutral(self.model)
-        self._ik = RT_IK(self.model, mks_dict, q, self.settings.keys_to_track_list,
-                         self.settings.dt, omega)
-        q = self._ik.solve_ik_sample_casadi()
-        self._ik._q0 = q
-
-        # Recalibrate briefly the markers translation in joint frames
-        self.model = recalibrate_marker_frames_in_joint_space(
-            self.model, q, mks_dict, self.settings.marker_names)
-        self._ik = RT_IK(self.model, mks_dict, q, self.settings.keys_to_track_list,
-                         self.settings.dt, omega)
-        return q
-
-    def _calibrate_mhe(self, mks_dict):
+    def _fit_first_frame(self, mks_dict):
+        """Fit the posture of the first frame by the MHE, pulled toward the zero
+        posture, then move each marker onto its measurement in that posture."""
         settings = self.settings
         self._ik = RT_SWIKA_FATROP(self.model, settings.keys_to_track_list,
                                    settings.N)
@@ -155,11 +148,15 @@ class HumanSolver:
 
         q = self._solve_mhe(mks_dict, append=False)
 
-        # Recalibrate briefly the markers translation in joint frames
         self.model = recalibrate_marker_frames_in_joint_space(
             self.model, q, mks_dict, settings.marker_names)
-        self._ik = self._build_mhe_solver()
         return q
+
+    def _init_sbs(self, q, mks_dict):
+        omega = {key: 1 for key in self.settings.keys_to_track_list}
+        self._ik = RT_IK(self.model, mks_dict, q, self.settings.keys_to_track_list,
+                         self.settings.dt, omega)
+        self._ik._q0 = q
 
     def _build_mhe_solver(self):
         """The steady-state MHE solver, on whichever backend is configured.
