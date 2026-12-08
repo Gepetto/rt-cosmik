@@ -12,10 +12,13 @@ to disk with no re-encode, and raw BGR frames on stdout for the pipeline. So
 recording becomes nearly free rather than a second decode/encode cycle.
 
 The same class replays a recording as if it were a camera. With ``realtime=True``
-ffmpeg's ``-re`` paces the file at its native frame rate, which is what makes a
+frames are handed out at the file's own frame rate, which is what makes a
 replay a real test: without pacing the pipeline is simply handed frames as fast
 as it can take them, which measures throughput but proves nothing about whether
-it keeps up with a live stream or drops frames.
+it keeps up with a live stream or drops frames. The pacing is done here, not
+with ffmpeg's ``-re``: ``-re`` keeps to a schedule counted from ffmpeg's start,
+so a reader that pauses (the calibration hold) gets the missed time back as a
+burst of frames. A camera does not do that, and neither does this source.
 
 The grab/retrieve split mirrors ``cv2.VideoCapture`` so the barrier protocol in
 :class:`rtcosmik.camera.camera.Camera` is unchanged: every camera is told to
@@ -26,6 +29,7 @@ import logging
 import os
 import shutil
 import subprocess
+import time
 
 import numpy as np
 
@@ -35,6 +39,29 @@ LOGGER = logging.getLogger(__name__)
 def ffmpeg_available():
     """Whether an ffmpeg binary is on PATH."""
     return shutil.which("ffmpeg") is not None
+
+
+def probe_frame_rate(path):
+    """The video stream's frame rate (frames per second), read with ffprobe.
+
+    Raises:
+        RuntimeError: ffprobe is missing, or the file has no readable rate.
+    """
+    if shutil.which("ffprobe") is None:
+        raise RuntimeError("ffprobe is not on PATH; it is needed to pace a replay")
+    out = subprocess.run(
+        ["ffprobe", "-v", "error", "-select_streams", "v:0",
+         "-show_entries", "stream=r_frame_rate", "-of", "csv=p=0", str(path)],
+        capture_output=True, text=True)
+    try:
+        num, den = out.stdout.strip().split("/")
+        rate = float(num) / float(den)
+    except (ValueError, ZeroDivisionError):
+        rate = 0.0
+    if not rate > 0:
+        raise RuntimeError(f"cannot read the frame rate of {path}: "
+                           f"{out.stderr.strip() or out.stdout.strip() or 'no video stream'}")
+    return rate
 
 
 class FFmpegSource:
@@ -71,6 +98,8 @@ class FFmpegSource:
         self._proc = None
         self._pending = None
         self.frames_read = 0
+        self._period = None     # seconds per frame when pacing a replay
+        self._due = None        # when the next paced frame is due
 
     # -- lifecycle --------------------------------------------------------
 
@@ -81,6 +110,9 @@ class FFmpegSource:
                 "ffmpeg is not on PATH; install it or use the OpenCV source")
         if not self.is_device and not os.path.isfile(self.source):
             raise FileNotFoundError(f"no such recording: {self.source}")
+        if self.realtime and not self.is_device:
+            self._period = 1.0 / probe_frame_rate(self.source)
+            self._due = None
         if self.record_path:
             os.makedirs(os.path.dirname(os.path.abspath(self.record_path)),
                         exist_ok=True)
@@ -104,10 +136,6 @@ class FFmpegSource:
                     "-f", "v4l2", "-input_format", self.input_format,
                     "-video_size", f"{self.width}x{self.height}",
                     "-framerate", str(self.fps)]
-        elif self.realtime:
-            # Pace the file at its own frame rate. Without this a replay is just
-            # a fast file read and cannot show whether the pipeline keeps up.
-            cmd += ["-re"]
         cmd += ["-i", self.source]
 
         if self.record_path:
@@ -149,6 +177,8 @@ class FFmpegSource:
         """
         if self._proc is None:
             return False
+        if self._period is not None:
+            self._pace()
         buf = bytearray(self._frame_bytes)
         view = memoryview(buf)
         got = 0
@@ -160,6 +190,20 @@ class FFmpegSource:
             got += chunk
         self._pending = buf
         return True
+
+    def _pace(self):
+        """Wait until the next replayed frame is due, as a camera would deliver it.
+
+        A reader more than one frame late -- the calibration hold, a stall --
+        restarts the schedule from now: the replay resumes where the reader
+        stopped, at the recording's rate, instead of catching up in a burst.
+        """
+        now = time.perf_counter()
+        if self._due is None or now - self._due > self._period:
+            self._due = now
+        elif self._due > now:
+            time.sleep(self._due - now)
+        self._due += self._period
 
     def retrieve(self):
         """Return the frame grabbed last, as an (H, W, 3) BGR array."""
