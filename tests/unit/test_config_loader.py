@@ -206,3 +206,28 @@ def test_the_choices_follow_the_code():
     assert set(ALLOWED["mhe_backend"]) == set(SOLVER_PROFILES)
     for backend, profiles in SOLVER_PROFILES.items():
         assert set(ALLOWED["mhe_profile"]) == set(profiles), backend
+
+
+def test_joints_to_lock_load(monkeypatch, tmp_path):
+    _use_settings_file(monkeypatch, tmp_path, "mine.py",
+                       _settings_text("self.locked_joints = ['left_wrist_Z', 'right_wrist_Z']"))
+    assert load_settings().locked_joints == ["left_wrist_Z", "right_wrist_Z"]
+
+
+def test_an_unknown_joint_to_lock_is_an_error(monkeypatch, tmp_path):
+    # apply_joint_locks would refuse it too, but only on the first frame.
+    message, _ = _load_error(monkeypatch, tmp_path,
+                             "self.locked_joints = ['left_wrist_Z', 'left_wrsit_X']")
+    assert ("locked_joints names a joint the model does not have: 'left_wrsit_X' "
+            "(did you mean 'left_wrist_X'?)") in message
+
+
+def test_locked_joints_must_be_a_list(monkeypatch, tmp_path):
+    message, _ = _load_error(monkeypatch, tmp_path, "self.locked_joints = 'left_wrist_Z'")
+    assert "locked_joints must be a list of joint names, got 'left_wrist_Z'" in message
+
+
+def test_the_lockable_joints_are_the_models():
+    import example_robot_data as robex
+    model = robex.human.HumanLoader(height=1.8, weight=70.0, gender="m").robot.model
+    assert config_loader.MODEL_JOINTS == tuple(list(model.names)[2:])   # past universe and root

@@ -432,6 +432,7 @@ def main(args):
                     "horizon_N": settings.N if settings.ik_type == "mhe" else None,
                     "cost_weights": list(settings.cost_weights) if settings.ik_type == "mhe" else None,
                     "mhe_profile": settings.mhe_profile if settings.ik_type == "mhe" else None,
+                    "locked_joints": list(settings.locked_joints),
                 },
                 "filter": {
                     "order": settings.order if settings.filter_type == "lowpass" else None,

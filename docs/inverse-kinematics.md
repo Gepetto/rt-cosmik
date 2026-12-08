@@ -48,6 +48,30 @@ and on ROS, jump to the other triple: for example from (179.5°, 150°, −45°)
 angle by angle. The re-seed is off by default until it is validated on the full
 model.
 
+## Locking joints
+
+`locked_joints` in `settings.py` names joints held at zero, for a marker set
+that cannot observe them. With no landmark beyond the wrist, for example, the
+wrist angles are free to absorb error and pass it up the arm. The names are the
+model's joint names, listed in `rtcosmik.config_loader.MODEL_JOINTS`; an
+unknown name is refused when the settings load. By default nothing is locked.
+
+A lock narrows the joint's limits to ±0.0001 rad (0.006°) rather than to
+exactly zero, because acados' interior-point QP needs a box with an inside. The
+model keeps all its joints, so `joint_angles.csv` keeps its columns, and a
+locked joint reads 0 within 0.0001 rad. The lock applies to the first-frame fit
+and to both IK types.
+
+Locking a joint that the landmarks do observe moves its motion into the joints
+next to it. On the sample recording, locking the thorax and the wrists moved
+the forearm rotation (`elbow_Y`) by up to 20° (95th percentile) and raised the
+95th-percentile marker residual from 17 to 21 mm. Lock only what the landmarks
+cannot observe.
+
+The joint limits are not built into the generated solver: like the subject's
+geometry, they are handed to it at calibration. Locking joints, or changing
+which ones, therefore needs no regeneration.
+
 ## Backends
 
 `mhe_backend` picks the solver of the moving-horizon problem:
@@ -73,8 +97,9 @@ Output goes to `ocp/<backend>/<profile>/`. Expect ~55 s per acados artefact and
 The optimal control problem is parameterized by the subject's geometry (segment
 lengths and marker offsets), so **one generated solver serves every person**:
 calibrating a new subject sets parameters in under a millisecond instead of
-recompiling for 20-40 s mid-session. Generation needs no subject data at all,
-only the model's topology, which is the same for everybody.
+recompiling for 20-40 s mid-session. The joint limits are set the same way, so
+[locked joints](#locking-joints) use the same solver. Generation needs no
+subject data at all, only the model's topology, which is the same for everybody.
 
 Each artefact carries an `ocp_manifest.json` recording what it was built from.
 The pipeline refuses to load one that no longer matches your configuration, and

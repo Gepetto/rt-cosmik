@@ -411,6 +411,8 @@ class RT_SWIKA_FATROP:
         (self._cmodel, self._p_sym, self._p_value,
          self._joint_ids, self._frame_ids) = ocp_model.parameterize(
             self._pin_model, self._keys_to_track)
+        # The joint limits are a solver input too, so a lock needs no regeneration.
+        self._lower, self._upper = self._joint_limits(self._pin_model)
 
         self._ocp_func_cache = None
         if code != 'c':
@@ -436,11 +438,19 @@ class RT_SWIKA_FATROP:
         """Point the solver at a newly calibrated subject, with no regeneration.
 
         Extraction order is fixed by the id lists produced when the OCP was
-        parameterized, so this cannot drift from what was generated.
+        parameterized, so this cannot drift from what was generated. The joint
+        limits, locked joints included, are taken from the same model.
         """
         self._p_value = ocp_model.extract_params(
             calibrated_model, self._joint_ids, self._frame_ids)
+        self._lower, self._upper = self._joint_limits(calibrated_model)
         return self._p_value
+
+    def _joint_limits(self, pin_model):
+        """Position limits of the bounded coordinates: all of q past the freeflyer."""
+        start = 7 if self._with_freeflyer else 0
+        return (np.array(pin_model.lowerPositionLimit[start:self._nq]),
+                np.array(pin_model.upperPositionLimit[start:self._nq]))
 
     def describe(self, dt=None):
         """What this OCP bakes in, for the manifest.
@@ -509,6 +519,12 @@ class RT_SWIKA_FATROP:
         # horizon: one column per node so it maps alongside the states.
         geom = opti.parameter(self.n_params)
 
+        # Joint limits of q past the freeflyer, inputs rather than constants so
+        # that one generated function serves locked joints too.
+        start = 7 if self._with_freeflyer else 0
+        lower = opti.parameter(self._nq - start)
+        upper = opti.parameter(self._nq - start)
+
         X = []
         U = []
 
@@ -526,12 +542,8 @@ class RT_SWIKA_FATROP:
                 opti.subject_to(X[k+1]==xkp1)
                 
             # Set the constraint for the joint limits
-            if self._with_freeflyer:
-                for i in range(7,self._nq):
-                    opti.subject_to(opti.bounded(self._pin_model.lowerPositionLimit[i],X[k][i],self._pin_model.upperPositionLimit[i]))
-            else : 
-                for i in range(self._nq):
-                    opti.subject_to(opti.bounded(self._pin_model.lowerPositionLimit[i],X[k][i],self._pin_model.upperPositionLimit[i]))
+            for i in range(start, self._nq):
+                opti.subject_to(opti.bounded(lower[i - start], X[k][i], upper[i - start]))
 
         X = casadi.hcat(X)
         U = casadi.hcat(U)
@@ -560,7 +572,7 @@ class RT_SWIKA_FATROP:
 
         opti.solver('fatrop', options)
 
-        ocp_func = opti.to_function('ocp', [X,U,marker_meas, X0, cost_weights, dt, geom], [X,U], ['Xin','Uin', 'marker_meas', 'X0', 'cost_weights', 'dt', 'geom'],['Xout','Uout'])
+        ocp_func = opti.to_function('ocp', [X,U,marker_meas, X0, cost_weights, dt, geom, lower, upper], [X,U], ['Xin','Uin', 'marker_meas', 'X0', 'cost_weights', 'dt', 'geom', 'lower', 'upper'],['Xout','Uout'])
         return ocp_func
         
     # Generated-code artefact names, inside the backend's artifact directory.
@@ -632,7 +644,8 @@ class RT_SWIKA_FATROP:
         else:
             raise ValueError(f"ik_code should be 'c' or 'python', got {self._code!r}")
 
-        X, U = ocp_fun(X, U, marker_meas, X0, cost_weights, dt, self._p_value)
+        X, U = ocp_fun(X, U, marker_meas, X0, cost_weights, dt, self._p_value,
+                       self._lower, self._upper)
         return X, U
 
 
@@ -749,6 +762,7 @@ class RT_SWIKA_ACADOS:
 
         self._w_cache = None   # last cost_weights, to skip redundant W updates
         self._ocp_solver = self._create_ocp_solver(build=build)
+        self._set_joint_limits(self._pin_model)
 
     @property
     def n_params(self):
@@ -760,11 +774,13 @@ class RT_SWIKA_ACADOS:
 
         Geometry is constant over the horizon, so the same vector goes to every
         stage. Costs ~0.04 ms against the 20-40 s a regeneration would take.
+        The joint limits, locked joints included, are taken from the same model.
         """
         self._p_value = ocp_model.extract_params(
             calibrated_model, self._joint_ids, self._frame_ids)
         for k in range(self._N):
             self._ocp_solver.set(k, "p", self._p_value)
+        self._set_joint_limits(calibrated_model)
         # Clear the iterate and the duals. acados carries internal state between
         # solves (that is what makes warm starting work), so without this the
         # first frames after a subject change are pulled by the previous
@@ -773,6 +789,21 @@ class RT_SWIKA_ACADOS:
         self._ocp_solver.reset()
         self._params_set = True
         return self._p_value
+
+    def _set_joint_limits(self, pin_model):
+        """Bound the joint-limit constraint of _create_ocp_solver by the model's limits.
+
+        q past the freeflyer, on stages 1 to N-1, the last one terminal: acados
+        does not copy path constraints to stage 0, which has none.
+        """
+        start = 7 if self._with_freeflyer else 0
+        if self._nq == start:
+            return
+        lower = np.array(pin_model.lowerPositionLimit[start:self._nq])
+        upper = np.array(pin_model.upperPositionLimit[start:self._nq])
+        for k in range(1, self._N):
+            self._ocp_solver.constraints_set(k, "lh", lower)
+            self._ocp_solver.constraints_set(k, "uh", upper)
 
     def describe(self, dt=None):
         """What this OCP bakes in, for the manifest."""
@@ -856,14 +887,14 @@ class RT_SWIKA_ACADOS:
         ocp.cost.yref_e = np.zeros(nmc + nx)
 
         # Joint limits on q (freeflyer 0..6 skipped), at stage and terminal nodes.
-        if self._with_freeflyer:
-            q_con = cx[7:self._nq]
-            lo = np.array(self._pin_model.lowerPositionLimit[7:self._nq])
-            hi = np.array(self._pin_model.upperPositionLimit[7:self._nq])
-        else:
-            q_con = cx[:self._nq]
-            lo = np.array(self._pin_model.lowerPositionLimit[:self._nq])
-            hi = np.array(self._pin_model.upperPositionLimit[:self._nq])
+        # Their values are set at runtime (_set_joint_limits), from the model the
+        # solver serves, so they stay out of the generated code: acados names the
+        # compiled solver after a hash that includes these bounds, and a locked
+        # joint would otherwise look for a solver never generated. Placeholders,
+        # wider than any joint range, stand in until then.
+        q_con = cx[7:self._nq] if self._with_freeflyer else cx[:self._nq]
+        hi = np.full(q_con.shape[0], 2 * np.pi)
+        lo = -hi
         if q_con.shape[0] > 0:
             model.con_h_expr = q_con
             ocp.constraints.lh = lo

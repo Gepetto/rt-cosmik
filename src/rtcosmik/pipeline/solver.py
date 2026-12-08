@@ -17,7 +17,8 @@ import pinocchio as pin
 import example_robot_data as robex
 
 from rtcosmik.human_model.model_utils import (
-    scale_human_model, mks_registration, recalibrate_marker_frames_in_joint_space)
+    scale_human_model, mks_registration, recalibrate_marker_frames_in_joint_space,
+    apply_joint_locks)
 from rtcosmik.ik.ik import RT_IK, RT_SWIKA_FATROP, RT_SWIKA_ACADOS
 from rtcosmik.ik import ocp_model
 from rtcosmik.ik.shoulder_branch import BranchReseed, HOLD_SECONDS
@@ -107,6 +108,13 @@ class HumanSolver:
         self.model = human.model
         self.collision_model = human.collision_model
         self.visual_model = human.visual_model
+
+        # Before the scaling and the fit, and as build_structural_model does for
+        # the generated OCP, whose fingerprint holds the limits.
+        locked = self.settings.locked_joints
+        if locked:
+            apply_joint_locks(self.model, locked)
+            self.logger.info(f"[MODEL] locked {len(locked)} DoF: {', '.join(locked)}")
 
         self.model = scale_human_model(
             self.model, mks_dict, gender=self.gender, subject_height=self.height)

@@ -143,6 +143,11 @@ class Settings:
     # triple (docs/inverse-kinematics.md, "Shoulder branch"). Off until validated
     # on the full model.
     shoulder_reseed: bool = False
+    # Joints pinned at zero (within 1e-4 rad), e.g. ["left_wrist_Z", "left_wrist_X"],
+    # for a marker set that cannot observe them; names in
+    # rtcosmik.config_loader.MODEL_JOINTS. The generated OCP takes the limits at
+    # calibration, so no regeneration (docs/inverse-kinematics.md, "Locking joints").
+    locked_joints: list = field(default_factory=list)
 
     # if ik_type = "mhe"
     mhe_backend: str = "acados" # solver backend: "fatrop" (validated reference) or "acados"

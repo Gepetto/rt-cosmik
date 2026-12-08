@@ -119,13 +119,22 @@ def test_two_different_people_share_a_fingerprint(keys):
     (lambda d: d.update(N=d["N"] + 1), "N"),
     (lambda d: d.update(keys_to_track=d["keys_to_track"][:-1]), "tracked markers"),
     (lambda d: d.update(with_freeflyer=False), "freeflyer"),
-    (lambda d: d.update(lower_limit=[v - 1 for v in d["lower_limit"]]), "limits"),
 ])
 def test_fingerprint_catches_a_changed_formulation(structural_model, keys, mutate, label):
     base = _describe(structural_model, keys)
     changed = json.loads(json.dumps(base))
     mutate(changed)
     assert ocp_model.fingerprint(base) != ocp_model.fingerprint(changed), label
+
+
+def test_joint_limits_are_not_in_the_fingerprint(structural_model, keys):
+    """The limits reach the solver at calibration (set_model_params), like the
+    geometry, so locking a joint reuses the generated OCP instead of regenerating it."""
+    from rtcosmik.human_model.model_utils import apply_joint_locks
+    locked = ocp_model.build_structural_model(settings)
+    apply_joint_locks(locked, ["left_wrist_Z", "left_wrist_X"])
+    assert ocp_model.fingerprint(_describe(locked, keys)) == \
+        ocp_model.fingerprint(_describe(structural_model, keys))
 
 
 def test_dt_is_recorded_for_acados_and_not_for_fatrop(structural_model, keys):

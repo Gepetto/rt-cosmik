@@ -176,6 +176,10 @@ def describe(pin_model, keys_to_track, N, dt, with_freeflyer, joint_ids, frame_i
             verified: the same compiled solver returns different trajectories for
             dt=0.025 and dt=0.100. Putting dt in fatrop's fingerprint would throw
             away a valid 200 s build every time the framerate changed.
+
+    The joint limits are not in it either: both backends take them at
+    calibration (``set_model_params``), like the geometry, so a locked joint
+    (``settings.locked_joints``) reuses the generated artefact.
     """
     return {
         "joint_names": [str(n) for n in pin_model.names],
@@ -196,8 +200,6 @@ def describe(pin_model, keys_to_track, N, dt, with_freeflyer, joint_ids, frame_i
         "solver_options": (None if solver_options is None
                            else {k: (round(v, 12) if isinstance(v, float) else v)
                                  for k, v in sorted(solver_options.items())}),
-        "lower_limit": np.asarray(pin_model.lowerPositionLimit, float).round(12).tolist(),
-        "upper_limit": np.asarray(pin_model.upperPositionLimit, float).round(12).tolist(),
     }
 
 
@@ -334,10 +336,11 @@ def register_marker_frames(model):
 def build_structural_model(settings, gender=None, height=None, weight=None):
     """The model an OCP is generated from: correct structure, no real numbers.
 
-    Only the topology, joint types, rotations, position limits and the frame set
-    reach the generated code -- verified: a deliberately bogus marker set yields
-    a byte-identical fingerprint and symbolic FK. Every translation is a
-    parameter, supplied per subject by ``set_model_params``.
+    Only the topology, joint types, rotations and the frame set reach the
+    generated code -- verified: a deliberately bogus marker set yields a
+    byte-identical fingerprint and symbolic FK. Every translation is a
+    parameter, and the joint limits a runtime bound, both supplied per subject
+    by ``set_model_params``.
 
     So this deliberately skips ``scale_human_model`` and ``mks_registration``:
     both exist to compute translations, and both would need a marker capture to

@@ -33,6 +33,21 @@ CHOICES = {
     "shoulder_reseed": (False, True),
 }
 
+#: The model's articulated joints, the names ``locked_joints`` may use, in the
+#: model's order. They come from example-robot-data's human model;
+#: tests/unit/test_config_loader.py checks them against it.
+MODEL_JOINTS = (
+    "left_hip_Z", "left_hip_X", "left_hip_Y", "left_knee_Z", "left_ankle_Z", "left_ankle_X",
+    "middle_lumbar_Z", "middle_lumbar_X",
+    "middle_thoracic_Z", "middle_thoracic_X", "middle_thoracic_Y",
+    "left_clavicle_joint_X", "left_shoulder_Z", "left_shoulder_X", "left_shoulder_Y",
+    "left_elbow_Z", "left_elbow_Y", "left_wrist_Z", "left_wrist_X",
+    "middle_cervical_Z", "middle_cervical_X", "middle_cervical_Y",
+    "right_clavicle_joint_X", "right_shoulder_Z", "right_shoulder_X", "right_shoulder_Y",
+    "right_elbow_Z", "right_elbow_Y", "right_wrist_Z", "right_wrist_X",
+    "right_hip_Z", "right_hip_X", "right_hip_Y", "right_knee_Z", "right_ankle_Z", "right_ankle_X",
+)
+
 
 def _guess_project_root() -> Path:
     """Best-effort root discovery for editable and source checkouts."""
@@ -163,6 +178,7 @@ class DefaultSettings:
     ik_type: str = "mhe"
     ik_code: str = "c"
     shoulder_reseed: bool = False
+    locked_joints: list = field(default_factory=list)  # names from MODEL_JOINTS
     mhe_backend: str = "acados"  # "acados" or "fatrop" (validated reference)
     mhe_profile: str = "realtime"  # "realtime" or "accurate"
     cost_weights: list = field(default_factory=lambda: [1, 1e-3, 1e-5])
@@ -253,6 +269,17 @@ def _problems(loaded):
     for name, allowed in CHOICES.items():
         if name in values and values[name] not in allowed:
             problems.append(f"{name} is {values[name]!r}; expected one of {allowed}")
+
+    # apply_joint_locks refuses an unknown joint too, but only on the first frame.
+    locked = values.get("locked_joints", [])
+    if not isinstance(locked, (list, tuple)):
+        problems.append(f"locked_joints must be a list of joint names, got {locked!r}")
+    else:
+        for joint in locked:
+            if joint not in MODEL_JOINTS:
+                close = difflib.get_close_matches(str(joint), MODEL_JOINTS, n=1)
+                problems.append(f"locked_joints names a joint the model does not have: {joint!r}"
+                                + (f" (did you mean {close[0]!r}?)" if close else ""))
 
     # The landmarks are matched to their names by position (dict(zip(...))),
     # so lists that disagree would silently drop or misname landmarks.
