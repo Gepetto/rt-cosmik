@@ -143,3 +143,17 @@ def test_views_for_another_camera_count_are_refused(stub_solver):
     pipeline = _pipeline([three_views])
     with pytest.raises(ValueError, match="3 views but the calibration has 2 cameras"):
         pipeline.process(None)
+
+
+def test_default_front_end_uses_the_given_image_size(monkeypatch):
+    """PipelineProcess sizes NLF from its frame shape, not from the settings."""
+    import rtcosmik.nlf.nlf as nlf
+    from rtcosmik.config_loader import settings
+    from rtcosmik.pipeline.frame_pipeline import NLFFrontEnd
+    built = {}
+    monkeypatch.setattr(nlf, "NLFEstimator", lambda **kwargs: built.update(kwargs))
+
+    NLFFrontEnd(settings, _calibration(), image_size=(640, 480))
+    assert built["image_size"] == (640, 480)
+    NLFFrontEnd(settings, _calibration())
+    assert built["image_size"] == (settings.width, settings.height)

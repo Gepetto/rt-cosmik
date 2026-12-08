@@ -72,9 +72,13 @@ class FrameResult:
 
 
 class NLFFrontEnd:
-    """The default front end: person detection, NLF, then per-view ``Views``."""
+    """The default front end: person detection, NLF, then per-view ``Views``.
 
-    def __init__(self, settings, calibration):
+    Args:
+        image_size: ``(width, height)`` of the frames; None for the settings' size.
+    """
+
+    def __init__(self, settings, calibration, image_size=None):
         # Imported here so FramePipeline itself loads without the GPU stack.
         from rtcosmik.model_weights import resolve_detector_engine
         from rtcosmik.nlf.nlf import NLFEstimator, extract_views
@@ -84,7 +88,7 @@ class NLFFrontEnd:
             yolo_path=resolve_detector_engine(settings.yolo_path, self._num_cameras),
             nlf_path=settings.nlf_path,
             cano_path=settings.cano_path,
-            image_size=(settings.width, settings.height),
+            image_size=image_size or (settings.width, settings.height),
             cam_Ks=calibration.intrinsics,
             indices=settings.nlf_indices,
             conf=settings.yolo_conf,

@@ -1,5 +1,4 @@
 """The live pipeline: one process from the cameras' images to joint angles."""
-import torch
 import numpy as np
 import pinocchio as pin
 from datetime import datetime
@@ -7,15 +6,12 @@ from multiprocessing import Process, Array, Lock, Value, Event, Queue
 from typing import List
 import time
 
-from rtcosmik.nlf.nlf import NLFEstimator, extract_views
-from rtcosmik.triangulation.triangulation import reconstruct_3d
-from rtcosmik.filtering.iir import MarkerFilter
-from rtcosmik.pipeline.solver import HumanSolver
+from rtcosmik.pipeline.frame_pipeline import (
+    Calibration, FramePipeline, FrameStatus, NLFFrontEnd)
 from rtcosmik.saver.recorder import Recorder
 from rtcosmik.viewer.async_display import AsyncDisplay
 from rtcosmik.viewer.viewer import Viewer
 from rtcosmik.camera.cam_utils import load_camera_parameters,load_world_transformation
-from rtcosmik.model_weights import resolve_detector_engine
 
 import logging
 
@@ -135,9 +131,16 @@ class PipelineProcess(Process):
 
     def run(self):
         """Process frames until ``stop_event`` is set, then log the timing summary."""
-        height, weight, gender = self.subject or (None, None, None)
-        self.solver = HumanSolver(self.settings, gender=gender, height=height,
-                                  weight=weight, logger=self.logger)
+        # Front end, fusion, world transform, filter and IK (docs/adr/0005).
+        # Built here, in the child process, never pickled.
+        calibration = Calibration(intrinsics=self.mtxs, projections=self.projections,
+                                  world_R=self.world_R1_cam, world_T=self.world_T1_cam)
+        pipeline = FramePipeline(
+            self.settings, calibration, subject=self.subject,
+            front_end=NLFFrontEnd(self.settings, calibration,
+                                  image_size=(self.frame_shape[1], self.frame_shape[0])),
+            logger=self.logger)
+        self.solver = pipeline.solver
 
         # Recording and display both live here now, with the data. The display
         # is a thread that drops frames when it falls behind, so a slow viewer
@@ -159,20 +162,6 @@ class PipelineProcess(Process):
         display = AsyncDisplay(logger=self.logger)
         display.__enter__()
         viewer = None
-
-        est = NLFEstimator(
-            yolo_path=resolve_detector_engine(self.settings.yolo_path, self.num_cameras),
-            nlf_path=self.settings.nlf_path,
-            cano_path=self.settings.cano_path,
-            image_size=(self.frame_shape[1], self.frame_shape[0]),
-            cam_Ks=self.mtxs,
-            indices=self.settings.nlf_indices,
-            conf=self.settings.yolo_conf,
-            imgsz=self.settings.yolo_imgsz,
-            device=self.settings.device,
-        )
-
-        marker_filter = MarkerFilter(len(self.settings.marker_names), self.settings)
 
         try:
             while not self.stop_event.is_set():
@@ -205,27 +194,15 @@ class PipelineProcess(Process):
                     self.last_frame_counters = new_counters.copy()
                     t_wait = time.perf_counter()
 
-                    nlf_out, infer_ms, yres, boxes = est.estimate_from_frames(frames)
-                    t_pose = time.perf_counter()
-
-                    views = extract_views(nlf_out, self.num_cameras)
-                    p3d = reconstruct_3d(views, self.projections)
-                    t_rec = time.perf_counter()
-                    if len(p3d) == 0:
+                    result = pipeline.process(frames)
+                    frame_ms = result.timings_ms
+                    if result.status is FrameStatus.LOST:
                         continue
 
-                    p3d_np = torch.from_numpy(p3d).to(dtype=torch.float32)
+                    mks_dict = dict(zip(self.settings.marker_names, result.markers))
+                    q = result.q
 
-                    p3d_in_world=np.array([np.dot(self.world_R1_cam,point) + self.world_T1_cam for point in p3d_np])
-
-                    # One frame in, one filtered frame out. IIR.filter is
-                    # stateful, so it must see each sample exactly once.
-                    augmented_markers = marker_filter(p3d_in_world)
-
-                    mks_dict = dict(zip(self.settings.marker_names, augmented_markers))
-
-                    if self.first_sample:
-                        q = self.solver.calibrate(mks_dict)
+                    if result.status is FrameStatus.CALIBRATING:
                         self.first_sample = False
                         # Built here, from the *calibrated* model. The old
                         # viewer process rebuilt its own from settings
@@ -239,9 +216,7 @@ class PipelineProcess(Process):
                                         self.solver.visual_model,
                                         self.settings.marker_names)
                     else:
-                        t_ik0 = time.perf_counter()
-                        q = self.solver.step(mks_dict)
-                        stage_ms["ik"].append((time.perf_counter()-t_ik0)*1e3)
+                        stage_ms["ik"].append(frame_ms["ik"])
 
                         t_rec0 = time.perf_counter()
                         recorder.record(new_counters, mks_dict, q)
@@ -255,13 +230,13 @@ class PipelineProcess(Process):
                         stage_ms["display"].append(
                             (time.perf_counter()-t_disp0)*1e3)
                         stage_ms["wait"].append((t_wait-t_loop0)*1e3)
-                        stage_ms["pose"].append((t_pose-t_wait)*1e3)
-                        stage_ms["reconstruct"].append((t_rec-t_pose)*1e3)
+                        stage_ms["pose"].append(frame_ms["pose"])
+                        stage_ms["reconstruct"].append(frame_ms["reconstruct"])
                         loop_ms = (time.perf_counter()-t_loop0)*1e3
                         stage_ms["loop"].append(loop_ms)
 
                         recent["loop"].append(loop_ms)
-                        recent["pose"].append((t_pose-t_wait)*1e3)
+                        recent["pose"].append(frame_ms["pose"])
                         recent["ik"].append(stage_ms["ik"][-1])
                         recent["skip"].append(skipped[-1] if skipped else 1)
                         now = time.perf_counter()
