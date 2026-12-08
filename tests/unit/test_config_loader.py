@@ -10,6 +10,7 @@ import importlib.util
 import logging
 import os
 import sys
+from pathlib import Path
 
 import pytest
 
@@ -35,13 +36,15 @@ def test_default_settings_match_settings_py():
         assert getattr(fallback, name, None) == getattr(project, name, None), name
 
 
-GOOD = """from dataclasses import dataclass
+def _settings_text(*statements):
+    """A settings file: the repository's settings.py, then ``statements`` in __post_init__."""
+    body = "".join(f"        {statement}\n" for statement in statements)
+    return (f"from runpy import run_path\n\nBase = run_path({SETTINGS_PY!r})['Settings']\n\n\n"
+            f"class Settings(Base):\n    def __post_init__(self):\n"
+            f"        super().__post_init__()\n{body}")
 
 
-@dataclass
-class Settings:
-    fusion: str = "median"
-"""
+GOOD = _settings_text("self.fusion = 'median'")
 
 
 def _use_settings_file(monkeypatch, tmp_path, name, text):
@@ -109,3 +112,95 @@ def test_without_any_settings_file_the_defaults_are_used(monkeypatch, tmp_path, 
         loaded = load_settings()
     assert isinstance(loaded, DefaultSettings)
     assert "No project settings.py found" in caplog.text
+
+
+#: The settings with a closed set of values, and what each accepts.
+ALLOWED = {
+    "fusion": ("invvar", "mean", "median"),
+    "filter_type": ("lowpass",),
+    "ik_type": ("mhe", "sbs"),
+    "mhe_backend": ("acados", "fatrop"),
+    "mhe_profile": ("realtime", "accurate"),
+    "ik_code": ("c", "python"),
+    "fourcc": ("MJPG", "YUYV"),
+    "human_gender": ("m", "f"),
+}
+
+#: A realistic mistake for each of them.
+MISTAKES = {
+    "fusion": "mode",
+    "filter_type": "highpass",   # accepted by scipy: it would strip the positions
+    "ik_type": "MHE",
+    "mhe_backend": "acado",
+    "mhe_profile": "fast",
+    "ik_code": "C",              # today: silently the Python OCP
+    "fourcc": "mjpg",            # today: silently raw YUYV
+    "human_gender": "male",      # today: silently the female tables
+}
+
+
+def _load_error(monkeypatch, tmp_path, *statements):
+    """The ValueError a settings file with ``statements`` raises, and that file's path."""
+    path = _use_settings_file(monkeypatch, tmp_path, "mine.py", _settings_text(*statements))
+    with pytest.raises(ValueError) as error:
+        load_settings()
+    return str(error.value), path
+
+
+@pytest.mark.parametrize("name, value", [(n, v) for n, values in ALLOWED.items() for v in values])
+def test_every_allowed_value_loads(monkeypatch, tmp_path, name, value):
+    _use_settings_file(monkeypatch, tmp_path, "mine.py", _settings_text(f"self.{name} = {value!r}"))
+    assert getattr(load_settings(), name) == value
+
+
+@pytest.mark.parametrize("name, value", sorted(MISTAKES.items()))
+def test_a_value_outside_the_choices_is_an_error(monkeypatch, tmp_path, name, value):
+    message, path = _load_error(monkeypatch, tmp_path, f"self.{name} = {value!r}")
+    assert str(path) in message
+    assert f"{name} is {value!r}; expected one of {ALLOWED[name]}" in message
+
+
+def test_every_problem_is_reported_at_once(monkeypatch, tmp_path):
+    message, _ = _load_error(monkeypatch, tmp_path,
+                             "self.fourcc = 'mjpg'", "self.human_gender = 'male'")
+    assert "fourcc is 'mjpg'" in message
+    assert "human_gender is 'male'" in message
+
+
+def test_a_missing_setting_is_an_error(monkeypatch, tmp_path):
+    # An older settings.py, written before the fusion setting existed.
+    text = Path(SETTINGS_PY).read_text()
+    older = text.replace('    fusion: str = "invvar"\n', "")
+    assert older != text
+    _use_settings_file(monkeypatch, tmp_path, "settings.py", older)
+    with pytest.raises(ValueError, match="missing settings: fusion$"):
+        load_settings()
+
+
+def test_a_misspelled_setting_is_an_error(monkeypatch, tmp_path):
+    # Today the misspelled name is ignored and the run uses the default fusion.
+    message, _ = _load_error(monkeypatch, tmp_path, "self.fusoin = 'median'")
+    assert "unknown setting 'fusoin' (did you mean 'fusion'?)" in message
+
+
+@pytest.mark.parametrize("statement, problem", [
+    ("self.nlf_indices = self.nlf_indices[:-1]",
+     "nlf_indices has 42 entries but marker_names has 43"),
+    ("self.keys_to_track_list = self.keys_to_track_list + ['RSHOULDER']",
+     "keys_to_track_list names markers that are not in marker_names: RSHOULDER"),
+    ("self.marker_names = ['RASI'] + self.marker_names[:1] + self.marker_names[2:]",
+     "marker_names repeats RASI"),
+], ids=["nlf-indices-count", "untracked-key", "repeated-marker"])
+def test_landmark_lists_that_disagree_are_an_error(monkeypatch, tmp_path, statement, problem):
+    message, _ = _load_error(monkeypatch, tmp_path, statement)
+    assert problem in message
+
+
+def test_the_choices_follow_the_code():
+    from rtcosmik.ik.ocp_model import SOLVER_PROFILES
+    from rtcosmik.triangulation.triangulation import FUSION_RULES
+    assert config_loader.CHOICES == ALLOWED
+    assert ALLOWED["fusion"] == FUSION_RULES
+    assert set(ALLOWED["mhe_backend"]) == set(SOLVER_PROFILES)
+    for backend, profiles in SOLVER_PROFILES.items():
+        assert set(ALLOWED["mhe_profile"]) == set(profiles), backend

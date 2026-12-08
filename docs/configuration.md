@@ -10,6 +10,11 @@ class, or a `Settings()` that raises. It is never replaced by defaults. Only whe
 there is no settings file at all, as when the package is used outside a checkout,
 does RT-COSMIK log a warning and use the defaults below, on the CPU.
 
+The settings are also checked as they load: a missing or unknown setting, a value
+outside those listed below, or landmark lists that disagree (`nlf_indices`,
+`marker_names` and `keys_to_track_list`) stop RT-COSMIK at startup, listing every
+problem.
+
 Settings marked *computed* are derived from the others when the settings are
 loaded; change the ones they are derived from instead.
 
@@ -67,7 +72,7 @@ Offline runs of a dataset read the person from the dataset's metadata instead
 |---|---|---|
 | `order` | `4` | Order of the Butterworth filter applied to the fused landmarks. |
 | `cutoff_freq` | `10` | Cutoff frequency (Hz): lower is smoother, higher reacts faster. |
-| `filter_type` | `"lowpass"` | Filter type. |
+| `filter_type` | `"lowpass"` | Filter type; `"lowpass"` is the only one for now. |
 
 ## Inverse kinematics
 

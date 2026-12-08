@@ -6,6 +6,7 @@ loader identity.
 """
 
 from dataclasses import dataclass, field
+import difflib
 import importlib.util
 import logging
 import os
@@ -15,6 +16,21 @@ from types import ModuleType
 from typing import Optional
 
 LOGGER = logging.getLogger(__name__)
+
+#: Settings that take one of a fixed set of values; any other value is refused
+#: when the settings load. Fusion follows triangulation.FUSION_RULES, the backend
+#: and profile ik.ocp_model.SOLVER_PROFILES (tests/unit/test_config_loader.py
+#: checks both); the others are compared as strings where they are read.
+CHOICES = {
+    "fusion": ("invvar", "mean", "median"),
+    "filter_type": ("lowpass",),
+    "ik_type": ("mhe", "sbs"),
+    "mhe_backend": ("acados", "fatrop"),
+    "mhe_profile": ("realtime", "accurate"),
+    "ik_code": ("c", "python"),
+    "fourcc": ("MJPG", "YUYV"),
+    "human_gender": ("m", "f"),
+}
 
 
 def _guess_project_root() -> Path:
@@ -212,32 +228,82 @@ class DefaultSettings:
         self.dt = 1 / self.fs
 
 
+def _problems(loaded):
+    """Every problem with loaded settings, one sentence each; empty when they are valid.
+
+    The names are those of :class:`DefaultSettings`: none may be missing, and
+    an unknown one, likely misspelled, would otherwise be silently ignored.
+    """
+    values = vars(_to_spawn_safe_settings(loaded))
+    expected = vars(_to_spawn_safe_settings(DefaultSettings()))
+    problems = []
+
+    missing = sorted(set(expected) - set(values))
+    if missing:
+        problems.append(f"missing settings: {', '.join(missing)}")
+    for name in sorted(set(values) - set(expected)):
+        close = difflib.get_close_matches(name, list(expected), n=1)
+        problems.append(f"unknown setting {name!r}"
+                        + (f" (did you mean {close[0]!r}?)" if close else ""))
+
+    for name, allowed in CHOICES.items():
+        if name in values and values[name] not in allowed:
+            problems.append(f"{name} is {values[name]!r}; expected one of {allowed}")
+
+    # The landmarks are matched to their names by position (dict(zip(...))),
+    # so lists that disagree would silently drop or misname landmarks.
+    markers = values.get("marker_names")
+    if markers is not None:
+        repeated = sorted({m for m in markers if markers.count(m) > 1})
+        if repeated:
+            problems.append(f"marker_names repeats {', '.join(repeated)}")
+        indices = values.get("nlf_indices")
+        if indices is not None and len(indices) != len(markers):
+            problems.append(f"nlf_indices has {len(indices)} entries but marker_names has "
+                            f"{len(markers)}; NLF returns one landmark per index")
+        untracked = [k for k in values.get("keys_to_track_list") or [] if k not in markers]
+        if untracked:
+            problems.append("keys_to_track_list names markers that are not in "
+                            f"marker_names: {', '.join(untracked)}")
+    return problems
+
+
 def load_settings():
     """Load the settings from ``RTCOSMIK_SETTINGS_PATH`` when set, else from the project's settings.py.
 
     A settings file that cannot be loaded is an error, never replaced by
     defaults. :class:`DefaultSettings` is used, with a warning, only when there
-    is no settings file at all.
+    is no settings file at all. Either way the settings are checked before they
+    are returned.
 
     Raises:
         FileNotFoundError: ``RTCOSMIK_SETTINGS_PATH`` is set but names no file.
         RuntimeError: the settings file fails to load, defines no ``Settings``
             class, or ``Settings()`` raises; the cause is chained.
+        ValueError: the settings are invalid: a missing or unknown setting, a
+            value outside :data:`CHOICES`, or landmark lists that disagree. The
+            message lists every problem.
     """
     settings_file = _find_settings_file()
     if settings_file is None:
         LOGGER.warning("No project settings.py found; using in-file default settings.")
-        return DefaultSettings()
-    settings_module = _load_module_from_file("rtcosmik_project_settings", settings_file)
-    if not hasattr(settings_module, "Settings"):
-        raise RuntimeError(f"{settings_file} defines no Settings class")
-    try:
-        project_settings = settings_module.Settings()
-    except Exception as exc:
-        raise RuntimeError(f"Settings() in {settings_file} failed: {exc}") from exc
-    # Settings loaded from an explicit file path are not importable as a
-    # normal module in spawned children. Normalize to a stdlib type.
-    return _to_spawn_safe_settings(project_settings)
+        loaded, source = DefaultSettings(), "the built-in DefaultSettings"
+    else:
+        settings_module = _load_module_from_file("rtcosmik_project_settings", settings_file)
+        if not hasattr(settings_module, "Settings"):
+            raise RuntimeError(f"{settings_file} defines no Settings class")
+        try:
+            project_settings = settings_module.Settings()
+        except Exception as exc:
+            raise RuntimeError(f"Settings() in {settings_file} failed: {exc}") from exc
+        # Settings loaded from an explicit file path are not importable as a
+        # normal module in spawned children. Normalize to a stdlib type.
+        loaded, source = _to_spawn_safe_settings(project_settings), settings_file
+    problems = _problems(loaded)
+    if problems:
+        raise ValueError(f"invalid settings in {source}:\n"
+                         + "\n".join(f"  - {problem}" for problem in problems))
+    return loaded
 
 # Singleton instance accessible throughout the package
 settings = load_settings()
