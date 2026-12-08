@@ -31,13 +31,19 @@ def _guess_project_root() -> Path:
 
 
 def _find_settings_file() -> Optional[Path]:
-    """Locate project-level settings.py if available."""
+    """Locate the settings file: ``RTCOSMIK_SETTINGS_PATH`` when set, else the project's settings.py.
+
+    Returns None when neither exists.
+
+    Raises:
+        FileNotFoundError: ``RTCOSMIK_SETTINGS_PATH`` is set but names no file.
+    """
     env_path = os.getenv("RTCOSMIK_SETTINGS_PATH", "").strip()
     if env_path:
         candidate = Path(env_path).expanduser().resolve()
         if candidate.is_file():
             return candidate
-        LOGGER.warning("RTCOSMIK_SETTINGS_PATH=%s does not point to a file.", candidate)
+        raise FileNotFoundError(f"RTCOSMIK_SETTINGS_PATH={candidate} does not point to a file")
 
     root = _guess_project_root()
     candidate = root / "settings.py"
@@ -46,18 +52,22 @@ def _find_settings_file() -> Optional[Path]:
     return None
 
 
-def _load_module_from_file(module_name: str, module_path: Path) -> Optional[ModuleType]:
-    """Import a Python module from an explicit file path."""
+def _load_module_from_file(module_name: str, module_path: Path) -> ModuleType:
+    """Import a Python module from an explicit file path.
+
+    Raises:
+        RuntimeError: the file is not a Python module, or importing it raised;
+            the import's own exception is chained as the cause.
+    """
+    spec = importlib.util.spec_from_file_location(module_name, module_path)
+    if spec is None or spec.loader is None:
+        raise RuntimeError(f"{module_path} cannot be imported as a Python module")
+    module = importlib.util.module_from_spec(spec)
     try:
-        spec = importlib.util.spec_from_file_location(module_name, module_path)
-        if spec is None or spec.loader is None:
-            return None
-        module = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(module)
-        return module
     except Exception as exc:
-        LOGGER.warning("Failed loading module %s from %s: %s", module_name, module_path, exc)
-        return None
+        raise RuntimeError(f"{module_path} failed to load: {exc}") from exc
+    return module
 
 
 def _to_spawn_safe_settings(settings_obj):
@@ -78,7 +88,7 @@ def _to_spawn_safe_settings(settings_obj):
 
 @dataclass
 class DefaultSettings:
-    """Fallback settings used when project-level settings cannot be imported.
+    """Fallback settings, used only when there is no settings file at all.
 
     The defaults are those of settings.py, except ``device``;
     tests/unit/test_config_loader.py checks that they stay in step.
@@ -203,23 +213,31 @@ class DefaultSettings:
 
 
 def load_settings():
-    """Load settings from a canonical module path."""
-    settings_file = _find_settings_file()
-    if settings_file is not None:
-        settings_module = _load_module_from_file("rtcosmik_project_settings", settings_file)
-        if settings_module is not None and hasattr(settings_module, "Settings"):
-            try:
-                # Settings loaded from an explicit file path are not importable as a
-                # normal module in spawned children. Normalize to a stdlib type.
-                return _to_spawn_safe_settings(settings_module.Settings())
-            except Exception as exc:
-                LOGGER.warning("Failed constructing Settings() from %s: %s", settings_file, exc)
-        else:
-            LOGGER.warning("No Settings class found in %s, falling back to defaults.", settings_file)
-    else:
-        LOGGER.warning("No project settings.py found; using in-file default settings.")
+    """Load the settings from ``RTCOSMIK_SETTINGS_PATH`` when set, else from the project's settings.py.
 
-    return DefaultSettings()
+    A settings file that cannot be loaded is an error, never replaced by
+    defaults. :class:`DefaultSettings` is used, with a warning, only when there
+    is no settings file at all.
+
+    Raises:
+        FileNotFoundError: ``RTCOSMIK_SETTINGS_PATH`` is set but names no file.
+        RuntimeError: the settings file fails to load, defines no ``Settings``
+            class, or ``Settings()`` raises; the cause is chained.
+    """
+    settings_file = _find_settings_file()
+    if settings_file is None:
+        LOGGER.warning("No project settings.py found; using in-file default settings.")
+        return DefaultSettings()
+    settings_module = _load_module_from_file("rtcosmik_project_settings", settings_file)
+    if not hasattr(settings_module, "Settings"):
+        raise RuntimeError(f"{settings_file} defines no Settings class")
+    try:
+        project_settings = settings_module.Settings()
+    except Exception as exc:
+        raise RuntimeError(f"Settings() in {settings_file} failed: {exc}") from exc
+    # Settings loaded from an explicit file path are not importable as a
+    # normal module in spawned children. Normalize to a stdlib type.
+    return _to_spawn_safe_settings(project_settings)
 
 # Singleton instance accessible throughout the package
 settings = load_settings()

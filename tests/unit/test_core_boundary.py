@@ -109,9 +109,6 @@ def test_default_settings_without_comfi_or_git(tmp_path):
         cwd=tmp_path, env=env, capture_output=True, text=True, timeout=300)
 
     assert child.returncode == 0, child.stderr
-    assert "Failed loading module" not in child.stderr, (
-        "settings.py did not load; the loader fell back to its built-in defaults:\n"
-        + child.stderr)
     result = json.loads(child.stdout.strip().splitlines()[-1])
     assert result["touched"] == [], "dataset or model files read on import:\n" + "\n".join(
         result["touched"])

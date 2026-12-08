@@ -3,9 +3,12 @@
 All configuration lives in [`settings.py`](https://github.com/Gepetto/rt-cosmik/blob/main/settings.py),
 at the root of the repository. Command-line arguments only say which data to
 process: which trial, which calibration, which cameras. Another settings file
-can be used for a run by pointing `RTCOSMIK_SETTINGS_PATH` at it. If the file
-cannot be found or fails to load, RT-COSMIK logs a warning and falls back to the
-defaults below, on the CPU: after editing it, check the log for that warning.
+can be used for a run by pointing `RTCOSMIK_SETTINGS_PATH` at it. A settings file
+that cannot be loaded stops RT-COSMIK at startup with the cause: a
+`RTCOSMIK_SETTINGS_PATH` that names no file, an error in the file, no `Settings`
+class, or a `Settings()` that raises. It is never replaced by defaults. Only when
+there is no settings file at all, as when the package is used outside a checkout,
+does RT-COSMIK log a warning and use the defaults below, on the CPU.
 
 Settings marked *computed* are derived from the others when the settings are
 loaded; change the ones they are derived from instead.
