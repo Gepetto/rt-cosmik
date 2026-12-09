@@ -233,3 +233,27 @@ def test_the_lockable_joints_are_the_models():
     import example_robot_data as robex
     model = robex.human.HumanLoader(height=1.8, weight=70.0, gender="m").robot.model
     assert config_loader.MODEL_JOINTS == tuple(list(model.names)[2:])   # past universe and root
+
+
+@pytest.mark.parametrize("statement", ["self.restart_residual = None",
+                                       "self.restart_residual = 0.05",
+                                       "self.restart_interval = 0"])
+def test_gap_recovery_settings_load(monkeypatch, tmp_path, statement):
+    _use_settings_file(monkeypatch, tmp_path, "mine.py", _settings_text(statement))
+    load_settings()
+
+
+@pytest.mark.parametrize("statement, problem", [
+    ("self.restart_residual = 0",
+     "restart_residual must be a positive distance in metres, or None never to restart; got 0"),
+    ("self.restart_residual = '0.02'",
+     "restart_residual must be a positive distance in metres, or None never to restart; got '0.02'"),
+    ("self.restart_residual = 20",
+     "restart_residual is 20 m: it is in metres (0.020 for 20 mm)"),
+    ("self.restart_interval = -1",
+     "restart_interval must be zero or a positive number of seconds; got -1"),
+], ids=["zero", "text", "millimetres", "negative-interval"])
+def test_bad_gap_recovery_settings_are_an_error(monkeypatch, tmp_path, statement, problem):
+    message, _ = _load_error(monkeypatch, tmp_path, statement)
+    assert problem in message
+

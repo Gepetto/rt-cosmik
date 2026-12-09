@@ -75,12 +75,18 @@ C, J = 2, 43
 
 
 class StubSolver:
-    """Records calls instead of solving; q is the call count."""
+    """Records calls instead of solving; q is the call count.
+
+    ``fit_residual`` returns the class's ``residual``, and counts its calls in
+    ``residual_checks`` rather than in ``calls``.
+    """
 
     instances = []
+    residual = 0.0
 
     def __init__(self, *args, **kwargs):
         self.calls = []
+        self.residual_checks = 0
         StubSolver.instances.append(self)
 
     def calibrate(self, mks):
@@ -90,6 +96,14 @@ class StubSolver:
     def step(self, mks):
         self.calls.append("step")
         return np.array([float(len(self.calls))])
+
+    def fit_residual(self, q, mks):
+        self.residual_checks += 1
+        return StubSolver.residual
+
+    def start_trial(self, mks):
+        self.calls.append("start_trial")
+        return np.array([-1.0])
 
 
 def _calibration():
@@ -118,12 +132,14 @@ def stub_solver(monkeypatch):
     """Replace HumanSolver inside frame_pipeline; yields the created stub's calls."""
     import rtcosmik.pipeline.frame_pipeline as module
     StubSolver.instances = []
+    StubSolver.residual = 0.0
     monkeypatch.setattr(module, "HumanSolver", StubSolver)
     return StubSolver.instances
 
 
-def _pipeline(views):
-    from rtcosmik.config_loader import settings
+def _pipeline(views, settings=None):
+    if settings is None:
+        from rtcosmik.config_loader import settings
     return FramePipeline(settings, _calibration(), front_end=RecordedFrontEnd(views))
 
 
@@ -198,14 +214,27 @@ def test_a_frame_with_a_landmark_no_view_saw_is_lost(stub_solver):
     assert stub_solver[0].calls == ["calibrate", "step"]
 
 
-def test_the_filter_never_sees_a_frame_with_a_missing_landmark(stub_solver):
-    with_gap = _pipeline([_seen(), _seen_without(5), _seen()])
-    without = _pipeline([_seen(), _seen()])
+def test_the_filter_never_sees_a_frame_with_a_missing_landmark(stub_solver, monkeypatch):
+    import rtcosmik.pipeline.frame_pipeline as module
+    filtered = []
 
-    last_with = [with_gap.process(None) for _ in range(3)][-1]
-    last_without = [without.process(None) for _ in range(2)][-1]
+    class SpyFilter:
+        """Stands in for MarkerFilter: records each frame it is given and returns it."""
 
-    np.testing.assert_array_equal(last_with.markers, last_without.markers)
+        def __init__(self, *args):
+            pass
+
+        def __call__(self, frame):
+            filtered.append(np.array(frame))
+            return np.asarray(frame, dtype=float)
+
+    monkeypatch.setattr(module, "MarkerFilter", SpyFilter)
+    pipeline = _pipeline([_seen(), _seen_without(5), _seen()])
+
+    [pipeline.process(None) for _ in range(3)]
+
+    assert len(filtered) == 2
+    assert all(np.isfinite(frame).all() for frame in filtered)
 
 
 def test_calibration_waits_for_a_frame_with_every_landmark(stub_solver):
@@ -215,6 +244,95 @@ def test_calibration_waits_for_a_frame_with_every_landmark(stub_solver):
 
     assert [r.status for r in results] == [FrameStatus.LOST, FrameStatus.CALIBRATING]
     assert stub_solver[0].calls == ["calibrate"]
+
+
+# Recovery after a gap (ADR-0007): the filter always re-seeds; the IK restarts
+# only when stepping on misses the markers by more than settings.restart_residual.
+
+def _seen_at(offset):
+    """Both cameras see the subject, moved by ``offset`` metres along every axis."""
+    seen = _seen()
+    pose = seen.poses3d[0] + np.float32(offset)
+    return Views(seen.keypoints, [pose] * C, None, list(range(C)))
+
+
+def test_after_a_gap_the_filter_restarts_from_the_returning_frame(stub_solver):
+    with_gap = _pipeline([_seen_at(0.0), _unseen(), _seen_at(1.0)])
+    without = _pipeline([_seen_at(0.0), _seen_at(1.0)])
+
+    back = [with_gap.process(None) for _ in range(3)][-1]
+    followed = [without.process(None) for _ in range(2)][-1]
+
+    returning = _seen_at(1.0).poses3d[0]
+    np.testing.assert_allclose(back.markers, returning, rtol=0, atol=1e-9)
+    # Without the gap the filter still lags behind the step: the re-seed is real.
+    assert np.abs(followed.markers - returning).max() > 0.1
+
+
+def test_a_gap_that_stepping_on_follows_does_not_restart(stub_solver):
+    StubSolver.residual = 0.019          # below the default 0.020 m
+    pipeline = _pipeline([_seen(), _unseen(), _seen()])
+
+    results = [pipeline.process(None) for _ in range(3)]
+
+    assert stub_solver[0].calls == ["calibrate", "step"]
+    assert stub_solver[0].residual_checks == 1
+    assert [r.restarted for r in results] == [False, False, False]
+
+
+def test_a_gap_that_stepping_on_misses_restarts_the_ik(stub_solver):
+    StubSolver.residual = 0.021
+    pipeline = _pipeline([_seen(), _unseen(), _seen()])
+
+    results = [pipeline.process(None) for _ in range(3)]
+
+    assert stub_solver[0].calls == ["calibrate", "step", "start_trial"]
+    assert [r.restarted for r in results] == [False, False, True]
+    assert results[2].status is FrameStatus.TRACKING
+    np.testing.assert_array_equal(results[2].q, [-1.0])     # the restart's q
+
+
+def test_without_a_gap_nothing_is_checked(stub_solver):
+    StubSolver.residual = 1.0
+    pipeline = _pipeline([_unseen(), _seen(), _seen(), _seen()])
+
+    results = [pipeline.process(None) for _ in range(4)]
+
+    # A gap before the calibration only delays it.
+    assert stub_solver[0].calls == ["calibrate", "step", "step"]
+    assert stub_solver[0].residual_checks == 0
+    assert not any(r.restarted for r in results)
+
+
+def test_restarts_are_at_least_the_interval_apart(stub_solver, caplog):
+    import logging
+    StubSolver.residual = 1.0
+    # 0.1 s at 40 Hz: 4 processed frames.
+    settings = _settings_with(restart_interval=0.1)
+    pipeline = _pipeline([_seen(), _unseen(), _seen(), _unseen(), _seen(), _seen(),
+                          _unseen(), _seen()], settings)
+
+    with caplog.at_level(logging.INFO, logger="rtcosmik.pipeline.frame_pipeline"):
+        results = [pipeline.process(None) for _ in range(8)]
+
+    assert [r.restarted for r in results] == [False, False, True, False, False, False,
+                                              False, True]
+    assert stub_solver[0].calls.count("start_trial") == 2
+    withheld = [r for r in caplog.records if r.levelno == logging.WARNING]
+    assert len(withheld) == 1 and "withheld" in withheld[0].getMessage()
+
+
+def test_without_a_restart_residual_the_ik_never_restarts(stub_solver):
+    StubSolver.residual = 1.0
+    pipeline = _pipeline([_seen_at(0.0), _unseen(), _seen_at(1.0)],
+                         _settings_with(restart_residual=None))
+
+    results = [pipeline.process(None) for _ in range(3)]
+
+    assert stub_solver[0].calls == ["calibrate", "step"]
+    assert not any(r.restarted for r in results)
+    # The filter still re-seeds.
+    np.testing.assert_allclose(results[2].markers, _seen_at(1.0).poses3d[0], rtol=0, atol=1e-9)
 
 
 def test_views_for_another_camera_count_are_refused(stub_solver):

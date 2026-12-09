@@ -80,6 +80,9 @@ class HumanSolver:
         self._seed_ik = None
         self._seed_q = None
         self._seed_markers = None
+        # For fit_residual: its own data, so callers' self.data is left alone.
+        self._fit_data = None
+        self._tracked_frames = None
 
     # -- properties -------------------------------------------------------
 
@@ -147,6 +150,9 @@ class HumanSolver:
         self._reseed = self._branch_reseed()
 
         self.data = self.model.createData()
+        self._fit_data = self.model.createData()
+        self._tracked_frames = [self.model.getFrameId(marker)
+                                for marker in self.settings.keys_to_track_list]
         self.calibrated = True
         self.logger.info("[INFO] Model calibration finished, ready to process...")
         return q
@@ -191,6 +197,22 @@ class HumanSolver:
         if settings.ik_type == "sbs":
             self._init_sbs(q, mks_dict)
         return q
+
+    def fit_residual(self, q, mks_dict):
+        """How far the model in posture ``q`` is from this frame's tracked markers.
+
+        Returns:
+            float: the root mean square, over ``settings.keys_to_track_list``, of
+            the distance in metres between each marker of the model and its
+            measurement in ``mks_dict``.
+        """
+        if not self.calibrated:
+            raise RuntimeError("HumanSolver.fit_residual called before calibrate")
+        pin.framesForwardKinematics(self.model, self._fit_data, np.asarray(q, dtype=float))
+        model = np.array([self._fit_data.oMf[frame].translation
+                          for frame in self._tracked_frames])
+        measured = np.array([mks_dict[marker] for marker in self.settings.keys_to_track_list])
+        return float(np.sqrt(np.mean(np.sum((model - measured) ** 2, axis=1))))
 
     def step(self, mks_dict):
         """Solve one frame against the calibrated model."""

@@ -10,6 +10,7 @@ and nothing else. Reading frames, shared memory, frame counters, recording,
 display, publishing and what to do when calibration files are missing stay
 with the caller, which passes an already-loaded :class:`Calibration`.
 """
+import logging
 import time
 from dataclasses import dataclass, field
 from enum import Enum
@@ -20,6 +21,8 @@ import numpy as np
 from rtcosmik.filtering.iir import MarkerFilter
 from rtcosmik.pipeline.solver import HumanSolver
 from rtcosmik.triangulation.triangulation import FUSION_RULES, reconstruct_3d
+
+LOGGER = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True)
@@ -78,6 +81,9 @@ class FrameResult:
         missing: (J,) True for each landmark no view saw. Such a frame is
             LOST: until the IK can mask a landmark, it is kept out of the
             filter and the IK (ADR-0007).
+        restarted: the IK was restarted on this frame, the first after a gap,
+            because stepping on missed its markers (see
+            :meth:`FramePipeline.process`); ``q`` is the restart's.
     """
     status: FrameStatus
     fused: Optional[np.ndarray] = None
@@ -87,6 +93,7 @@ class FrameResult:
     valid_views: int = 0
     consecutive_lost: int = 0
     missing: Optional[np.ndarray] = None
+    restarted: bool = False
 
 
 class NLFFrontEnd:
@@ -128,7 +135,7 @@ class FramePipeline:
         subject: ``(height, weight, gender)``, or None for the settings' defaults.
         front_end: a callable ``frames -> (Views, timings_ms)``; None builds
             :class:`NLFFrontEnd`.
-        logger: passed to the IK solver.
+        logger: passed to the IK solver, and used for the restarts after a gap.
 
     Raises:
         ValueError: ``settings.fusion`` is not one of
@@ -152,9 +159,26 @@ class FramePipeline:
                                   logger=logger)
         self._calibrated = False
         self._lost = 0   # consecutive LOST frames up to the last one processed
+        self._logger = logger or LOGGER
+        # Frames processed, LOST ones included, and the one of the last restart.
+        self._frame = -1
+        self._last_restart = None
+        self._restart_interval = round(settings.restart_interval * settings.fs)
 
     def process(self, frames):
-        """Run one synchronized set of frames (one per camera, in reference order)."""
+        """Run one synchronized set of frames (one per camera, in reference order).
+
+        On the first fused frame after a gap (one or more LOST frames), once
+        calibrated, the filter restarts from that frame, whatever the gap's
+        length: it would otherwise slide from where the subject was. The IK steps
+        on as usual. If the stepped pose misses the frame's tracked markers by
+        more than ``settings.restart_residual`` (RMS, metres), the IK restarts on
+        this frame keeping the calibration (``HumanSolver.start_trial``), unless
+        the previous restart was less than ``settings.restart_interval`` ago,
+        counted in processed frames at ``settings.fs``. Without a gap nothing of
+        this runs (ADR-0007).
+        """
+        self._frame += 1
         timings = {}
         t0 = time.perf_counter()
         views, front_end_ms = self.front_end(frames)
@@ -180,7 +204,10 @@ class FramePipeline:
             return FrameResult(FrameStatus.LOST, fused=p3d, timings_ms=timings,
                                valid_views=valid_views, consecutive_lost=self._lost,
                                missing=missing)
-        self._lost = 0
+        gap, self._lost = self._lost, 0
+        if gap and self._calibrated:
+            # Restart the filter from this frame (see the docstring).
+            self._filter = MarkerFilter(len(self.settings.marker_names), self.settings)
 
         world_R, world_T = self.calibration.world_R, self.calibration.world_T
         p3d_in_world = np.array([np.dot(world_R, point) + world_T for point in p3d])
@@ -189,15 +216,41 @@ class FramePipeline:
         mks_dict = dict(zip(self.settings.marker_names, markers))
 
         t_ik = time.perf_counter()
+        restarted = False
         if not self._calibrated:
             q = self.solver.calibrate(mks_dict)
             self._calibrated = True
             status = FrameStatus.CALIBRATING
         else:
             q = self.solver.step(mks_dict)
+            if gap:
+                q, restarted = self._recover(q, mks_dict, gap)
             status = (FrameStatus.TRACKING if valid_views == self.calibration.num_cameras
                       else FrameStatus.DEGRADED)
         timings["ik"] = (time.perf_counter() - t_ik) * 1e3
         # A copy: the solver may return a view of a state it overwrites next frame.
         return FrameResult(status, fused=p3d, markers=markers, q=np.array(q, copy=True),
-                           timings_ms=timings, valid_views=valid_views, missing=missing)
+                           timings_ms=timings, valid_views=valid_views, missing=missing,
+                           restarted=restarted)
+
+    def _recover(self, q, mks_dict, gap):
+        """After a gap of ``gap`` frames: ``(q, restarted)``, restarting the IK when
+        the stepped ``q`` misses this frame's markers (see :meth:`process`)."""
+        threshold = self.settings.restart_residual
+        if threshold is None:
+            return q, False
+        residual = self.solver.fit_residual(q, mks_dict)
+        if residual <= threshold:
+            return q, False
+        if (self._last_restart is not None
+                and self._frame - self._last_restart < self._restart_interval):
+            self._logger.warning(
+                "[IK] restart withheld after %d lost frames: fit residual %.1f mm > "
+                "%.1f mm, but the last restart was %d frames ago (restart_interval %.2f s)",
+                gap, residual * 1e3, threshold * 1e3, self._frame - self._last_restart,
+                self.settings.restart_interval)
+            return q, False
+        self._logger.info("[IK] restarted after %d lost frames: fit residual %.1f mm > %.1f mm",
+                          gap, residual * 1e3, threshold * 1e3)
+        self._last_restart = self._frame
+        return self.solver.start_trial(mks_dict), True

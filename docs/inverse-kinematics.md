@@ -131,6 +131,37 @@ The joint limits are not built into the generated solver: like the subject's
 geometry, they are handed to it at calibration. Locking joints, or changing
 which ones, therefore needs no regeneration.
 
+## Recovery after a gap
+
+A frame where no camera sees the person, or with a landmark none of them saw,
+is lost: nothing is filtered or fitted. On the first frame after such a gap:
+
+1. The landmark filter restarts from that frame, whatever the gap's length.
+   Otherwise it would slide from where the person was to where they are, and
+   the inverse kinematics would follow that invented motion.
+2. The inverse kinematics steps on from its last pose, as on any frame.
+3. If the pose it finds misses the tracked landmarks by more than
+   `restart_residual` (root mean square, default 20 mm), it restarts on that
+   frame, keeping the calibrated model: the calibration posture is moved onto
+   the landmarks and settled there (`HumanSolver.start_trial`).
+   `FrameResult.restarted` is then true, and the log says so.
+
+What decides is whether the inverse kinematics followed, not how long the person
+was lost: someone who stood still for three seconds needs no restart, someone
+who walked for a tenth of a second may. On 431 simulated gaps in COMFI walking
+and welding trials of three subjects, the rule restarted after 1 of the 117
+gaps of one or two frames, and after most gaps during which the person walked.
+Over the 40 frames after each gap, the frames more than 5° off fell from 1370
+to 198. The threshold was set with the default moving-horizon solver and
+low-pass filter.
+
+A restart costs about 180 ms on its frame. Live, the camera frames that arrive
+meanwhile are skipped, not queued. Two restarts are at least `restart_interval`
+apart (default 1 s); a restart the interval withholds is logged as a warning,
+and that frame keeps the stepped pose. With `restart_residual = None` the
+inverse kinematics never restarts, and the filter still restarts after every
+gap. A restart keeps the calibration, so it assumes the same person came back.
+
 ## Backends
 
 `mhe_backend` picks the solver of the moving-horizon problem:

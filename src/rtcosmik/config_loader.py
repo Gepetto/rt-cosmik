@@ -179,6 +179,8 @@ class DefaultSettings:
     ik_code: str = "c"
     shoulder_reseed: bool = False
     locked_joints: list = field(default_factory=list)  # names from MODEL_JOINTS
+    restart_residual: Optional[float] = 0.020  # m; None never restarts after a gap
+    restart_interval: float = 1.0  # s between two restarts
     mhe_backend: str = "acados"  # "acados" or "fatrop" (validated reference)
     mhe_profile: str = "realtime"  # "realtime" or "accurate"
     cost_weights: list = field(default_factory=lambda: [1, 1e-3, 1e-5])
@@ -248,6 +250,10 @@ class DefaultSettings:
         self.dt = 1 / self.fs
 
 
+def _is_number(value):
+    return isinstance(value, (int, float)) and not isinstance(value, bool)
+
+
 def _problems(loaded):
     """Every problem with loaded settings, one sentence each; empty when they are valid.
 
@@ -280,6 +286,21 @@ def _problems(loaded):
                 close = difflib.get_close_matches(str(joint), MODEL_JOINTS, n=1)
                 problems.append(f"locked_joints names a joint the model does not have: {joint!r}"
                                 + (f" (did you mean {close[0]!r}?)" if close else ""))
+
+    # Recovery after a gap. A residual written in millimetres would silently
+    # never restart.
+    residual = values.get("restart_residual")
+    if residual is not None:
+        if not _is_number(residual) or residual <= 0:
+            problems.append("restart_residual must be a positive distance in metres, "
+                            f"or None never to restart; got {residual!r}")
+        elif residual >= 1.0:
+            problems.append(f"restart_residual is {residual!r} m: it is in metres "
+                            "(0.020 for 20 mm)")
+    interval = values.get("restart_interval")
+    if interval is not None and (not _is_number(interval) or interval < 0):
+        problems.append("restart_interval must be zero or a positive number of seconds; "
+                        f"got {interval!r}")
 
     # The landmarks are matched to their names by position (dict(zip(...))),
     # so lists that disagree would silently drop or misname landmarks.

@@ -1,7 +1,7 @@
 from dataclasses import dataclass, field
 import os 
 from pathlib import Path
-from typing import Dict
+from typing import Dict, Optional
 import torch
 
 @dataclass
@@ -148,6 +148,14 @@ class Settings:
     # rtcosmik.config_loader.MODEL_JOINTS. The generated OCP takes the limits at
     # calibration, so no regeneration (docs/inverse-kinematics.md, "Locking joints").
     locked_joints: list = field(default_factory=list)
+    # Recovery after a gap (no view saw the subject): the filter always restarts
+    # from the returning frame, and the IK steps on. If the stepped pose then
+    # misses the tracked markers by more than restart_residual (RMS, metres),
+    # the IK restarts on that frame, keeping the calibration; None never
+    # restarts. Restarts are at least restart_interval seconds apart.
+    # docs/inverse-kinematics.md, "Recovery after a gap".
+    restart_residual: Optional[float] = 0.020
+    restart_interval: float = 1.0
 
     # if ik_type = "mhe"
     mhe_backend: str = "acados" # solver backend: "fatrop" (validated reference) or "acados"
