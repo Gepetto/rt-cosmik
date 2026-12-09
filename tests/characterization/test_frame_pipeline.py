@@ -47,10 +47,11 @@ def test_frame_pipeline_matches_reference():
                              front_end=RecordedFrontEnd(load_views(frontend)))
 
     out = {"frame": [], "fused": [], "markers": [], "q": []}
-    statuses = []
+    statuses, valid_views = [], []
     for frame in range(frontend["valid"].shape[0]):
         result = pipeline.process(frames=None)
         statuses.append(result.status)
+        valid_views.append(result.valid_views)
         if result.status is FrameStatus.LOST:
             continue
         out["frame"].append(frame)
@@ -59,6 +60,9 @@ def test_frame_pipeline_matches_reference():
         out["q"].append(result.q)
 
     assert statuses[0] is FrameStatus.CALIBRATING
+    # Every camera saw the subject in every frame of the sample.
+    assert set(statuses[1:]) == {FrameStatus.TRACKING}
+    assert set(valid_views) == {frontend["projections"].shape[0]}
     np.testing.assert_array_equal(np.asarray(out["frame"]), reference["frame"])
     np.testing.assert_array_equal(np.asarray(out["fused"]), reference["fused"])
     np.testing.assert_array_equal(np.asarray(out["markers"]), reference["markers"])
@@ -103,6 +107,12 @@ def _unseen():
     return Views([None] * C, [None] * C, None, [])
 
 
+def _seen_by_one():
+    """The second camera lost the subject; the first still sees it."""
+    seen = _seen()
+    return Views([seen.keypoints[0], None], [seen.poses3d[0], None], None, [0])
+
+
 @pytest.fixture
 def stub_solver(monkeypatch):
     """Replace HumanSolver inside frame_pipeline; yields the created stub's calls."""
@@ -136,6 +146,31 @@ def test_first_fused_frame_calibrates_then_tracks(stub_solver):
 
     assert statuses == [FrameStatus.CALIBRATING, FrameStatus.TRACKING, FrameStatus.TRACKING]
     assert stub_solver[0].calls == ["calibrate", "step", "step"]
+
+
+def test_a_frame_with_fewer_views_than_cameras_is_degraded(stub_solver):
+    pipeline = _pipeline([_seen_by_one(), _seen(), _seen_by_one()])
+
+    results = [pipeline.process(None) for _ in range(3)]
+
+    # Calibration reports its views but stays calibrating; a degraded frame is still fitted.
+    assert [r.status for r in results] == [FrameStatus.CALIBRATING, FrameStatus.TRACKING,
+                                           FrameStatus.DEGRADED]
+    assert [r.valid_views for r in results] == [1, C, 1]
+    assert stub_solver[0].calls == ["calibrate", "step", "step"]
+    assert results[2].markers is not None and results[2].q is not None
+
+
+def test_lost_frames_are_counted_until_a_view_returns(stub_solver):
+    pipeline = _pipeline([_unseen(), _seen(), _unseen(), _unseen(), _seen_by_one(), _seen()])
+
+    results = [pipeline.process(None) for _ in range(6)]
+
+    assert [r.status for r in results] == [
+        FrameStatus.LOST, FrameStatus.CALIBRATING, FrameStatus.LOST, FrameStatus.LOST,
+        FrameStatus.DEGRADED, FrameStatus.TRACKING]
+    assert [r.consecutive_lost for r in results] == [1, 0, 1, 2, 0, 0]
+    assert [r.valid_views for r in results] == [0, C, 0, 0, 1, C]
 
 
 def test_views_for_another_camera_count_are_refused(stub_solver):

@@ -45,9 +45,14 @@ class Calibration:
 
 
 class FrameStatus(Enum):
-    """What :meth:`FramePipeline.process` did with one frame."""
+    """What :meth:`FramePipeline.process` did with one frame.
+
+    A degraded frame is filtered and fitted like a tracked one: test for
+    ``LOST`` to skip frames, not for ``TRACKING`` to keep them.
+    """
     CALIBRATING = "calibrating"  # first fused frame: model built and calibrated
-    TRACKING = "tracking"        # IK stepped
+    TRACKING = "tracking"        # IK stepped, every camera saw the subject
+    DEGRADED = "degraded"        # IK stepped, on fewer views than cameras
     LOST = "lost"                # no view saw anyone: nothing filtered, no IK
 
 
@@ -63,12 +68,18 @@ class FrameResult:
             returned.
         timings_ms: ``"pose"`` (front end, with its own breakdown keys),
             ``"reconstruct"`` (fusion) and, when the IK ran, ``"ik"``.
+        valid_views: the cameras whose 3D pose went into the fusion; 0 when
+            the frame was LOST.
+        consecutive_lost: on a LOST frame, how many LOST frames in a row end
+            with it (1, 2, ...); 0 on any other frame.
     """
     status: FrameStatus
     fused: Optional[np.ndarray] = None
     markers: Optional[np.ndarray] = None
     q: Optional[np.ndarray] = None
     timings_ms: dict = field(default_factory=dict)
+    valid_views: int = 0
+    consecutive_lost: int = 0
 
 
 class NLFFrontEnd:
@@ -133,6 +144,7 @@ class FramePipeline:
         self.solver = HumanSolver(settings, gender=gender, height=height, weight=weight,
                                   logger=logger)
         self._calibrated = False
+        self._lost = 0   # consecutive LOST frames up to the last one processed
 
     def process(self, frames):
         """Run one synchronized set of frames (one per camera, in reference order)."""
@@ -150,7 +162,12 @@ class FramePipeline:
                              weighting=self.settings.fusion)
         timings["reconstruct"] = (time.perf_counter() - t_pose) * 1e3
         if len(p3d) == 0:
-            return FrameResult(FrameStatus.LOST, timings_ms=timings)
+            self._lost += 1
+            return FrameResult(FrameStatus.LOST, timings_ms=timings,
+                               consecutive_lost=self._lost)
+        self._lost = 0
+        # The views fuse_camera_poses3d takes: those with a 3D pose.
+        valid_views = sum(pose is not None and len(pose) > 0 for pose in views.poses3d)
 
         world_R, world_T = self.calibration.world_R, self.calibration.world_T
         p3d_in_world = np.array([np.dot(world_R, point) + world_T for point in p3d])
@@ -165,8 +182,9 @@ class FramePipeline:
             status = FrameStatus.CALIBRATING
         else:
             q = self.solver.step(mks_dict)
-            status = FrameStatus.TRACKING
+            status = (FrameStatus.TRACKING if valid_views == self.calibration.num_cameras
+                      else FrameStatus.DEGRADED)
         timings["ik"] = (time.perf_counter() - t_ik) * 1e3
         # A copy: the solver may return a view of a state it overwrites next frame.
         return FrameResult(status, fused=p3d, markers=markers, q=np.array(q, copy=True),
-                           timings_ms=timings)
+                           timings_ms=timings, valid_views=valid_views)
