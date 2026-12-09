@@ -56,6 +56,7 @@ Offline runs of a dataset read the person from the dataset's metadata instead
 | `yolo_model` | `"yolov10n"` | Person detector. Run `fetch_models.sh` again after changing it. |
 | `yolo_conf` | `0.2` | Minimum detection confidence. |
 | `yolo_imgsz` | `640` | Detector input size (pixels). |
+| `held_views_valid` | `True` | When the detector misses the tracked person in a view, that view's last box is held for up to ten frames, and NLF still estimates a pose from it. `True` fuses such held views and counts them as valid; `False` leaves them out. Either way the frame is reported as degraded. |
 | `nlf_indices` | 43 vertex indices | Points of the SMPL-X template NLF is queried at, one per landmark of `marker_names`. |
 | `nlf_path`, `cano_path`, `yolo_path` | *computed* | Model files under `weights/`. |
 | `device` | *computed* | `"cuda:0"` when a GPU is available, else `"cpu"`. |

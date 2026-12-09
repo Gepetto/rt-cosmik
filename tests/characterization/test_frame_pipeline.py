@@ -335,6 +335,50 @@ def test_without_a_restart_residual_the_ik_never_restarts(stub_solver):
     np.testing.assert_allclose(results[2].markers, _seen_at(1.0).poses3d[0], rtol=0, atol=1e-9)
 
 
+# Held views (ADR-0007): views whose detection box was held from an earlier frame.
+
+def _two_poses(held=()):
+    """Two cameras, 0.1 m apart along every axis; ``held`` lists the held ones."""
+    pose = np.random.default_rng(0).normal(size=(J, 3)).astype(np.float32)
+    return Views([None] * C, [pose, pose + np.float32(0.1)], None, list(range(C)), tuple(held))
+
+
+def test_a_held_view_is_flagged_and_fused_by_default(stub_solver):
+    from rtcosmik.triangulation.triangulation import reconstruct_3d
+    pipeline = _pipeline([_two_poses(), _two_poses(held=(1,))])
+
+    results = [pipeline.process(None) for _ in range(2)]
+
+    assert [r.status for r in results] == [FrameStatus.CALIBRATING, FrameStatus.DEGRADED]
+    assert [r.held_views for r in results] == [(), (1,)]
+    assert results[1].valid_views == C
+    np.testing.assert_array_equal(results[1].fused,
+                                  reconstruct_3d(_two_poses(), _calibration().projections))
+
+
+def test_held_views_can_be_left_out(stub_solver):
+    pipeline = _pipeline([_two_poses(), _two_poses(held=(1,))],
+                         _settings_with(held_views_valid=False))
+
+    results = [pipeline.process(None) for _ in range(2)]
+
+    assert results[1].status is FrameStatus.DEGRADED
+    assert (results[1].held_views, results[1].valid_views) == ((1,), 1)
+    np.testing.assert_allclose(results[1].fused, _two_poses().poses3d[0], rtol=0, atol=1e-6)
+
+
+def test_a_frame_whose_every_view_is_held_and_left_out_is_lost(stub_solver):
+    pipeline = _pipeline([_two_poses(), _two_poses(held=(0, 1))],
+                         _settings_with(held_views_valid=False))
+
+    results = [pipeline.process(None) for _ in range(2)]
+
+    assert results[1].status is FrameStatus.LOST
+    assert (results[1].held_views, results[1].valid_views, results[1].consecutive_lost) == (
+        (0, 1), 0, 1)
+    assert stub_solver[0].calls == ["calibrate"]
+
+
 def test_views_for_another_camera_count_are_refused(stub_solver):
     three_views = Views([None] * 3, [None] * 3, None, [])
     pipeline = _pipeline([three_views])
@@ -401,3 +445,26 @@ def test_default_front_end_uses_the_given_image_size(monkeypatch):
     assert built["image_size"] == (640, 480)
     NLFFrontEnd(settings, _calibration())
     assert built["image_size"] == (settings.width, settings.height)
+
+
+def test_the_default_front_end_passes_the_held_views_on(monkeypatch):
+    import rtcosmik.nlf.nlf as nlf
+    from rtcosmik.config_loader import settings
+    from rtcosmik.pipeline.frame_pipeline import NLFFrontEnd
+
+    class StubEstimator:
+        held_views = (1,)
+
+        def __init__(self, **kwargs):
+            pass
+
+        def estimate_from_frames(self, frames):
+            return {}, {}, None, None
+
+    passed = {}
+    monkeypatch.setattr(nlf, "NLFEstimator", StubEstimator)
+    monkeypatch.setattr(nlf, "extract_views",
+                        lambda out, cameras, held=(): passed.update(held=held))
+    NLFFrontEnd(settings, _calibration())(None)
+    assert passed["held"] == (1,)
+

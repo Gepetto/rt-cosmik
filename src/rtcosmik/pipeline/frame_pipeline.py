@@ -55,7 +55,8 @@ class FrameStatus(Enum):
     """
     CALIBRATING = "calibrating"  # first fused frame: model built and calibrated
     TRACKING = "tracking"        # IK stepped, every camera saw the subject
-    DEGRADED = "degraded"        # IK stepped, on fewer views than cameras
+    DEGRADED = "degraded"        # IK stepped, on fewer views than cameras or
+                                 # with a held view (FrameResult.held_views)
     LOST = "lost"                # no view saw anyone, or a landmark none of them
                                  # saw: nothing filtered, no IK
 
@@ -84,6 +85,10 @@ class FrameResult:
         restarted: the IK was restarted on this frame, the first after a gap,
             because stepping on missed its markers (see
             :meth:`FramePipeline.process`); ``q`` is the restart's.
+        held_views: the cameras whose detection box was held from an earlier
+            frame, the detector having missed the person there (ADR-0007). A
+            frame with one is DEGRADED. With ``settings.held_views_valid``
+            False, these views are neither fused nor counted in ``valid_views``.
     """
     status: FrameStatus
     fused: Optional[np.ndarray] = None
@@ -94,6 +99,7 @@ class FrameResult:
     consecutive_lost: int = 0
     missing: Optional[np.ndarray] = None
     restarted: bool = False
+    held_views: tuple = ()
 
 
 class NLFFrontEnd:
@@ -123,7 +129,9 @@ class NLFFrontEnd:
 
     def __call__(self, frames):
         nlf_out, infer_ms, _, _ = self.estimator.estimate_from_frames(frames)
-        return self._extract_views(nlf_out, self._num_cameras), dict(infer_ms)
+        return (self._extract_views(nlf_out, self._num_cameras,
+                                    held=self.estimator.held_views),
+                dict(infer_ms))
 
 
 class FramePipeline:
@@ -177,6 +185,11 @@ class FramePipeline:
         the previous restart was less than ``settings.restart_interval`` ago,
         counted in processed frames at ``settings.fs``. Without a gap nothing of
         this runs (ADR-0007).
+
+        A view whose detection box was held from an earlier frame is fused like
+        any other, unless ``settings.held_views_valid`` is False: it is then
+        left out, and a frame with no other view is LOST. Either way, the frame
+        is DEGRADED and the view listed in ``held_views`` (ADR-0007).
         """
         self._frame += 1
         timings = {}
@@ -189,13 +202,19 @@ class FramePipeline:
         if len(views.poses3d) != self.calibration.num_cameras:
             raise ValueError(f"{len(views.poses3d)} views but the calibration has "
                              f"{self.calibration.num_cameras} cameras")
+        held = tuple(views.held)
+        if held and not self.settings.held_views_valid:
+            views = views._replace(
+                keypoints=[None if c in held else k for c, k in enumerate(views.keypoints)],
+                poses3d=[None if c in held else p for c, p in enumerate(views.poses3d)],
+                valid_cam_ids=[c for c in views.valid_cam_ids if c not in held])
         p3d = reconstruct_3d(views, self.calibration.projections,
                              weighting=self.settings.fusion)
         timings["reconstruct"] = (time.perf_counter() - t_pose) * 1e3
         if len(p3d) == 0:
             self._lost += 1
             return FrameResult(FrameStatus.LOST, timings_ms=timings,
-                               consecutive_lost=self._lost)
+                               consecutive_lost=self._lost, held_views=held)
         # The views fuse_camera_poses3d takes: those with a 3D pose.
         valid_views = sum(pose is not None and len(pose) > 0 for pose in views.poses3d)
         missing = ~np.isfinite(p3d).all(axis=1)
@@ -203,7 +222,7 @@ class FramePipeline:
             self._lost += 1
             return FrameResult(FrameStatus.LOST, fused=p3d, timings_ms=timings,
                                valid_views=valid_views, consecutive_lost=self._lost,
-                               missing=missing)
+                               missing=missing, held_views=held)
         gap, self._lost = self._lost, 0
         if gap and self._calibrated:
             # Restart the filter from this frame (see the docstring).
@@ -225,13 +244,14 @@ class FramePipeline:
             q = self.solver.step(mks_dict)
             if gap:
                 q, restarted = self._recover(q, mks_dict, gap)
-            status = (FrameStatus.TRACKING if valid_views == self.calibration.num_cameras
+            status = (FrameStatus.TRACKING
+                      if valid_views == self.calibration.num_cameras and not held
                       else FrameStatus.DEGRADED)
         timings["ik"] = (time.perf_counter() - t_ik) * 1e3
         # A copy: the solver may return a view of a state it overwrites next frame.
         return FrameResult(status, fused=p3d, markers=markers, q=np.array(q, copy=True),
                            timings_ms=timings, valid_views=valid_views, missing=missing,
-                           restarted=restarted)
+                           restarted=restarted, held_views=held)
 
     def _recover(self, q, mks_dict, gap):
         """After a gap of ``gap`` frames: ``(q, restarted)``, restarting the IK when

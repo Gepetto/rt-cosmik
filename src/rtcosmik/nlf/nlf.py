@@ -26,14 +26,17 @@ from rtcosmik.triangulation.triangulation import reconstruct_3d
 
 LOGGER = logging.getLogger(__name__)
 
-Views = namedtuple("Views", "keypoints poses3d uncertainties valid_cam_ids")
+Views = namedtuple("Views", "keypoints poses3d uncertainties valid_cam_ids held",
+                   defaults=((),))
 """One frame's per-camera observations, as returned by :func:`extract_views`.
 
 ``keypoints`` and ``poses3d`` hold one entry per camera, in calibration order:
 (J, 2) pixel positions and (J, 3) positions in metres in that camera's frame,
 or None for a camera that saw nobody. ``uncertainties`` is a (C, J) array, NaN
 where a view reported none, or None. ``valid_cam_ids`` lists the cameras that
-saw the person.
+saw the person. ``held`` lists those of them whose detection box was held from
+an earlier frame (see :meth:`NLFEstimator.estimate_from_frames`); it defaults
+to none.
 """
 
 from rtcosmik.model_weights import resolve_detector_engine
@@ -56,7 +59,7 @@ def set_inference_precision():
     torch.backends.cudnn.benchmark = False
 
 
-def extract_views(nlf_out, num_cameras):
+def extract_views(nlf_out, num_cameras, held=()):
     """Pull per-camera 2D keypoints and per-joint uncertainties out of an NLF output.
 
     NLF returns one entry per camera, each holding a list of detected people. The
@@ -65,12 +68,17 @@ def extract_views(nlf_out, num_cameras):
     being silently skipped, so the caller keeps the camera ordering that matches
     its projection matrices.
 
+    Args:
+        held: the cameras whose detection box was held from an earlier frame,
+            as :attr:`NLFEstimator.held_views` gives them.
+
     Returns:
         Views: ``keypoints`` holds per-camera (J, 2) pixel arrays or None;
         ``poses3d`` holds per-camera (J, 3) metric poses **in metres, in that
         camera's own frame** (NLF reports millimetres) or None; ``uncertainties``
         is a (C, J) array that is NaN wherever a view reported none, or None if
-        no view did; ``valid_cam_ids`` lists the cameras that saw the subject.
+        no view did; ``valid_cam_ids`` lists the cameras that saw the subject;
+        ``held`` lists those of them in ``held``.
     """
     poses_2d = nlf_out.get("poses2d") if nlf_out else None
     if poses_2d is None or len(poses_2d) < num_cameras:
@@ -105,8 +113,9 @@ def extract_views(nlf_out, num_cameras):
             continue
         per_camera_sigma[ii] = sigma[0].detach().float().cpu().numpy().reshape(-1)
 
+    held = tuple(ii for ii in valid_cam_ids if ii in held)
     if not valid_cam_ids or all(s is None for s in per_camera_sigma):
-        return Views(keypoints_list, poses3d_list, None, valid_cam_ids)
+        return Views(keypoints_list, poses3d_list, None, valid_cam_ids, held)
 
     num_points = min(len(keypoints_list[ii]) for ii in valid_cam_ids)
     uncertainties = np.full((num_cameras, num_points), np.nan, dtype=np.float64)
@@ -114,7 +123,7 @@ def extract_views(nlf_out, num_cameras):
         if sigma is not None and len(sigma) >= num_points:
             uncertainties[ii] = sigma[:num_points]
 
-    return Views(keypoints_list, poses3d_list, uncertainties, valid_cam_ids)
+    return Views(keypoints_list, poses3d_list, uncertainties, valid_cam_ids, held)
 
 
 class NLFEstimator:
@@ -191,6 +200,7 @@ class NLFEstimator:
         # Per-camera lock state to keep tracking the same person across frames.
         self._locked_boxes_xyxy = [None for _ in range(self.C)]
         self._lock_missing_count = [0 for _ in range(self.C)]
+        self.held_views = ()
 
         # CPU pinned buffer (fast H2D, non_blocking)
         self._cpu_pinned = torch.empty((self.C, self.H, self.W, 3), dtype=torch.uint8, pin_memory=True)
@@ -292,17 +302,22 @@ class NLFEstimator:
         """
         Keep selecting the same person by matching current detections
         against the previously selected box for each camera.
+
+        Returns:
+            tuple: ``(box, held)``: the (0 or 1, 4) box handed to NLF, and
+            whether it is the box of an earlier frame, kept because no
+            detection matched it.
         """
         if len(res.boxes) == 0:
             locked = self._locked_boxes_xyxy[cam_idx]
             if locked is None:
-                return torch.zeros((0, 4), device=self.device, dtype=self.geom_dtype)
+                return torch.zeros((0, 4), device=self.device, dtype=self.geom_dtype), False
             self._lock_missing_count[cam_idx] += 1
             if self._lock_missing_count[cam_idx] <= 10:
-                return self._xyxy_to_xywh(locked)
+                return self._xyxy_to_xywh(locked), True
             self._locked_boxes_xyxy[cam_idx] = None
             self._lock_missing_count[cam_idx] = 0
-            return torch.zeros((0, 4), device=self.device, dtype=self.geom_dtype)
+            return torch.zeros((0, 4), device=self.device, dtype=self.geom_dtype), False
 
         boxes_xyxy = res.boxes.xyxy.to(self.device, dtype=self.geom_dtype)  # (N,4)
         conf = res.boxes.conf.to(self.device, dtype=self.geom_dtype)
@@ -314,7 +329,7 @@ class NLFEstimator:
             chosen = boxes_xyxy[j]
             self._locked_boxes_xyxy[cam_idx] = chosen
             self._lock_missing_count[cam_idx] = 0
-            return self._xyxy_to_xywh(chosen)
+            return self._xyxy_to_xywh(chosen), False
 
         # Prefer the detection that best matches the previous lock.
         ious = self._box_iou_single_to_many(locked, boxes_xyxy)  # (N,)
@@ -332,19 +347,19 @@ class NLFEstimator:
             chosen = boxes_xyxy[j]
             self._locked_boxes_xyxy[cam_idx] = chosen
             self._lock_missing_count[cam_idx] = 0
-            return self._xyxy_to_xywh(chosen)
+            return self._xyxy_to_xywh(chosen), False
 
         # No confident match: keep lock briefly to avoid identity switches.
         self._lock_missing_count[cam_idx] += 1
         if self._lock_missing_count[cam_idx] <= 10:
-            return self._xyxy_to_xywh(locked)
+            return self._xyxy_to_xywh(locked), True
 
         # Re-acquire only after lock is considered lost.
         j_conf = int(torch.argmax(conf).item())
         chosen = boxes_xyxy[j_conf]
         self._locked_boxes_xyxy[cam_idx] = chosen
         self._lock_missing_count[cam_idx] = 0
-        return self._xyxy_to_xywh(chosen)
+        return self._xyxy_to_xywh(chosen), False
 
     def preprocess_batch(self, frames_bgr):
         """Upload BGR images to the GPU as one (C, 3, H, W) RGB fp16 batch in [0, 1].
@@ -387,6 +402,11 @@ class NLFEstimator:
             ``poses2d`` in pixels, ``uncertainties``. ``timings`` gives the
             duration of each step in milliseconds, ``detections`` the raw YOLO
             results, and ``boxes`` the box tracked in each view.
+
+        When the detector misses the tracked person in a view, the view's box
+        from an earlier frame is kept for up to ten frames, and NLF estimates
+        a pose from it. ``held_views`` then lists, for this call, the cameras
+        whose box was held in this way.
         """
         # --- CPU preprocess timing (stacking etc.) ---
         t_cpu0 = time.perf_counter()
@@ -401,7 +421,9 @@ class NLFEstimator:
 
         t1 = time.perf_counter()
 
-        boxes = [self._select_locked_box_xywh(y, i) for i, y in enumerate(yres)]
+        selected = [self._select_locked_box_xywh(y, i) for i, y in enumerate(yres)]
+        boxes = [box for box, _ in selected]
+        self.held_views = tuple(i for i, (_, held) in enumerate(selected) if held)
 
         # preprocess_batch includes H2D; count it separately
         t2 = time.perf_counter()
