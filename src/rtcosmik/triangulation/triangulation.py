@@ -243,7 +243,8 @@ def triangulate_points(keypoints_list, mtxs, dists, projections, uncertainties=N
 def _weighted_median(values, weights):
     """Weighted median over views, per landmark and axis: (C, J, 3), (C, J) -> (J, 3).
 
-    Where the weights split evenly, the two middle values are averaged.
+    Where the weights split evenly, the two middle values are averaged. A
+    landmark no view has a weight for is NaN.
     """
     weight = np.broadcast_to(weights[:, :, None], values.shape)
     value = np.where(weight > 0.0, values, np.inf)      # weightless views sort last
@@ -259,7 +260,7 @@ def _weighted_median(values, weights):
     tie = np.take_along_axis(cumulative, at, axis=0)[0] <= half + tolerance
     with np.errstate(invalid="ignore"):
         median = np.where(tie, 0.5 * (lower + upper), lower)
-    return np.where(cumulative[-1] > 0.0, median, 0.0)
+    return np.where(cumulative[-1] > 0.0, median, np.nan)
 
 
 def fuse_camera_poses3d(poses3d_list, projections, uncertainties=None,
@@ -293,7 +294,8 @@ def fuse_camera_poses3d(poses3d_list, projections, uncertainties=None,
             frame, instead of their weighted mean.
 
     Returns:
-        np.ndarray: (J, 3) fused pose in the reference camera frame.
+        np.ndarray: (J, 3) fused pose in the reference camera frame; NaN for a
+        landmark no view has a finite value for.
     """
     num_cams = len(poses3d_list)
     present = [p is not None and len(p) > 0 for p in poses3d_list]
@@ -320,7 +322,8 @@ def fuse_camera_poses3d(poses3d_list, projections, uncertainties=None,
 
     total = weights.sum(axis=0, keepdims=True)
     # A joint no view could contribute falls back to a plain mean of whatever
-    # finite values exist, so the output always keeps one row per marker.
+    # finite values exist, so the output always keeps one row per marker; one
+    # with none at all is NaN (ADR-0007: missing, never a placeholder number).
     dead = (total <= 0.0)[0]
     if dead.any():
         weights[:, dead] = np.isfinite(in_ref[:, dead]).all(axis=2)
@@ -329,7 +332,9 @@ def fuse_camera_poses3d(poses3d_list, projections, uncertainties=None,
     if median:
         return _weighted_median(in_ref, weights)
     fused = np.nansum(np.nan_to_num(in_ref) * weights[:, :, None], axis=0)
-    return fused / np.maximum(total.T, 1e-12)
+    fused /= np.maximum(total.T, 1e-12)
+    fused[total[0] <= 0.0] = np.nan
+    return fused
 
 
 FUSION_RULES = ("invvar", "mean", "median")
@@ -354,8 +359,8 @@ def reconstruct_3d(views, projections, weighting="invvar", power=2.0):
         power: exponent of the inverse-uncertainty weighting.
 
     Returns:
-        np.ndarray: (J, 3) points in the reference camera frame, empty when no
-        view saw the subject.
+        np.ndarray: (J, 3) points in the reference camera frame, NaN for a
+        landmark no view saw; empty when no view saw the subject.
 
     Raises:
         ValueError: ``weighting`` is not one of :data:`FUSION_RULES`.

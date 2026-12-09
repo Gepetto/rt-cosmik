@@ -206,6 +206,37 @@ def test_median_ignores_missing_views():
                                [truth + [0.003, 0.0, 0.0]], atol=1e-12)
 
 
+# A landmark no view saw is missing, never a number (ADR-0007).
+
+def _views_losing(landmark, in_views):
+    """Three landmarks seen by two views; ``landmark`` is NaN in the views listed."""
+    from rtcosmik.nlf.nlf import Views
+    identity = np.hstack([np.eye(3), np.zeros((3, 1))])
+    pose = np.array([[0.0, 0.0, 2.0], [0.1, 0.2, 2.1], [0.3, -0.1, 1.9]])
+    poses = [pose.copy(), pose + 0.02]
+    for view in in_views:
+        poses[view][landmark] = np.nan
+    sigma = np.array([[1.0, 2.0, 1.5], [3.0, 1.0, 2.5]])
+    return Views([None, None], poses, sigma, [0, 1]), [identity, identity]
+
+
+@pytest.mark.parametrize("rule", ["invvar", "mean", "median"])
+def test_a_landmark_no_view_saw_is_missing_not_zero(rule):
+    from rtcosmik.triangulation.triangulation import reconstruct_3d
+    complete = reconstruct_3d(*_views_losing(1, []), weighting=rule)
+    fused = reconstruct_3d(*_views_losing(1, [0, 1]), weighting=rule)
+    assert np.isnan(fused[1]).all()
+    np.testing.assert_array_equal(fused[[0, 2]], complete[[0, 2]])
+
+
+@pytest.mark.parametrize("rule", ["invvar", "mean", "median"])
+def test_a_landmark_one_view_lost_comes_from_the_others(rule):
+    from rtcosmik.triangulation.triangulation import reconstruct_3d
+    views, projections = _views_losing(1, [0])
+    np.testing.assert_allclose(reconstruct_3d(views, projections, weighting=rule)[1],
+                               views.poses3d[1][1], rtol=0, atol=1e-12)
+
+
 def _fusion_error_mm(rule, noise_sd, reported_sd, frames=4000, landmarks=5):
     """RMS error per axis (mm) of a rule on Gaussian views of known noise."""
     from rtcosmik.nlf.nlf import Views

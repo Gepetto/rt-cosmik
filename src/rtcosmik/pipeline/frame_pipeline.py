@@ -53,25 +53,31 @@ class FrameStatus(Enum):
     CALIBRATING = "calibrating"  # first fused frame: model built and calibrated
     TRACKING = "tracking"        # IK stepped, every camera saw the subject
     DEGRADED = "degraded"        # IK stepped, on fewer views than cameras
-    LOST = "lost"                # no view saw anyone: nothing filtered, no IK
+    LOST = "lost"                # no view saw anyone, or a landmark none of them
+                                 # saw: nothing filtered, no IK
 
 
 @dataclass
 class FrameResult:
-    """One frame's outcome. Arrays are None when the frame was LOST.
+    """One frame's outcome. ``markers`` and ``q`` are None when the frame was
+    LOST; ``fused`` and ``missing`` too when no view saw anyone.
 
     Attributes:
         status: see :class:`FrameStatus`.
-        fused: (J, 3) fused landmarks in the reference camera frame.
+        fused: (J, 3) fused landmarks in the reference camera frame; NaN for a
+            landmark no view saw.
         markers: (J, 3) filtered landmarks in the world frame, as given to the IK.
         q: the IK configuration; on the CALIBRATING frame, the one calibration
             returned.
         timings_ms: ``"pose"`` (front end, with its own breakdown keys),
             ``"reconstruct"`` (fusion) and, when the IK ran, ``"ik"``.
-        valid_views: the cameras whose 3D pose went into the fusion; 0 when
-            the frame was LOST.
+        valid_views: the cameras whose 3D pose went into the fusion; 0 when no
+            view saw anyone.
         consecutive_lost: on a LOST frame, how many LOST frames in a row end
             with it (1, 2, ...); 0 on any other frame.
+        missing: (J,) True for each landmark no view saw. Such a frame is
+            LOST: until the IK can mask a landmark, it is kept out of the
+            filter and the IK (ADR-0007).
     """
     status: FrameStatus
     fused: Optional[np.ndarray] = None
@@ -80,6 +86,7 @@ class FrameResult:
     timings_ms: dict = field(default_factory=dict)
     valid_views: int = 0
     consecutive_lost: int = 0
+    missing: Optional[np.ndarray] = None
 
 
 class NLFFrontEnd:
@@ -165,9 +172,15 @@ class FramePipeline:
             self._lost += 1
             return FrameResult(FrameStatus.LOST, timings_ms=timings,
                                consecutive_lost=self._lost)
-        self._lost = 0
         # The views fuse_camera_poses3d takes: those with a 3D pose.
         valid_views = sum(pose is not None and len(pose) > 0 for pose in views.poses3d)
+        missing = ~np.isfinite(p3d).all(axis=1)
+        if missing.any():
+            self._lost += 1
+            return FrameResult(FrameStatus.LOST, fused=p3d, timings_ms=timings,
+                               valid_views=valid_views, consecutive_lost=self._lost,
+                               missing=missing)
+        self._lost = 0
 
         world_R, world_T = self.calibration.world_R, self.calibration.world_T
         p3d_in_world = np.array([np.dot(world_R, point) + world_T for point in p3d])
@@ -187,4 +200,4 @@ class FramePipeline:
         timings["ik"] = (time.perf_counter() - t_ik) * 1e3
         # A copy: the solver may return a view of a state it overwrites next frame.
         return FrameResult(status, fused=p3d, markers=markers, q=np.array(q, copy=True),
-                           timings_ms=timings, valid_views=valid_views)
+                           timings_ms=timings, valid_views=valid_views, missing=missing)

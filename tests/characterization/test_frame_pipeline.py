@@ -173,6 +173,50 @@ def test_lost_frames_are_counted_until_a_view_returns(stub_solver):
     assert [r.valid_views for r in results] == [0, C, 0, 0, 1, C]
 
 
+def _seen_without(landmark):
+    """Both cameras see the subject, but neither has ``landmark``."""
+    seen = _seen()
+    pose = seen.poses3d[0].copy()
+    pose[landmark] = np.nan
+    return Views(seen.keypoints, [pose] * C, None, list(range(C)))
+
+
+def test_a_frame_with_a_landmark_no_view_saw_is_lost(stub_solver):
+    pipeline = _pipeline([_seen(), _seen_without(5), _seen()])
+
+    results = [pipeline.process(None) for _ in range(3)]
+
+    assert [r.status for r in results] == [FrameStatus.CALIBRATING, FrameStatus.LOST,
+                                           FrameStatus.TRACKING]
+    lost = results[1]
+    assert lost.missing.tolist() == [landmark == 5 for landmark in range(J)]
+    assert np.isnan(lost.fused[5]).all()
+    assert np.isfinite(np.delete(lost.fused, 5, axis=0)).all()
+    assert lost.markers is None and lost.q is None
+    assert (lost.valid_views, lost.consecutive_lost) == (C, 1)
+    assert not results[2].missing.any()
+    assert stub_solver[0].calls == ["calibrate", "step"]
+
+
+def test_the_filter_never_sees_a_frame_with_a_missing_landmark(stub_solver):
+    with_gap = _pipeline([_seen(), _seen_without(5), _seen()])
+    without = _pipeline([_seen(), _seen()])
+
+    last_with = [with_gap.process(None) for _ in range(3)][-1]
+    last_without = [without.process(None) for _ in range(2)][-1]
+
+    np.testing.assert_array_equal(last_with.markers, last_without.markers)
+
+
+def test_calibration_waits_for_a_frame_with_every_landmark(stub_solver):
+    pipeline = _pipeline([_seen_without(0), _seen()])
+
+    results = [pipeline.process(None) for _ in range(2)]
+
+    assert [r.status for r in results] == [FrameStatus.LOST, FrameStatus.CALIBRATING]
+    assert stub_solver[0].calls == ["calibrate"]
+
+
 def test_views_for_another_camera_count_are_refused(stub_solver):
     three_views = Views([None] * 3, [None] * 3, None, [])
     pipeline = _pipeline([three_views])
