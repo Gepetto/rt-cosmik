@@ -25,6 +25,10 @@ from rtcosmik.ik.shoulder_branch import BranchReseed, HOLD_SECONDS
 
 LOGGER = logging.getLogger(__name__)
 
+#: Solves of a trial's first frame, each anchored on the last: the anchor's pull
+#: on the weakly observed DoF halves at each.
+START_PASSES = 5
+
 
 class HumanSolver:
     """Calibrate a human model to a subject, then solve its pose each frame.
@@ -38,7 +42,9 @@ class HumanSolver:
     ``solve`` calibrates on the first frame and tracks on every one after, so a
     caller does not have to carry a ``first_sample`` flag. The model, its data
     and the visual/collision models are exposed for callers that draw or export
-    them; they only exist once the first frame has been seen.
+    them; they only exist once the first frame has been seen. After a gap in
+    the tracking, :meth:`start_trial` restarts it on a frame without
+    recalibrating.
 
     Args:
         settings: the RT-COSMIK settings object.
@@ -70,6 +76,10 @@ class HumanSolver:
         self._x = None
         self._u = None
         self._window = None
+        # The first-frame fit's solver, posture and markers, to start a trial.
+        self._seed_ik = None
+        self._seed_q = None
+        self._seed_markers = None
 
     # -- properties -------------------------------------------------------
 
@@ -134,12 +144,52 @@ class HumanSolver:
             self._init_sbs(q, mks_dict)
         else:
             self._ik = self._build_mhe_solver()
-        if self.settings.shoulder_reseed:
-            self._reseed = BranchReseed(self.model, round(HOLD_SECONDS * self.settings.fs))
+        self._reseed = self._branch_reseed()
 
         self.data = self.model.createData()
         self.calibrated = True
         self.logger.info("[INFO] Model calibration finished, ready to process...")
+        return q
+
+    def start_trial(self, mks_dict):
+        """Restart the tracking on a trial's first frame, keeping the calibration.
+
+        For the calibrated subject after a gap in the tracking, or in a new
+        recording: the scaled model, its marker frames, the joint locks and the
+        tracking solver are kept. The calibration posture is moved onto this
+        frame's markers, then the horizon is filled with this frame and settled
+        over ``START_PASSES`` solves of the first-frame fit, so the trial need
+        not start in the calibration posture. The next frames are tracked from
+        there. Another subject needs :meth:`calibrate`.
+
+        Returns:
+            np.ndarray: the frame's configuration ``q``.
+        """
+        if not self.calibrated:
+            raise RuntimeError("HumanSolver.start_trial called before calibrate")
+        settings = self.settings
+        markers = self._seed_ik.markers
+        centre = lambda frame: np.mean([frame[marker] for marker in markers], axis=0)
+        self._x = np.zeros((self.model.nq + self.model.nv, settings.N))
+        self._x[:self.model.nq] = self._seed_q[:, None]
+        self._x[:3] += (centre(mks_dict) - centre(self._seed_markers))[:, None]
+        self._u = np.zeros((self.model.nv, settings.N))
+        self._window = deque([mks_dict] * settings.N, maxlen=settings.N)
+        measurements = np.array(
+            [np.hstack([mks_dict[marker] for marker in markers])] * settings.N).T
+        # The fit ran before the marker frames were recalibrated.
+        self._seed_ik.set_model_params(self.model)
+        for _ in range(START_PASSES):
+            x, u = self._seed_ik.solve(self._x, self._u, measurements, self._x[:, -1],
+                                       settings.cost_weights, settings.dt)
+            self._x, self._u = np.array(x), np.array(u)
+        # A shoulder held before the gap is not held after it.
+        self._reseed = self._branch_reseed()
+        if self._reseed is not None:
+            self._reseed(self._x, self._u)
+        q = np.array(self._x[:self.model.nq, -1]).flatten()
+        if settings.ik_type == "sbs":
+            self._init_sbs(q, mks_dict)
         return q
 
     def step(self, mks_dict):
@@ -175,7 +225,14 @@ class HumanSolver:
 
         self.model = recalibrate_marker_frames_in_joint_space(
             self.model, q, mks_dict, settings.marker_names)
+        self._seed_ik, self._seed_q, self._seed_markers = self._ik, np.array(q), mks_dict
         return q
+
+    def _branch_reseed(self):
+        """A new shoulder branch re-seed, or None when settings.shoulder_reseed is off."""
+        if not self.settings.shoulder_reseed:
+            return None
+        return BranchReseed(self.model, round(HOLD_SECONDS * self.settings.fs))
 
     def _init_sbs(self, q, mks_dict):
         omega = {key: 1 for key in self.settings.keys_to_track_list}
