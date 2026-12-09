@@ -174,6 +174,9 @@ class Settings:
            "Nose", "Head", "REar", "LEar", "REye", "LEye",
            ])
     
+    # The landmarks the inverse kinematics fits, a subset of marker_names. Leaving
+    # some out needs no regeneration; lock the joints they alone observe
+    # (docs/inverse-kinematics.md, "Tracking fewer landmarks", with examples).
     keys_to_track_list: list = field(default_factory=lambda: [
            "RASI", "LASI", "RPSI", "LPSI",
            "C7", "T11", "T6", "RSHO", "LSHO", "RELB", "LELB", "RMELB", "LMELB", "RWRI", "LWRI", "RMWRI", "LMWRI",

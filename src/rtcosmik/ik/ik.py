@@ -345,6 +345,18 @@ class RT_IK:
         
         return q
 
+def _marker_weights(ocp_markers, tracked):
+    """1 for each of the OCP's markers that is tracked, 0 for the others."""
+    unknown = [m for m in tracked if m not in ocp_markers]
+    if unknown:
+        raise ValueError(f"cannot track {', '.join(unknown)}: the OCP is built for "
+                         f"{list(ocp_markers)}")
+    if not tracked:
+        raise ValueError("no marker to track: the OCP would fit nothing")
+    tracked = set(tracked)
+    return np.array([1.0 if m in tracked else 0.0 for m in ocp_markers])
+
+
 class RT_SWIKA_FATROP:
     """Moving-horizon inverse kinematics solved by fatrop, the reference backend.
 
@@ -355,7 +367,8 @@ class RT_SWIKA_FATROP:
 
     Args:
         pin_model: the human model, with its landmark frames registered.
-        keys_to_track: names of the landmarks to fit.
+        keys_to_track: names of the landmarks the OCP is built for, all fitted
+            until :meth:`set_tracked_markers` weights some out.
         N: number of frames in the window.
         dict_dof_to_keypoints: mapping from model frame names to landmark names,
             when they differ; None when the frames carry the landmark names.
@@ -369,6 +382,10 @@ class RT_SWIKA_FATROP:
     #: fatrop settings baked into the generated function. Overridable so
     #: speed/accuracy profiles can be generated and compared.
     DEFAULT_SOLVER_OPTIONS = {"print_level": 0, "mu_init": 1e-1, "tol": 1e-4}
+
+    #: Inputs of the generated function, in the order solve() passes them.
+    INPUT_NAMES = ['Xin', 'Uin', 'marker_meas', 'X0', 'cost_weights', 'dt', 'geom',
+                   'lower', 'upper', 'marker_weights']
 
     def __init__(self, pin_model: pin.Model, keys_to_track: List, N: int,
                  dict_dof_to_keypoints: Dict=None, with_freeflyer=True,
@@ -386,6 +403,8 @@ class RT_SWIKA_FATROP:
         self._N = N
 
         self._keys_to_track = keys_to_track
+        # A weight per marker, an input too, so a subset needs no regeneration.
+        self._marker_weights = np.ones(len(keys_to_track))
 
         # Ensure dict_dof_to_keypoints is either a valid dictionary or None
         self._dict_dof_to_keypoints = dict_dof_to_keypoints if dict_dof_to_keypoints is not None else None
@@ -433,6 +452,15 @@ class RT_SWIKA_FATROP:
     def n_params(self):
         """Size of the geometry parameter vector."""
         return int(self._p_sym.shape[0])
+
+    @property
+    def markers(self):
+        """The markers the OCP is built for, in the order of its measurements."""
+        return list(self._keys_to_track)
+
+    def set_tracked_markers(self, markers):
+        """Fit only ``markers``, weighting the OCP's other markers out, with no regeneration."""
+        self._marker_weights = _marker_weights(self._keys_to_track, markers)
 
     def set_model_params(self, calibrated_model):
         """Point the solver at a newly calibrated subject, with no regeneration.
@@ -510,6 +538,9 @@ class RT_SWIKA_FATROP:
 
         # Measure parameter
         marker_meas = opti.parameter(len(self._keys_to_track)*3, self._N)
+        # One weight per marker: 0 leaves a marker out of the fit, so that one
+        # generated function serves any subset (set_tracked_markers).
+        marker_weights = opti.parameter(len(self._keys_to_track))
 
         # Cost parameters
         X0 = opti.parameter(self._nx)
@@ -550,8 +581,10 @@ class RT_SWIKA_FATROP:
         
         # Cost function 
         cost = 0
-        # Markers tracking
-        cost+=cost_weights[0]*casadi.sumsqr(marker_meas-fmarkers_est.map(self._N)(X, casadi.repmat(geom, 1, self._N)))
+        # Markers tracking, each marker's residual (x, y, z) weighted by its weight
+        residual = marker_meas-fmarkers_est.map(self._N)(X, casadi.repmat(geom, 1, self._N))
+        row_weights = casadi.repmat(casadi.kron(marker_weights, casadi.DM.ones(3)), 1, self._N)
+        cost += cost_weights[0]*casadi.sum1(casadi.sum2(row_weights * residual**2))
         # State regul
         cost += cost_weights[1]*casadi.sumsqr(X-X0)
         # Control regul
@@ -572,7 +605,7 @@ class RT_SWIKA_FATROP:
 
         opti.solver('fatrop', options)
 
-        ocp_func = opti.to_function('ocp', [X,U,marker_meas, X0, cost_weights, dt, geom, lower, upper], [X,U], ['Xin','Uin', 'marker_meas', 'X0', 'cost_weights', 'dt', 'geom', 'lower', 'upper'],['Xout','Uout'])
+        ocp_func = opti.to_function('ocp', [X, U, marker_meas, X0, cost_weights, dt, geom, lower, upper, marker_weights], [X, U], self.INPUT_NAMES, ['Xout', 'Uout'])
         return ocp_func
         
     # Generated-code artefact names, inside the backend's artifact directory.
@@ -631,22 +664,37 @@ class RT_SWIKA_FATROP:
             node of ``X``.
         """
         if self._code == 'c':
-            if self._compiled is None:
-                library = self.library_path()
-                if not os.path.isfile(library):
-                    raise FileNotFoundError(
-                        f"No compiled fatrop OCP at {library}. Generate it with:\n"
-                        "  python3 scripts/python/core/run_ocp_codegen.py --backend fatrop")
-                self._compiled = casadi.external('ocp', library)
-            ocp_fun = self._compiled
+            ocp_fun = self.load_compiled()
         elif self._code == 'python':
             ocp_fun = self._ocp_func
         else:
             raise ValueError(f"ik_code should be 'c' or 'python', got {self._code!r}")
 
         X, U = ocp_fun(X, U, marker_meas, X0, cost_weights, dt, self._p_value,
-                       self._lower, self._upper)
+                       self._lower, self._upper, self._marker_weights)
         return X, U
+
+    def load_compiled(self):
+        """The compiled OCP, loaded once; refused if its inputs are not those solve passes.
+
+        A library generated from an earlier formulation would otherwise load,
+        then fail at the first frame. The pipeline calls this when it builds
+        the solver, so such a library falls back to the Python OCP instead.
+        """
+        if self._compiled is None:
+            library = self.library_path()
+            if not os.path.isfile(library):
+                raise FileNotFoundError(
+                    f"No compiled fatrop OCP at {library}. Generate it with:\n"
+                    "  python3 scripts/python/core/run_ocp_codegen.py --backend fatrop")
+            compiled = casadi.external('ocp', library)
+            if list(compiled.name_in()) != self.INPUT_NAMES:
+                raise RuntimeError(
+                    f"the compiled fatrop OCP at {library} takes {list(compiled.name_in())} "
+                    f"but this code passes {self.INPUT_NAMES}. Regenerate it with:\n"
+                    "  python3 scripts/python/core/run_ocp_codegen.py --backend fatrop")
+            self._compiled = compiled
+        return self._compiled
 
 
 class RT_SWIKA_ACADOS:
@@ -661,9 +709,11 @@ class RT_SWIKA_ACADOS:
 
         variables : x_k = [q_k; dq_k] (nx),  u_k = ddq_k (nu)
         dynamics  : x_{k+1} = [ integrate(q_k, dq_k*dt) ; dq_k + u_k*dt ]  (Euler, DISCRETE)
-        cost      : sum_k  w0 ||markers(q_k) - meas_k||^2
+        cost      : sum_k  w0 sum_i m_i ||marker_i(q_k) - meas_ik||^2
                           + w1 ||x_k - X0||^2          (soft arrival, every node)
                           + w2 ||u_k||^2
+                    m_i = 1 for a tracked marker, 0 for one weighted out
+                    (set_tracked_markers)
         bounds    : lower <= q_k[7:] <= upper          (freeflyer skipped)
         output    : q at the most-recent node (k = N-1)
 
@@ -721,6 +771,8 @@ class RT_SWIKA_ACADOS:
         self._keys_to_track = keys_to_track
         self._n_markers = len(keys_to_track)
         self._nmc = 3 * self._n_markers
+        # Set into the weight matrix at runtime, so a subset needs no regeneration.
+        self._marker_weights = np.ones(self._n_markers)
         self._max_iter = max_iter  # folded into _solver_options below, so it is fingerprinted
         self._dict_dof_to_keypoints = dict_dof_to_keypoints
 
@@ -769,6 +821,20 @@ class RT_SWIKA_ACADOS:
         """Size of the geometry parameter vector."""
         return int(self._p_sym.shape[0])
 
+    @property
+    def markers(self):
+        """The markers the OCP is built for, in the order of its measurements."""
+        return list(self._keys_to_track)
+
+    def set_tracked_markers(self, markers):
+        """Fit only ``markers``, weighting the OCP's other markers out, with no recompile.
+
+        The weight matrix is set at every solve that changes it, so the next
+        solve applies the subset.
+        """
+        self._marker_weights = _marker_weights(self._keys_to_track, markers)
+        self._w_cache = None
+
     def set_model_params(self, calibrated_model):
         """Point the solver at a newly calibrated subject, with no recompile.
 
@@ -814,24 +880,28 @@ class RT_SWIKA_ACADOS:
         return ocp_model.marker_fk_expr(self._cmodel, cq, self._frame_ids)
 
     @staticmethod
-    def _build_block_weight(w_markers, w_state, w_control, nmc, nx, nu, terminal=False):
+    def _build_block_weight(w_markers, w_state, w_control, nmc, nx, nu, terminal=False,
+                            marker_weights=None):
         """Block-diagonal NONLINEAR_LS weight reproducing RT_SWIKA_FATROP's cost.
 
         Residual ordering is [markers, state, control] (no control at terminal),
         mapping directly to RT_SWIKA_FATROP's ``cost_weights`` = [w0, w1, w2]:
-          - w_markers (w0): ``||markers(q) - meas||^2``
+          - w_markers (w0): ``||markers(q) - meas||^2``, each marker's three
+            rows scaled by its entry of ``marker_weights`` (all 1 when None)
           - w_state   (w1): ``||x - X0||^2``  (full state, q and dq)
           - w_control (w2): ``||u||^2``
         """
+        rows = (np.ones(nmc) if marker_weights is None
+                else np.repeat(np.asarray(marker_weights, dtype=float), 3))
         if terminal:
             ny = nmc + nx
             W = np.zeros((ny, ny))
-            W[:nmc, :nmc] = w_markers * np.eye(nmc)
+            W[:nmc, :nmc] = w_markers * np.diag(rows)
             W[nmc:nmc + nx, nmc:nmc + nx] = w_state * np.eye(nx)
             return W
         ny = nmc + nx + nu
         W = np.zeros((ny, ny))
-        W[:nmc, :nmc] = w_markers * np.eye(nmc)
+        W[:nmc, :nmc] = w_markers * np.diag(rows)
         W[nmc:nmc + nx, nmc:nmc + nx] = w_state * np.eye(nx)
         W[nmc + nx:, nmc + nx:] = w_control * np.eye(nu)
         return W
@@ -965,11 +1035,14 @@ class RT_SWIKA_ACADOS:
         w = np.asarray(cost_weights, dtype=float).flatten()
         w0, w1, w2 = w[0], w[1], w[2]
 
-        # Update cost weights only when they change (constant in the pipeline).
+        # Update cost weights only when they change (constant in the pipeline);
+        # set_tracked_markers clears the cache.
         if self._w_cache is None or not np.array_equal(w, self._w_cache):
-            W = self._build_block_weight(w0, w1, w2, self._nmc, self._nx, self._nu)
+            W = self._build_block_weight(w0, w1, w2, self._nmc, self._nx, self._nu,
+                                         marker_weights=self._marker_weights)
             W_e = self._build_block_weight(w0, w1, w2, self._nmc, self._nx, self._nu,
-                                           terminal=True)
+                                           terminal=True,
+                                           marker_weights=self._marker_weights)
             for k in range(self._Nh):
                 self._ocp_solver.cost_set(k, "W", W)
             self._ocp_solver.cost_set(self._Nh, "W", W_e)

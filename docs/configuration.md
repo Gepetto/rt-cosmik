@@ -100,15 +100,16 @@ stop lagging.
 | `acados_source_dir` | `None` | acados installation; `None` reads `ACADOS_SOURCE_DIR`. |
 
 The solver must be regenerated after a change to what it is built from: `fs`,
-`N`, the profile, or the tracked landmarks. `run_ocp_codegen.py --check` says
-whether it is up to date, and the pipeline refuses a stale one.
+`N`, the profile, or the estimated landmarks (`marker_names`).
+`run_ocp_codegen.py --check` says whether it is up to date, and the pipeline
+refuses a stale one.
 
 ## Landmarks and outputs
 
 | Setting | Meaning |
 |---|---|
 | `marker_names` | The 43 landmarks, in the order the pose estimator returns them. |
-| `keys_to_track_list` | The landmarks the inverse kinematics fits; all of them by default. |
+| `keys_to_track_list` | The landmarks the inverse kinematics fits; all of them by default. A subset needs no regeneration: see [Tracking fewer landmarks](inverse-kinematics.md#tracking-fewer-landmarks), with examples. |
 | `joint_angles_names` | Column names of `joint_angles.csv`, in the order of the model's configuration. |
 
 ## Viewer

@@ -18,7 +18,7 @@ import example_robot_data as robex
 
 from rtcosmik.human_model.model_utils import (
     scale_human_model, mks_registration, recalibrate_marker_frames_in_joint_space,
-    apply_joint_locks)
+    apply_joint_locks, unobserved_joints)
 from rtcosmik.ik.ik import RT_IK, RT_SWIKA_FATROP, RT_SWIKA_ACADOS
 from rtcosmik.ik import ocp_model
 from rtcosmik.ik.shoulder_branch import BranchReseed, HOLD_SECONDS
@@ -109,8 +109,8 @@ class HumanSolver:
         self.collision_model = human.collision_model
         self.visual_model = human.visual_model
 
-        # Before the scaling and the fit, and as build_structural_model does for
-        # the generated OCP, whose fingerprint holds the limits.
+        # Before the scaling and the fit. The moving-horizon solvers take the
+        # limits from this model at calibration, so a lock regenerates nothing.
         locked = self.settings.locked_joints
         if locked:
             apply_joint_locks(self.model, locked)
@@ -120,6 +120,14 @@ class HumanSolver:
             self.model, mks_dict, gender=self.gender, subject_height=self.height)
         self.model = mks_registration(
             self.model, mks_dict, gender=self.gender, subject_height=self.height)
+        unobserved = unobserved_joints(self.model, self.settings.keys_to_track_list, locked)
+        if unobserved:
+            self.logger.warning(
+                "[MODEL] no tracked marker on the segment of these joints or further "
+                "down the chain, so the marker cost does not move them: "
+                f"{', '.join(unobserved)}. Lock them (settings.locked_joints) or "
+                "track a marker beyond them; see docs/inverse-kinematics.md, "
+                "\"Tracking fewer landmarks\".")
 
         q = self._fit_first_frame(mks_dict)
         if ik_type == "sbs":
@@ -191,13 +199,19 @@ class HumanSolver:
         settings = self.settings
         directory = ocp_model.backend_dir(settings.mhe_backend, settings)
         solver, source = self._resolve_mhe_solver(directory)
+        # Built for every estimated marker; the others are weighted out.
+        solver.set_tracked_markers(settings.keys_to_track_list)
         self._log_mhe_configuration(solver, source)
         return solver
 
     def _resolve_mhe_solver(self, directory):
-        """Build the solver and say, in words, where its OCP came from."""
+        """Build the solver and say, in words, where its OCP came from.
+
+        The OCP is built for every estimated marker (``marker_names``), so the
+        generated one serves any ``keys_to_track_list``.
+        """
         settings = self.settings
-        keys = settings.keys_to_track_list
+        keys = list(settings.marker_names)
         options = ocp_model.profile_options(settings.mhe_backend,
                                             settings.mhe_profile)
 
@@ -237,6 +251,7 @@ class HumanSolver:
                 solver = RT_SWIKA_FATROP(
                     self.model, keys, settings.N, code="c",
                     export_dir=directory, solver_options=options)
+                solver.load_compiled()
                 solver.set_model_params(self.model)
                 return solver, f"pre-compiled, {solver.library_path()}"
             except (RuntimeError, FileNotFoundError, OSError) as exc:
@@ -290,7 +305,7 @@ class HumanSolver:
             + ("   [dt baked in]" if backend == "acados" else "   [dt is a runtime input]"),
             f"iterations: {self._describe_iterations(solver)}",
             f"model     : nq={self.model.nq} nv={self.model.nv}, "
-            f"{len(settings.keys_to_track_list)} tracked markers, "
+            f"{len(settings.keys_to_track_list)} of {len(solver.markers)} markers tracked, "
             f"{getattr(solver, 'n_params', '?')} geometry parameters",
             f"cost      : markers={weights[0]:g} state={weights[1]:g} "
             f"control={weights[2]:g}",
@@ -304,8 +319,10 @@ class HumanSolver:
         settings = self.settings
         if append:
             self._window.append(mks_dict)
+        # The markers of the OCP in use: the tracked ones for the first-frame
+        # fit, every estimated one for the steady solver, which weights them.
         measurements = np.array([
-            np.hstack([frame[marker] for marker in settings.keys_to_track_list])
+            np.hstack([frame[marker] for marker in self._ik.markers])
             for frame in self._window]).T
 
         self._x, self._u = self._ik.solve(

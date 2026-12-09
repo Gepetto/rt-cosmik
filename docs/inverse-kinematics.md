@@ -20,11 +20,12 @@ The moving-horizon problem is
 \end{aligned}
 ```
 
-where $\mathbf{y}_{j,i}$ is landmark $i$ at frame $j$, $\boldsymbol{\phi}_i$ the
-position of the same landmark on the model, $\boldsymbol{\theta}$ the person's
-anthropometry, $\bar{\mathbf{x}}$ the previous estimate and $\boldsymbol{\alpha}$
-the joint angles. The weights $(w_y, w_x, w_u)$ are `cost_weights` in
-`settings.py`, and the horizon is `N`.
+where $\mathbf{y}_{j,i}$ is tracked landmark $i$ at frame $j$ (all of them by
+default; see [Tracking fewer landmarks](#tracking-fewer-landmarks)),
+$\boldsymbol{\phi}_i$ the position of the same landmark on the model,
+$\boldsymbol{\theta}$ the person's anthropometry, $\bar{\mathbf{x}}$ the
+previous estimate and $\boldsymbol{\alpha}$ the joint angles. The weights
+$(w_y, w_x, w_u)$ are `cost_weights` in `settings.py`, and the horizon is `N`.
 
 ## Shoulder branch
 
@@ -47,6 +48,64 @@ and on ROS, jump to the other triple: for example from (179.5°, 150°, −45°)
 (−0.5°, 30°, 135°). Compare shoulder angles across such a jump as rotations, not
 angle by angle. The re-seed is off by default until it is validated on the full
 model.
+
+## Tracking fewer landmarks
+
+`keys_to_track_list` in `settings.py` names the landmarks the inverse
+kinematics fits: by default, all 43 of `marker_names`. Leave out those your
+recordings estimate poorly, or that a reference you compare against does not
+have. NLF still estimates every landmark: the model's scaling and registration
+use them all, and `markers.csv` keeps its columns. Only the fit changes. The
+list may not be empty, and it can name only landmarks of `marker_names`.
+
+A joint with no tracked landmark on its segment or further down the chain is
+free: nothing in the fit moves it. The calibration warns about such joints;
+[lock](#locking-joints) them with `locked_joints`, or track a landmark beyond
+them. The warning cannot see a joint that is only weakly observed, as in the
+back example below.
+
+The generated solver is built for every landmark of `marker_names` and gives
+the untracked ones a weight of zero, so their positions have no effect on the
+result. Changing `keys_to_track_list` therefore needs no regeneration.
+
+### Examples
+
+These are starting points, not validated configurations. Each removes the
+listed landmarks from `keys_to_track_list` and locks the listed joints. The
+figures compare each with the full set on the sample recording.
+
+| Example | Landmarks left out | Joints to lock | Tracked |
+|---|---|---|---|
+| Without hand landmarks | `RTHU`, `LTHU`, `RMID`, `LMID`, `RPIN`, `LPIN` | `left_wrist_Z`, `left_wrist_X`, `right_wrist_Z`, `right_wrist_X` | 37 |
+| Without head landmarks | `Nose`, `Head`, `REar`, `LEar`, `REye`, `LEye` | `middle_cervical_Z`, `middle_cervical_X`, `middle_cervical_Y` | 37 |
+| Without back landmarks | `T11`, `T6` | `middle_thoracic_Z`, `middle_thoracic_X`, `middle_thoracic_Y` | 41 |
+| Without hand or back landmarks | the 8 above | the 7 above | 35 |
+
+- **Without hand landmarks**, the forearm's rotation (`elbow_Y`) rests on the two
+  wrist landmarks alone. On the sample it moved by up to 55° (95th percentile).
+- **Without head landmarks**, the other joints moved by less than 2° (95th
+  percentile).
+- **Without back landmarks**, C7 still observes the thorax, so there is no
+  warning. But `T11` is the only landmark on the lumbar segment, so the trunk's
+  bend is split between the lumbar and thoracic joints by little more than that
+  segment's length. Without the thoracic lock, the thoracic and lumbar joints
+  moved by up to 28° and 20° (95th percentile). With it, the whole bend goes to
+  the lumbar joints, which moved by 7°.
+
+For the first example, `settings.py` reads:
+
+```python
+    keys_to_track_list: list = field(default_factory=lambda: [
+           "RASI", "LASI", "RPSI", "LPSI",
+           "C7", "T11", "T6", "RSHO", "LSHO", "RELB", "LELB", "RMELB", "LMELB", "RWRI", "LWRI", "RMWRI", "LMWRI",
+           "RKNE", "LKNE", "RMKNE", "LMKNE", "RANK", "LANK", "RMANK", "LMANK",
+           "R5MHD", "L5MHD", "RTOE", "LTOE", "RHEE", "LHEE",
+           "Nose", "Head", "REar", "LEar", "REye", "LEye",
+    ])
+    ...
+    locked_joints: list = field(default_factory=lambda: [
+           "left_wrist_Z", "left_wrist_X", "right_wrist_Z", "right_wrist_X"])
+```
 
 ## Locking joints
 
@@ -97,16 +156,17 @@ Output goes to `ocp/<backend>/<profile>/`. Expect ~55 s per acados artefact and
 The optimal control problem is parameterized by the subject's geometry (segment
 lengths and marker offsets), so **one generated solver serves every person**:
 calibrating a new subject sets parameters in under a millisecond instead of
-recompiling for 20-40 s mid-session. The joint limits are set the same way, so
-[locked joints](#locking-joints) use the same solver. Generation needs no
-subject data at all, only the model's topology, which is the same for everybody.
+recompiling for 20-40 s mid-session. The joint limits and the weights of the
+tracked landmarks are set the same way, so [locked joints](#locking-joints) and
+[fewer landmarks](#tracking-fewer-landmarks) use the same solver. Generation
+needs no subject data at all, only the model's topology, which is the same for everybody.
 
 Each artefact carries an `ocp_manifest.json` recording what it was built from.
 The pipeline refuses to load one that no longer matches your configuration, and
-names what changed. Re-run after changing the tracked marker set, `N`, the model,
-or the marker-to-joint mapping, plus `fs` for acados, which bakes the timestep
-into its dynamics (fatrop takes it at runtime). `--check` answers this and is
-what CI should call.
+names what changed. Re-run after changing the estimated landmarks
+(`marker_names`), `N`, the model, or the marker-to-joint mapping, plus `fs` for
+acados, which bakes the timestep into its dynamics (fatrop takes it at runtime).
+`--check` answers this and is what CI should call.
 
 ## Speed/accuracy profile
 

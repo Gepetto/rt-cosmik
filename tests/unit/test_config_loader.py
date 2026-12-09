@@ -192,7 +192,9 @@ def test_a_misspelled_setting_is_an_error(monkeypatch, tmp_path):
      "keys_to_track_list names markers that are not in marker_names: RSHOULDER"),
     ("self.marker_names = ['RASI'] + self.marker_names[:1] + self.marker_names[2:]",
      "marker_names repeats RASI"),
-], ids=["nlf-indices-count", "untracked-key", "repeated-marker"])
+    ("self.keys_to_track_list = []",
+     "keys_to_track_list is empty: the inverse kinematics would fit no marker"),
+], ids=["nlf-indices-count", "untracked-key", "repeated-marker", "no-tracked-marker"])
 def test_landmark_lists_that_disagree_are_an_error(monkeypatch, tmp_path, statement, problem):
     message, _ = _load_error(monkeypatch, tmp_path, statement)
     assert problem in message

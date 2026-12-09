@@ -17,11 +17,13 @@ from. The pipeline refuses to load an artefact whose manifest does not match the
 running configuration, because the alternative is a solver that runs happily on
 the wrong skeleton.
 
-Run this after changing anything the OCP bakes in: the tracked marker set, N,
-the URDF, or the marker-to-joint mapping -- plus dt for acados, which bakes it
-into the discrete dynamics (fatrop takes dt as a runtime input, so its artefact
-survives a framerate change). ``--check`` tells you whether you need to, and is
-what CI should call.
+Run this after changing anything the OCP bakes in: the estimated markers
+(``marker_names``), N, the URDF, or the marker-to-joint mapping -- plus dt for
+acados, which bakes it into the discrete dynamics (fatrop takes dt as a runtime
+input, so its artefact survives a framerate change). ``--check`` tells you
+whether you need to, and is what CI should call. The tracked subset
+(``keys_to_track_list``) is not baked in: the OCP is generated for every
+estimated marker and weights the untracked ones out at runtime.
 """
 import argparse
 import os
@@ -41,14 +43,14 @@ from rtcosmik.ik.ik import RT_SWIKA_ACADOS, RT_SWIKA_FATROP
 def structural_model():
     """The model to generate from: right structure, placeholder numbers."""
     model = ocp_model.build_structural_model(settings)
-    keys = list(settings.keys_to_track_list)
+    keys = list(settings.marker_names)
     missing = [k for k in keys if not model.existFrame(k)]
     if missing:
         raise SystemExit(
-            f"markers {missing} are in settings.keys_to_track_list but are not "
-            "registered frames. The generated OCP has a fixed residual size, so "
-            "the tracked set cannot vary at runtime -- fix the marker mapping or "
-            "the tracked list before generating.")
+            f"markers {missing} are in settings.marker_names but are not "
+            "registered frames. The OCP is generated for every estimated marker, "
+            "each needing a frame -- fix the marker mapping or marker_names "
+            "before generating.")
     return model, keys
 
 
@@ -174,7 +176,7 @@ def main():
 
     print("Done. The pipeline will reuse these; it refuses to load one whose "
           "manifest\nno longer matches the configuration, so re-run this after "
-          "changing N, dt,\nthe tracked marker set, or the model.")
+          "changing N, dt,\nthe estimated markers (marker_names), or the model.")
     return 0
 
 

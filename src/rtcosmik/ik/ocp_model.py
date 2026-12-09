@@ -16,7 +16,7 @@ Measured on the real 43-dof model, 29 tracked markers (195 parameters):
 See ``docs/acados_mhe_ik.md`` for the full measurements.
 
 The dangerous failure mode is not a crash but *silent misalignment*: change
-``keys_to_track_list``, ``SGTS_MKS_MAPPING`` or the URDF and a stale artefact
+``marker_names``, ``SGTS_MKS_MAPPING`` or the URDF and a stale artefact
 still loads, still solves, and quietly computes another skeleton. Nothing raises.
 :func:`fingerprint` exists so that becomes a checked error instead.
 """

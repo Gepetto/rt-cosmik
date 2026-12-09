@@ -1105,6 +1105,33 @@ def apply_joint_locks(model, locked_joints):
     return model
 
 
+def unobserved_joints(model, markers, locked=()):
+    """The joints no tracked marker observes, which nothing in the marker cost moves.
+
+    A joint is observed when at least one of ``markers`` sits on the segment it
+    moves or further down the chain. Locked joints are left out: they are held
+    at zero anyway. Only joints that nothing observes are found, not weakly
+    observed ones, such as the split of the trunk's bend between the lumbar and
+    thoracic joints when the lumbar segment carries no marker.
+
+    Args:
+        model: the pinocchio model, carrying a frame per marker.
+        markers: names of the tracked markers.
+        locked: names of the locked joints.
+
+    Returns:
+        The joint names, in model order.
+    """
+    carriers = set()
+    for name in markers:
+        if not model.existFrame(name):
+            raise ValueError(f"marker {name!r} has no frame in the model")
+        carriers.add(model.frames[model.getFrameId(name)].parentJoint)
+    return [model.names[j] for j in range(1, model.njoints)
+            if model.names[j] not in locked
+            and not carriers.intersection(model.subtrees[j])]
+
+
 def mks_registration(model, mks_dict, gender='m', subject_height=1.80):
     """
     Registers marker frames to a Pinocchio model using a hardcoded marker->joint mapping.

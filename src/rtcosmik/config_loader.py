@@ -296,6 +296,11 @@ def _problems(loaded):
         if untracked:
             problems.append("keys_to_track_list names markers that are not in "
                             f"marker_names: {', '.join(untracked)}")
+    # The moving-horizon OCP weights the untracked markers out: with none
+    # tracked, it would silently fit nothing.
+    tracked = values.get("keys_to_track_list")
+    if tracked is not None and len(tracked) == 0:
+        problems.append("keys_to_track_list is empty: the inverse kinematics would fit no marker")
     return problems
 
 
