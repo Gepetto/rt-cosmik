@@ -17,8 +17,9 @@ A person detector (YOLO, as a TensorRT engine) finds the operator in every image
 in one batch over all cameras, and keeps tracking the same person in each view
 from frame to frame. When it misses that person in a view, the view's last box
 is held for up to ten frames; the view is then flagged as held, and the frame
-reported as degraded. Held views are fused like the others unless
-`held_views_valid` is `False` (see [Configuration](configuration.md#pose-estimation)).
+reported as degraded. A held view is fused like the others while another view
+still sees the person. A frame whose every view is held is reported as lost: the
+person may have left every view, and the held boxes would show only background.
 [NLF](https://github.com/isarandi/nlf) (Neural Localizer Fields) then regresses,
 for each view, the 3D position of 43 landmarks: points of the SMPL-X body
 template placed where anatomical markers sit, on the pelvis,

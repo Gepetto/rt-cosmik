@@ -343,7 +343,7 @@ def _two_poses(held=()):
     return Views([None] * C, [pose, pose + np.float32(0.1)], None, list(range(C)), tuple(held))
 
 
-def test_a_held_view_is_flagged_and_fused_by_default(stub_solver):
+def test_a_held_view_next_to_a_fresh_one_is_flagged_and_fused(stub_solver):
     from rtcosmik.triangulation.triangulation import reconstruct_3d
     pipeline = _pipeline([_two_poses(), _two_poses(held=(1,))])
 
@@ -356,27 +356,18 @@ def test_a_held_view_is_flagged_and_fused_by_default(stub_solver):
                                   reconstruct_3d(_two_poses(), _calibration().projections))
 
 
-def test_held_views_can_be_left_out(stub_solver):
-    pipeline = _pipeline([_two_poses(), _two_poses(held=(1,))],
-                         _settings_with(held_views_valid=False))
+def test_a_frame_whose_every_view_is_held_is_lost(stub_solver):
+    # The subject may have left every view, and NLF would then estimate from the background.
+    pipeline = _pipeline([_two_poses(), _two_poses(held=(0, 1)), _two_poses()])
 
-    results = [pipeline.process(None) for _ in range(2)]
-
-    assert results[1].status is FrameStatus.DEGRADED
-    assert (results[1].held_views, results[1].valid_views) == ((1,), 1)
-    np.testing.assert_allclose(results[1].fused, _two_poses().poses3d[0], rtol=0, atol=1e-6)
-
-
-def test_a_frame_whose_every_view_is_held_and_left_out_is_lost(stub_solver):
-    pipeline = _pipeline([_two_poses(), _two_poses(held=(0, 1))],
-                         _settings_with(held_views_valid=False))
-
-    results = [pipeline.process(None) for _ in range(2)]
+    results = [pipeline.process(None) for _ in range(3)]
 
     assert results[1].status is FrameStatus.LOST
     assert (results[1].held_views, results[1].valid_views, results[1].consecutive_lost) == (
         (0, 1), 0, 1)
-    assert stub_solver[0].calls == ["calibrate"]
+    # The next fresh frame ends a gap: the IK steps on and its fit is checked.
+    assert stub_solver[0].calls == ["calibrate", "step"]
+    assert stub_solver[0].residual_checks == 1
 
 
 def test_views_for_another_camera_count_are_refused(stub_solver):

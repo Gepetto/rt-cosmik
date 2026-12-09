@@ -125,7 +125,6 @@ ALLOWED = {
     "fourcc": ("MJPG", "YUYV"),
     "human_gender": ("m", "f"),
     "shoulder_reseed": (False, True),
-    "held_views_valid": (False, True),
 }
 
 #: A realistic mistake for each of them.
@@ -139,7 +138,6 @@ MISTAKES = {
     "fourcc": "mjpg",            # today: silently raw YUYV
     "human_gender": "male",      # today: silently the female tables
     "shoulder_reseed": "yes",
-    "held_views_valid": "yes",
 }
 
 

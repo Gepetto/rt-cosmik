@@ -31,7 +31,6 @@ CHOICES = {
     "fourcc": ("MJPG", "YUYV"),
     "human_gender": ("m", "f"),
     "shoulder_reseed": (False, True),
-    "held_views_valid": (False, True),
 }
 
 #: The model's articulated joints, the names ``locked_joints`` may use, in the
@@ -174,7 +173,6 @@ class DefaultSettings:
     yolo_path: str = field(init=False)
     yolo_conf: float = 0.2
     yolo_imgsz: int = 640
-    held_views_valid: bool = True  # fuse views whose detection box was held
 
     # IK
     ik_type: str = "mhe"

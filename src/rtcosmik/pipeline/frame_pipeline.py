@@ -57,8 +57,8 @@ class FrameStatus(Enum):
     TRACKING = "tracking"        # IK stepped, every camera saw the subject
     DEGRADED = "degraded"        # IK stepped, on fewer views than cameras or
                                  # with a held view (FrameResult.held_views)
-    LOST = "lost"                # no view saw anyone, or a landmark none of them
-                                 # saw: nothing filtered, no IK
+    LOST = "lost"                # no view saw anyone, every view was held, or a
+                                 # landmark none of them saw: nothing filtered, no IK
 
 
 @dataclass
@@ -87,8 +87,7 @@ class FrameResult:
             :meth:`FramePipeline.process`); ``q`` is the restart's.
         held_views: the cameras whose detection box was held from an earlier
             frame, the detector having missed the person there (ADR-0007). A
-            frame with one is DEGRADED. With ``settings.held_views_valid``
-            False, these views are neither fused nor counted in ``valid_views``.
+            frame with one is DEGRADED, or LOST if every view was held.
     """
     status: FrameStatus
     fused: Optional[np.ndarray] = None
@@ -187,9 +186,10 @@ class FramePipeline:
         this runs (ADR-0007).
 
         A view whose detection box was held from an earlier frame is fused like
-        any other, unless ``settings.held_views_valid`` is False: it is then
-        left out, and a frame with no other view is LOST. Either way, the frame
-        is DEGRADED and the view listed in ``held_views`` (ADR-0007).
+        any other while another view sees the subject afresh, and the frame is
+        DEGRADED. A frame whose every view was held is LOST: the subject may have
+        left them all, and NLF would then estimate from the background. Either
+        way the held views are listed in ``held_views`` (ADR-0007).
         """
         self._frame += 1
         timings = {}
@@ -203,11 +203,9 @@ class FramePipeline:
             raise ValueError(f"{len(views.poses3d)} views but the calibration has "
                              f"{self.calibration.num_cameras} cameras")
         held = tuple(views.held)
-        if held and not self.settings.held_views_valid:
-            views = views._replace(
-                keypoints=[None if c in held else k for c, k in enumerate(views.keypoints)],
-                poses3d=[None if c in held else p for c, p in enumerate(views.poses3d)],
-                valid_cam_ids=[c for c in views.valid_cam_ids if c not in held])
+        if held and set(views.valid_cam_ids) <= set(held):
+            # Every view was held: nothing left to fuse (see the docstring).
+            views = views._replace(poses3d=[None] * len(views.poses3d), valid_cam_ids=[])
         p3d = reconstruct_3d(views, self.calibration.projections,
                              weighting=self.settings.fusion)
         timings["reconstruct"] = (time.perf_counter() - t_pose) * 1e3

@@ -115,11 +115,6 @@ class Settings:
     yolo_path: str = field(init=False)
     yolo_conf = 0.2
     yolo_imgsz = 640
-    # When the detector misses the tracked person in a view, that view's last
-    # box is held for up to ten frames, and NLF estimates a pose from it. True
-    # fuses such held views and counts them as valid; False leaves them out.
-    # Either way the frame is DEGRADED.
-    held_views_valid: bool = True
 
     #### IK AND DATA HANDLING ###
     # For whole body model :
