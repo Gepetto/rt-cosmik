@@ -7,8 +7,12 @@ built for. ``scripts/bash/fetch_models.sh`` builds one engine per supported
 camera count, named ``<stem>_b<N><suffix>``, and this module picks the one
 matching the cameras in use.
 
+:func:`estimator_arguments` gathers, for every entry point that builds an
+``NLFEstimator``, what the settings say it loads: the detector engine, and NLF's
+backend and files.
+
 Kept next to config_loader rather than under nlf/ because it resolves detector
-weights, not NLF weights, and is used by the pipeline as well.
+weights as well as NLF's, and is used by the pipeline as well.
 """
 
 import logging
@@ -86,3 +90,18 @@ def resolve_detector_engine(base_path, num_cameras):
         f"bash scripts/bash/fetch_models.sh\n"
         f"(the detector is chosen by settings.yolo_model)"
     )
+
+
+def estimator_arguments(settings, num_cameras):
+    """The ``NLFEstimator`` arguments that ``settings`` give for ``num_cameras``
+    cameras: all of them but the image size and the intrinsics.
+
+    Raises:
+        FileNotFoundError: no detector engine for ``num_cameras`` cameras
+            (:func:`resolve_detector_engine`).
+    """
+    return {"yolo_path": resolve_detector_engine(settings.yolo_path, num_cameras),
+            "nlf_path": settings.nlf_path, "cano_path": settings.cano_path,
+            "indices": settings.nlf_indices, "conf": settings.yolo_conf,
+            "imgsz": settings.yolo_imgsz, "device": settings.device,
+            "backend": settings.nlf_backend, "engine_path": settings.nlf_engine_path}

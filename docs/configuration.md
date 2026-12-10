@@ -57,7 +57,9 @@ Offline runs of a dataset read the person from the dataset's metadata instead
 | `yolo_conf` | `0.2` | Minimum detection confidence. |
 | `yolo_imgsz` | `640` | Detector input size (pixels). |
 | `nlf_indices` | 43 vertex indices | Points of the SMPL-X template NLF is queried at, one per landmark of `marker_names`. |
+| `nlf_backend` | `"torchscript"` | How NLF runs: `"torchscript"`, the released model; or `"tensorrt"`, its crop network as a TensorRT engine at `nlf_engine_path`, which must be built first ([installation](installation.md#nlf-engine)). The TensorRT backend takes at most 8 cameras. |
 | `nlf_path`, `cano_path`, `yolo_path` | *computed* | Model files under `weights/`. |
+| `nlf_engine_path` | *computed* | The NLF engine: `nlf_path` with the extension `.engine`. |
 | `device` | *computed* | `"cuda:0"` when a GPU is available, else `"cpu"`. |
 
 ## Fusion

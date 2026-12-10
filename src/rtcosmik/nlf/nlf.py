@@ -22,6 +22,7 @@ import meshcat.transformations as tf
 
 from collections import namedtuple
 from multiprocessing import Process, Array, Value, Lock, Barrier, Event, Queue
+from pathlib import Path
 from rtcosmik.triangulation.triangulation import reconstruct_3d
 
 LOGGER = logging.getLogger(__name__)
@@ -39,8 +40,13 @@ an earlier frame (see :meth:`NLFEstimator.estimate_from_frames`); it defaults
 to none.
 """
 
-from rtcosmik.model_weights import resolve_detector_engine
+from rtcosmik.model_weights import estimator_arguments
+from rtcosmik.nlf import crops
 from rtcosmik.utils.mp_utils import StopRequest
+
+#: How NLF runs (``settings.nlf_backend``): the released TorchScript model, or its
+#: crop network as a TensorRT engine (:mod:`rtcosmik.nlf.crop_network`).
+BACKENDS = ("torchscript", "tensorrt")
 
 
 def set_inference_precision():
@@ -136,10 +142,17 @@ class NLFEstimator:
     of ``indices`` -- RT-COSMIK's landmarks -- with its 2D projection and its
     uncertainty.
 
+    NLF runs as the released TorchScript model, or with ``backend="tensorrt"``
+    as a TensorRT engine of its crop network: each view's box is then cropped
+    on the GPU (:mod:`rtcosmik.nlf.crops`), all the crops go through the engine
+    in one pass, and the landmarks are turned back into each camera's frame.
+    The TorchScript model is then not loaded.
+
     Args:
         yolo_path: detector weights, a TensorRT engine built for this number of
             cameras (see :func:`~rtcosmik.model_weights.resolve_detector_engine`).
-        nlf_path: NLF TorchScript model.
+        nlf_path: NLF TorchScript model; with the TensorRT backend, the weights
+            the engine must have been built from.
         cano_path: canonical vertices of the SMPL-X template (``.npy``).
         image_size: ``(width, height)`` of the images, in pixels.
         cam_Ks: per-camera 3x3 intrinsic matrices, in camera order.
@@ -152,6 +165,16 @@ class NLFEstimator:
         warmup: run a few inferences on random images at construction, so that
             the first real frame does not pay for lazy initialization.
         warmup_iters: number of warm-up inferences.
+        backend: one of :data:`BACKENDS` (``settings.nlf_backend``).
+        engine_path: the TensorRT engine, for the ``"tensorrt"`` backend
+            (``settings.nlf_engine_path``).
+
+    Raises:
+        ValueError: an unknown backend, or more cameras than the engine takes.
+        FileNotFoundError: the TensorRT backend without an engine file.
+        RuntimeError: no CUDA; or an engine built for other landmarks, other
+            NLF weights, another TensorRT or another GPU
+            (:class:`~rtcosmik.nlf.crop_network.CropEngine`).
     """
 
     def __init__(
@@ -168,7 +191,20 @@ class NLFEstimator:
         logger=None,
         warmup=True,
         warmup_iters=10,
+        backend="torchscript",
+        engine_path=None,
     ):
+        # Checked first: a wrong setting must not wait for the models to load.
+        if backend not in BACKENDS:
+            raise ValueError(f"nlf_backend is {backend!r}; expected one of {BACKENDS}")
+        if backend == "tensorrt":
+            from rtcosmik.nlf.crop_network import MAX_CROPS
+            if engine_path is None or not Path(engine_path).is_file():
+                raise FileNotFoundError(f"no NLF engine at {engine_path}; build it with "
+                                        "scripts/python/core/export_nlf_engine.py")
+            if len(cam_Ks) > MAX_CROPS:
+                raise ValueError(f"{len(cam_Ks)} cameras, and the NLF engine takes at most "
+                                 f"{MAX_CROPS} crops, one per camera")
         if not torch.cuda.is_available():
             raise RuntimeError("CUDA not available")
         # Before anything runs on the GPU, warm-up included.
@@ -184,17 +220,24 @@ class NLFEstimator:
         self.logger.info(f"[INFO] Loading YOLO detector model at {yolo_path}")
         self.yolo = YOLO(yolo_path, task="detect")
 
-        self.logger.info(f"[INFO] Loading NLF model at {nlf_path}")
-        self.nlf0 = self.load_nlf(nlf_path)
+        self.backend = backend
+        if backend == "tensorrt":
+            from rtcosmik.nlf.crop_network import CropEngine
+            self.logger.info(f"[INFO] Loading NLF engine at {engine_path}")
+            self.engine = CropEngine(engine_path, nlf_path, indices, device)
+        else:
+            self.logger.info(f"[INFO] Loading NLF model at {nlf_path}")
+            self.nlf0 = self.load_nlf(nlf_path)
 
-        self.logger.info(f"[INFO] Loading canonical vertices at {cano_path}")
-        cano = np.load(cano_path)
-        pts = torch.from_numpy(cano[self.indices]).float().to(self.device)
-        with torch.inference_mode():
-            self.weights = self.nlf0.get_weights_for_canonical_points(pts)
+            self.logger.info(f"[INFO] Loading canonical vertices at {cano_path}")
+            cano = np.load(cano_path)
+            pts = torch.from_numpy(cano[self.indices]).float().to(self.device)
+            with torch.inference_mode():
+                self.weights = self.nlf0.get_weights_for_canonical_points(pts)
 
         self.geom_dtype = torch.float32
         K_stack = np.stack(cam_Ks, axis=0) 
+        self._K64 = K_stack.astype(np.float64)  # the crop cameras are computed on the CPU
         self.Kt = torch.from_numpy(K_stack).to(self.device, dtype=self.geom_dtype)  # (C,3,3)
 
         self.C = self.Kt.shape[0]
@@ -263,15 +306,28 @@ class NLFEstimator:
             imgs = self.preprocess_batch(frames)  # (C,3,H,W)
 
             for _ in range(iters):
-                # One single batched call
-                _ = self.nlf0.estimate_poses_batched(
-                    imgs,
-                    boxes_list,
-                    intrinsic_matrix=self.Kt,   # see note below if shape mismatch
-                    weights=self.weights,
-                    num_aug=1,
-                )
+                self.landmarks(imgs, boxes_list)
         torch.cuda.synchronize()
+
+    @torch.inference_mode()
+    def landmarks(self, imgs, boxes):
+        """NLF's output for the boxes of each view, from the (C, 3, H, W) images.
+
+        Per view, ``poses3d`` (N, J, 3) in millimetres in the camera's frame,
+        ``poses2d`` (N, J, 2) in pixels and ``uncertainties`` (N, J), for its N
+        boxes, in the backend chosen at construction.
+        """
+        if self.backend == "torchscript":
+            return self.nlf0.estimate_poses_batched(
+                imgs, boxes, intrinsic_matrix=self.Kt, weights=self.weights, num_aug=1)
+        counts = [len(box) for box in boxes]
+        ids = [i for i, n in enumerate(counts) for _ in range(n)]
+        boxes64 = torch.cat(boxes).double().cpu().numpy()
+        images, K_crop, R = crops.crop_views(imgs, self._K64[ids], boxes64, ids)
+        points, sigma = self.engine(images, K_crop)
+        poses3d, poses2d = crops.to_camera_frame(points, R, self.Kt[ids])
+        return {"poses3d": list(poses3d.split(counts)), "poses2d": list(poses2d.split(counts)),
+                "uncertainties": list(sigma.split(counts))}
     
 
 
@@ -441,10 +497,8 @@ class NLFEstimator:
         boxless = [i for i, box in enumerate(boxes) if len(box) == 0]
         whole_image = boxless and torch.tensor([[0.0, 0.0, self.W - 1.0, self.H - 1.0]],
                                                device=self.device, dtype=self.geom_dtype)
-        out = self.nlf0.estimate_poses_batched(
-            imgs, [whole_image if i in boxless else box for i, box in enumerate(boxes)],
-            intrinsic_matrix=self.Kt, weights=self.weights, num_aug=1
-        )
+        out = self.landmarks(
+            imgs, [whole_image if i in boxless else box for i, box in enumerate(boxes)])
         out = {key: [view[:0] if i in boxless else view for i, view in enumerate(views)]
                for key, views in out.items()}
         t4 = time.perf_counter()
@@ -615,19 +669,12 @@ class DisplayConsumerNLF(Process):
         self.last_frame_counters = [0] * self.num_cameras
         self.frame_counters = frame_counters
 
-        self.yolo_path=resolve_detector_engine(settings.yolo_path, num_cameras)
-        self.nlf_path=settings.nlf_path
-        self.cano_path=settings.cano_path
+        self.estimator_args = estimator_arguments(settings, num_cameras)
         self.marker_names=settings.marker_names
 
         self.mtxs=mtxs
         self.dists=dists
         self.projections=projections
-
-        self.nlf_indices=settings.nlf_indices
-        self.yolo_conf=settings.yolo_conf
-        self.yolo_imgsz=settings.yolo_imgsz
-        self.device=settings.device 
 
         self.with_triangul=with_triangul
         self.world_R1_cam=world_R1_cam
@@ -639,15 +686,9 @@ class DisplayConsumerNLF(Process):
         """Estimate and display until the session stops
         (:class:`~rtcosmik.utils.mp_utils.StopRequest`)."""
         est = NLFEstimator(
-            yolo_path=self.yolo_path,
-            nlf_path=self.nlf_path,
-            cano_path=self.cano_path,
+            **self.estimator_args,
             image_size=(self.frame_shape[1], self.frame_shape[0]),
             cam_Ks=self.mtxs,
-            indices=self.nlf_indices,
-            conf=self.yolo_conf,
-            imgsz=self.yolo_imgsz,
-            device=self.device,
         )
         # Only now is there anything to finish before ending (see
         # PipelineProcess.run).

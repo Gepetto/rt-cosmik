@@ -70,6 +70,7 @@ def test_the_estimator_publishes_which_views_were_held():
     estimator.yolo = SimpleNamespace(predict=lambda frames, **kwargs: next(detections))
     estimator.imgsz, estimator.conf, estimator.Kt, estimator.weights = 640, 0.2, None, None
     estimator.preprocess_batch = lambda frames: None
+    estimator.backend = "torchscript"
     estimator.nlf0 = SimpleNamespace(estimate_poses_batched=lambda *args, **kwargs: {})
 
     estimator.estimate_from_frames([None, None])

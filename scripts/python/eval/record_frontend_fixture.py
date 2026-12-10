@@ -42,7 +42,7 @@ from rtcosmik.nlf.nlf import NLFEstimator, extract_views
 from rtcosmik.camera.cam_utils import load_camera_parameters, load_world_transformation
 from rtcosmik.utils.VideoReader import OfflineVideoSource
 from rtcosmik.utils.dataset import add_trial_arguments, load_subject, resolve_trial
-from rtcosmik.model_weights import resolve_detector_engine
+from rtcosmik.model_weights import estimator_arguments
 
 LOGGER = logging.getLogger(__name__)
 
@@ -160,17 +160,11 @@ def main(args):
     height, weight, gender = load_subject(subject_path)
 
     num_cameras = len(video_paths)
-    yolo_engine = resolve_detector_engine(settings.yolo_path, num_cameras)
+    estimator_args = estimator_arguments(settings, num_cameras)
     est = NLFEstimator(
-        yolo_path=yolo_engine,
-        nlf_path=settings.nlf_path,
-        cano_path=settings.cano_path,
+        **estimator_args,
         image_size=(W, H),
         cam_Ks=mtxs,
-        indices=settings.nlf_indices,
-        conf=settings.yolo_conf,
-        imgsz=settings.yolo_imgsz,
-        device=settings.device,
     )
 
     recorder = FrontendRecorder(num_cameras, len(settings.nlf_indices))
@@ -211,7 +205,8 @@ def main(args):
                  "tracked_files_modified": None if dirty is None else bool(dirty)},
         "settings": {"width": W, "height": H, "device": str(settings.device),
                      "nlf_model": Path(settings.nlf_path).name,
-                     "detector_engine": Path(yolo_engine).name,
+                     "nlf_backend": settings.nlf_backend,
+                     "detector_engine": Path(estimator_args["yolo_path"]).name,
                      "yolo_conf": settings.yolo_conf, "yolo_imgsz": settings.yolo_imgsz,
                      "nlf_indices": list(settings.nlf_indices),
                      "marker_names": list(settings.marker_names)},

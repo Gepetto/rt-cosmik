@@ -125,6 +125,7 @@ ALLOWED = {
     "fourcc": ("MJPG", "YUYV"),
     "human_gender": ("m", "f"),
     "shoulder_reseed": (False, True),
+    "nlf_backend": ("torchscript", "tensorrt"),
 }
 
 #: A realistic mistake for each of them.
@@ -138,6 +139,7 @@ MISTAKES = {
     "fourcc": "mjpg",            # today: silently raw YUYV
     "human_gender": "male",      # today: silently the female tables
     "shoulder_reseed": "yes",
+    "nlf_backend": "trt",
 }
 
 
@@ -202,9 +204,11 @@ def test_landmark_lists_that_disagree_are_an_error(monkeypatch, tmp_path, statem
 
 def test_the_choices_follow_the_code():
     from rtcosmik.ik.ocp_model import SOLVER_PROFILES
+    from rtcosmik.nlf.nlf import BACKENDS
     from rtcosmik.triangulation.triangulation import FUSION_RULES
     assert config_loader.CHOICES == ALLOWED
     assert ALLOWED["fusion"] == FUSION_RULES
+    assert ALLOWED["nlf_backend"] == BACKENDS
     assert set(ALLOWED["mhe_backend"]) == set(SOLVER_PROFILES)
     for backend, profiles in SOLVER_PROFILES.items():
         assert set(ALLOWED["mhe_profile"]) == set(profiles), backend

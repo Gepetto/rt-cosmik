@@ -52,7 +52,7 @@ def _estimator(detections):
     estimator.preprocess_batch = lambda frames: None
     estimator.yolo = SimpleNamespace(predict=lambda frames, **kwargs: [
         SimpleNamespace(boxes=_Boxes(boxes)) for boxes in detections])
-    estimator.nlf0 = _NLF()
+    estimator.backend, estimator.nlf0 = "torchscript", _NLF()
     return estimator
 
 

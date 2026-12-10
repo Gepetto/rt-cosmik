@@ -12,7 +12,6 @@ TorchScript on the same crops.
     RTCOSMIK_GPU_TESTS=1 python3 -m pytest tests/unit/nlf/test_crop_network.py
 """
 import json
-import os
 from pathlib import Path
 
 import numpy as np
@@ -27,7 +26,6 @@ REPO_ROOT = Path(__file__).resolve().parents[3]
 SAMPLE = REPO_ROOT / "data" / "comfi_sample"
 FIXTURE = REPO_ROOT / "data" / "fixtures" / "sample_2112_RobotWelding" / "frontend.npz"
 CAMERAS = (0, 2, 4, 6)
-GPU_TESTS = os.environ.get("RTCOSMIK_GPU_TESTS") == "1"
 
 META = {"vertices": [10, 20], "nlf_sha256": "a" * 64, "tensorrt": "10.0", "gpu": "GPU A",
         "max_crops": 8}
@@ -160,14 +158,9 @@ def test_a_file_that_is_not_an_engine_is_refused(tmp_path):
         crop_network.CropEngine(engine, settings.nlf_path, settings.nlf_indices)
 
 
-@pytest.mark.skipif(not GPU_TESTS, reason="set RTCOSMIK_GPU_TESTS=1: builds the NLF engine")
-def test_the_engine_gives_torchscripts_landmarks_on_the_same_crops(tmp_path):
-    _needs(settings.nlf_path, settings.cano_path)
+def test_the_engine_gives_torchscripts_landmarks_on_the_same_crops(nlf_engine):
     images, intrinsics = _sample_crops()
-    engine_path = tmp_path / "nlf.engine"
-    crop_network.export_engine(settings.nlf_path, settings.cano_path, settings.nlf_indices,
-                               engine_path)
-    engine = crop_network.CropEngine(engine_path, settings.nlf_path, settings.nlf_indices)
+    engine = crop_network.CropEngine(nlf_engine, settings.nlf_path, settings.nlf_indices)
     release = crop_network.load_release(settings.nlf_path).to("cuda")
 
     with torch.no_grad():
@@ -178,7 +171,7 @@ def test_the_engine_gives_torchscripts_landmarks_on_the_same_crops(tmp_path):
     error = (points - expected).norm(dim=-1)
     print(f"engine against TorchScript fp32: median {error.median():.2f} mm, "
           f"max {error.max():.2f} mm; uncertainty max {(sigma - expected_sigma).abs().max():.4f}")
-    assert sorted(f.name for f in tmp_path.iterdir()) == ["nlf.engine", "nlf.engine.json"]
+    assert sorted(f.name for f in nlf_engine.parent.iterdir()) == ["nlf.engine", "nlf.engine.json"]
     # Measured, fp16 engine against fp32 TorchScript: 0.72 mm median, 3.6 mm at
     # most; uncertainties within 0.0003.
     assert error.median() < 2.0

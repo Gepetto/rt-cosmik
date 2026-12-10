@@ -160,20 +160,14 @@ class NLFFrontEnd:
 
     def __init__(self, settings, calibration, image_size=None):
         # Imported here so FramePipeline itself loads without the GPU stack.
-        from rtcosmik.model_weights import resolve_detector_engine
+        from rtcosmik.model_weights import estimator_arguments
         from rtcosmik.nlf.nlf import NLFEstimator, extract_views
         self._extract_views = extract_views
         self._num_cameras = calibration.num_cameras
         self.estimator = NLFEstimator(
-            yolo_path=resolve_detector_engine(settings.yolo_path, self._num_cameras),
-            nlf_path=settings.nlf_path,
-            cano_path=settings.cano_path,
+            **estimator_arguments(settings, self._num_cameras),
             image_size=image_size or (settings.width, settings.height),
             cam_Ks=calibration.intrinsics,
-            indices=settings.nlf_indices,
-            conf=settings.yolo_conf,
-            imgsz=settings.yolo_imgsz,
-            device=settings.device,
         )
 
     def __call__(self, frames):

@@ -85,6 +85,11 @@ class Settings:
     ### NLF ###
     cano_path: str = field(init=False)
     nlf_path: str = field(init=False)
+    # "torchscript" runs the released NLF model; "tensorrt" runs its crop network
+    # as a TensorRT engine, at nlf_engine_path, which
+    # scripts/python/core/export_nlf_engine.py builds (docs/installation.md).
+    nlf_backend: str = "torchscript"
+    nlf_engine_path: str = field(init=False)
     nlf_indices = [             # For SMPLX model
         8421, 5727, 8371, 5677, # pelvis: RASI, LASI, RPSI, LPSI 
         5484, 5489, 5500, 6629, 3878, 7040, 4302, 7105, 4369, 7584, 4848, 7457, 4721, # upper: C7, T11, T6,  RSHO, LSHO, RELB, LELB, RMELB, LMELB, RWRI, LWRI, RMWRI, LMWRI
@@ -202,6 +207,7 @@ class Settings:
         self.SAVE_DIR = str(Path(self.output_dir) / self.no_trial)
         self.cano_path = str(Path(self.cosmik_path) / "weights/canonical_verts/smplx.npy")
         self.nlf_path = str(Path(self.cosmik_path) / "weights/nlf/nlf_s_multi_0.2.2.torchscript")
+        self.nlf_engine_path = str(Path(self.nlf_path).with_suffix(".engine"))
         self.yolo_path = str(Path(self.cosmik_path) / "weights" / "yolo"
                              / f"{self.yolo_model}.engine")
         self.dt = 1 / self.fs

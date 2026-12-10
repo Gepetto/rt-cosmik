@@ -192,6 +192,25 @@ An engine only works on the GPU model and with the TensorRT version that built
 it. After changing either, delete `weights/yolo/*.engine` and run the script
 again.
 
+### NLF engine
+
+With `nlf_backend = "tensorrt"` in `settings.py`, NLF runs as a TensorRT engine
+of its crop network instead of the TorchScript model. Build it once the weights
+are in `weights/`:
+
+```bash
+python3 scripts/python/core/export_nlf_engine.py
+```
+
+This writes `weights/nlf/nlf_s_multi_0.2.2.engine` (`nlf_engine_path`), for the
+landmarks of `nlf_indices`, and next to it a `.json` naming what it was built
+from. It takes a few minutes and needs the `onnx` package. Without the engine,
+the TensorRT backend stops at startup and names this command.
+
+The engine is refused at startup, with the same command, when it no longer
+matches: rebuild it after changing `nlf_indices` or the NLF weights, after
+upgrading TensorRT, and on another GPU model.
+
 ## Inverse kinematics solver
 
 ```bash

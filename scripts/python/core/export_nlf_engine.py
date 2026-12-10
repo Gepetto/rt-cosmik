@@ -3,8 +3,8 @@
 
     python3 scripts/python/core/export_nlf_engine.py [--out ENGINE]
 
-Writes one fp16 engine, by default beside the NLF weights
-(``<settings.nlf_path without .torchscript>.engine``), and its sidecar
+Writes one fp16 engine, by default at ``settings.nlf_engine_path``, beside the
+NLF weights, where ``settings.nlf_backend = "tensorrt"`` loads it, and its sidecar
 ``<engine>.json``, which names what the engine was built from: the vertices, the
 NLF weights' sha256, the TensorRT version and the GPU. An engine that no longer
 matches one of them is refused when loaded: rebuild it after changing
@@ -27,7 +27,7 @@ from rtcosmik.nlf.crop_network import CropEngine, export_engine
 def main():
     parser = argparse.ArgumentParser(description=__doc__,
                                      formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--out", type=Path, default=Path(settings.nlf_path).with_suffix(".engine"),
+    parser.add_argument("--out", type=Path, default=Path(settings.nlf_engine_path),
                         help="the engine file to write (default: %(default)s)")
     args = parser.parse_args()
 

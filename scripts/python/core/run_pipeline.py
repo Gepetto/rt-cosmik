@@ -431,6 +431,7 @@ def main(args):
                 "num_cameras": NUM_CAMERAS,
                 "videos": [str(v) for v in paths],
                 "fps": settings.fs,
+                "nlf_backend": settings.nlf_backend,
                 "ik": {
                     "type": settings.ik_type,
                     "mhe_backend": settings.mhe_backend if settings.ik_type == "mhe" else None,

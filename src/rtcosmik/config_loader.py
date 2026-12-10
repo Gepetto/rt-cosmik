@@ -31,6 +31,7 @@ CHOICES = {
     "fourcc": ("MJPG", "YUYV"),
     "human_gender": ("m", "f"),
     "shoulder_reseed": (False, True),
+    "nlf_backend": ("torchscript", "tensorrt"),
 }
 
 #: The model's articulated joints, the names ``locked_joints`` may use, in the
@@ -168,6 +169,8 @@ class DefaultSettings:
     # MODELS
     cano_path: str = field(init=False)
     nlf_path: str = field(init=False)
+    nlf_backend: str = "torchscript"  # or "tensorrt": the engine at nlf_engine_path
+    nlf_engine_path: str = field(init=False)
     fusion: str = "invvar"  # "invvar", "mean" or "median"
     yolo_model: str = "yolov10n"
     yolo_path: str = field(init=False)
@@ -246,6 +249,7 @@ class DefaultSettings:
         self.cam_calib_path = str(root / "config" / "cam_params")
         self.cano_path = str(root / "weights" / "canonical_verts" / "smplx.npy")
         self.nlf_path = str(root / "weights" / "nlf" / "nlf_s_multi_0.2.2.torchscript")
+        self.nlf_engine_path = str(Path(self.nlf_path).with_suffix(".engine"))
         self.yolo_path = str(root / "weights" / "yolo" / f"{self.yolo_model}.engine")
         self.dt = 1 / self.fs
 
