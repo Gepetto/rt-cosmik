@@ -26,7 +26,7 @@ from rtcosmik.camera.cam_utils import (
 from rtcosmik.camera.camera import Camera
 from rtcosmik.utils.mp_utils import create_camera_shared_ressources
 from rtcosmik.utils.VideoReader import OfflineVideoSource
-from rtcosmik.saver.csv_saver import CSVSaver
+from rtcosmik.saver.csv_saver import CSVSaver, frame_rows, status_header
 from rtcosmik.saver.hotkeys import TerminalHotkeys
 from rtcosmik.viewer.async_display import AsyncDisplay
 from rtcosmik.viewer.comfi_scene import ComfiScene, TrialAssets
@@ -220,6 +220,7 @@ def main(args):
                     str(out_dir),
                     markers_header=['Frame'] + list(settings.marker_names),
                     joint_angles_header=list(settings.joint_angles_names),
+                    status_header=status_header(NUM_CAMERAS),
                 )
                 LOGGER.info("Writing markers.csv and joint_angles.csv to %s", out_dir)
             frames_read = 0
@@ -260,6 +261,20 @@ def main(args):
                 pose_parts["yolo"].append(frame_ms.get("yolo_ms", float("nan")))
                 pose_parts["h2d+pre"].append(frame_ms.get("h2d+pre_ms", float("nan")))
                 pose_parts["nlf"].append(frame_ms.get("nlf_ms", float("nan")))
+
+                # Every frame is written, LOST ones too: their row places the gap
+                # in time (docs/outputs.md).
+                t_save0 = time.perf_counter()
+                if saver is not None:
+                    marker_row, angle_row, status_row = frame_rows(
+                        result, settings.marker_names, settings.joint_angles_names,
+                        NUM_CAMERAS)
+                    saver.save_markers(OrderedDict(
+                        [("Frame", frames_read), *marker_row.items(), *status_row.items()]))
+                    saver.save_joint_angles(OrderedDict(
+                        [*angle_row.items(), *status_row.items()]))
+                    frames_written += 1
+                save_ms = (time.perf_counter() - t_save0) * 1e3
                 if result.status is FrameStatus.LOST:
                     continue
 
@@ -278,8 +293,6 @@ def main(args):
                     vis_markers.set_object(g.PointCloud(position=pts, color=col,
                                                         size=0.02)))
                 display_ms = (time.perf_counter()-t_disp0)*1e3
-
-                mks_dict = dict(zip(settings.marker_names, augmented_markers))
 
                 if result.status is FrameStatus.CALIBRATING:
                     # Kept OUT of the per-frame IK statistics: this call builds
@@ -339,26 +352,7 @@ def main(args):
                     display.submit(lambda qq=np.array(q, copy=True): viz_human.display(qq))
                 display_ms += (time.perf_counter()-t_disp1)*1e3
                 stage_ms["display"].append(display_ms)
-                t_save0=time.perf_counter()
-
-                if saver is not None:
-                    marker_row = OrderedDict(Frame=frames_read)
-                    for name, position in mks_dict.items():
-                        marker_row[name + '_x'] = float(position[0])
-                        marker_row[name + '_y'] = float(position[1])
-                        marker_row[name + '_z'] = float(position[2])
-                    saver.save_markers(marker_row)
-
-                    if len(q) != len(settings.joint_angles_names):
-                        raise ValueError(
-                            f"Model has {len(q)} configuration variables but "
-                            f"{len(settings.joint_angles_names)} joint angle names are defined"
-                        )
-                    saver.save_joint_angles(
-                        OrderedDict(zip(settings.joint_angles_names, (float(v) for v in q)))
-                    )
-                    frames_written += 1
-                stage_ms["save"].append((time.perf_counter()-t_save0)*1e3)
+                stage_ms["save"].append(save_ms)
                 t1=time.perf_counter()
                 # perf_counter is in SECONDS; this used to be printed as "ms",
                 # understating every timing by a factor of 1000.

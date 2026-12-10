@@ -75,8 +75,9 @@ class FrameResult:
             returned.
         timings_ms: ``"pose"`` (front end, with its own breakdown keys),
             ``"reconstruct"`` (fusion) and, when the IK ran, ``"ik"``.
-        valid_views: the cameras whose 3D pose went into the fusion; 0 when no
-            view saw anyone.
+        valid_views: how many cameras' 3D poses went into the fusion; 0 when
+            no view saw anyone.
+        fused_views: those cameras, in reference order.
         consecutive_lost: on a LOST frame, how many LOST frames in a row end
             with it (1, 2, ...); 0 on any other frame.
         missing: (J,) True for each landmark no view saw. Such a frame is
@@ -95,6 +96,7 @@ class FrameResult:
     q: Optional[np.ndarray] = None
     timings_ms: dict = field(default_factory=dict)
     valid_views: int = 0
+    fused_views: tuple = ()
     consecutive_lost: int = 0
     missing: Optional[np.ndarray] = None
     restarted: bool = False
@@ -214,13 +216,16 @@ class FramePipeline:
             return FrameResult(FrameStatus.LOST, timings_ms=timings,
                                consecutive_lost=self._lost, held_views=held)
         # The views fuse_camera_poses3d takes: those with a 3D pose.
-        valid_views = sum(pose is not None and len(pose) > 0 for pose in views.poses3d)
+        fused_views = tuple(i for i, pose in enumerate(views.poses3d)
+                            if pose is not None and len(pose) > 0)
+        valid_views = len(fused_views)
         missing = ~np.isfinite(p3d).all(axis=1)
         if missing.any():
             self._lost += 1
             return FrameResult(FrameStatus.LOST, fused=p3d, timings_ms=timings,
-                               valid_views=valid_views, consecutive_lost=self._lost,
-                               missing=missing, held_views=held)
+                               valid_views=valid_views, fused_views=fused_views,
+                               consecutive_lost=self._lost, missing=missing,
+                               held_views=held)
         gap, self._lost = self._lost, 0
         if gap and self._calibrated:
             # Restart the filter from this frame (see the docstring).
@@ -248,7 +253,8 @@ class FramePipeline:
         timings["ik"] = (time.perf_counter() - t_ik) * 1e3
         # A copy: the solver may return a view of a state it overwrites next frame.
         return FrameResult(status, fused=p3d, markers=markers, q=np.array(q, copy=True),
-                           timings_ms=timings, valid_views=valid_views, missing=missing,
+                           timings_ms=timings, valid_views=valid_views,
+                           fused_views=fused_views, missing=missing,
                            restarted=restarted, held_views=held)
 
     def _recover(self, q, mks_dict, gap):

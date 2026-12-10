@@ -11,18 +11,25 @@ Offline runs write to `output/<participant>/<task>/<variant>/` (see
 
 | File | Written by | Contents |
 |---|---|---|
-| `joint_angles.csv` | all runs | The model's configuration, one row per frame |
-| `markers.csv` | all runs | The fused 3D landmarks, one row per frame |
+| `joint_angles.csv` | all runs | The model's configuration, one row per processed frame |
+| `markers.csv` | all runs | The fused 3D landmarks, one row per processed frame |
 | `run_info.json` | offline runs | The configuration of the run and the person's calibrated model |
 | `camera_<id>.mkv` | live runs, with `SAVE_VID` | Each camera's video, a copy of the stream the camera sent |
 
 In live runs, both CSV files start with one frame counter per camera, `Frame_0`,
 `Frame_1`, ... in the order of `--cameras`, to check that the cameras stayed in
-step. The columns below follow them.
+step. The columns below follow them, and both files end with the
+[frame's status](#frame-status).
+
+Every processed frame has a row, in the same order in both files. That includes
+the calibration frame and the frames where tracking was lost: a lost frame's
+positions and angles are `nan`, but its row keeps the frame's place in time, so
+a recording can be resampled and its gaps measured.
 
 ## `joint_angles.csv`
 
-43 columns: the pelvis position and orientation, then 36 joint angles.
+43 columns: the pelvis position and orientation, then 36 joint angles, then
+the [frame's status](#frame-status).
 
 | Columns | Unit | Meaning |
 |---|---|---|
@@ -56,8 +63,10 @@ reference, so estimates and motion capture line up without renaming.
 
 ## `markers.csv`
 
-A `Frame` column, then `<name>_x`, `<name>_y`, `<name>_z` (m, world frame) for
-each of the 43 landmarks of `marker_names` in `settings.py`:
+In offline runs a `Frame` column, the frame's number in the videos counting from
+1, then `<name>_x`, `<name>_y`, `<name>_z` (m, world frame) for each of the 43
+landmarks of `marker_names` in `settings.py`, then the
+[frame's status](#frame-status):
 
 | Region | Landmarks |
 |---|---|
@@ -75,6 +84,29 @@ each of the 43 landmarks of `marker_names` in `settings.py`:
 The names follow the usual motion capture conventions (`ASI`: anterior superior
 iliac spine, `M...`: medial, `5MHD`: fifth metatarsal head, ...). They are
 points of NLF's body template, placed where these markers would be.
+
+## Frame status
+
+Both files end with the same columns, which say how each frame was estimated:
+
+| Column | Meaning |
+|---|---|
+| `status` | `calibrating`: the first frame estimated, on which the model is calibrated. `tracking`: every camera saw the person. `degraded`: fewer cameras did, or a detection was held. `lost`: no estimate, the positions and angles are `nan` |
+| `valid_views` | How many cameras' poses were fused |
+| `consecutive_lost` | On a `lost` frame, how many lost frames in a row end with it; 0 on any other frame |
+| `restarted` | 1 if the inverse kinematics restarted on this frame, the first after a gap, because continuing from before the gap missed the markers; 0 otherwise |
+| `missing` | The landmarks no camera saw, separated by spaces; all of them when no camera saw the person |
+| `view_0`, `view_1`, ... | Each camera, in the order of `--cameras`: `fresh` if its pose was fused, `held` if the detector missed the person and the box was held from an earlier frame, `none` if it did not see the person |
+| `pose_ms`, `yolo_ms`, `nlf_ms`, `reconstruct_ms`, `ik_ms` | The frame's processing times in ms: the whole pose estimation, its person detection, its NLF inference, the fusion, and the inverse kinematics; `nan` for a stage that did not run |
+| `time_0`, `time_1`, ... | Live runs only: when each camera's frame was grabbed, read from the computer's clock, in seconds since 1970-01-01 UTC |
+
+A held view is fused only next to a fresh one; a frame whose every view was held
+is lost (see [ADR-0007](adr/0007-observation-validity-contract.md)). Offline
+runs have no capture time: frame `Frame` is at (`Frame` − 1) / `fps` seconds,
+with `fps` from `run_info.json`.
+
+The status columns hold words, so read the values by column name, for example
+`pd.read_csv(path)[info["joint_angles_names"]]` for the configuration.
 
 ## Frames
 
@@ -134,7 +166,7 @@ for joint, translation in zip(model.jointPlacements, info["joint_placements"]):
     joint.translation = np.asarray(translation)
 model.jointPlacements[1].rotation = np.asarray(info["root_placement_rotation"])
 
-q = pd.read_csv(f"{run}/joint_angles.csv").to_numpy()
+q = pd.read_csv(f"{run}/joint_angles.csv")[info["joint_angles_names"]].to_numpy()
 data = model.createData()
 pin.framesForwardKinematics(model, data, q[400])
 print(data.oMf[model.getFrameId("right_hand")].translation)   # right hand in the world, m

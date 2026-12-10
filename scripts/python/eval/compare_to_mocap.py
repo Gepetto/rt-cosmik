@@ -68,21 +68,43 @@ def _resolve(path, *filenames):
     raise FileNotFoundError(f"No such file or directory: {path}")
 
 
+def _number(cell):
+    """A CSV cell as a float; a blank or a word (a frame's status) is NaN."""
+    try:
+        return float(cell)
+    except ValueError:
+        return math.nan
+
+
 def _read_table(path):
-    """Read a numeric CSV into (header, array), blanks becoming NaN."""
+    """Read a CSV into (header, array), blanks and words becoming NaN."""
     with open(path) as handle:
         reader = csv.reader(handle)
         header = next(reader)
-        rows = [[float(v) if v not in ("", "nan", "NaN", "NA") else math.nan
-                 for v in row] for row in reader]
-    return header, np.array(rows, dtype=float)
+        rows = [[_number(v) for v in row] for row in reader]
+    return header, np.array(rows, dtype=float).reshape(len(rows), len(header))
 
 
-def load_run(path):
-    """Load one run or reference: joint angles, markers and any provenance."""
+def load_run(path, joints=None):
+    """Load one run or reference: joint angles, markers and any provenance.
+
+    Args:
+        joints: the joint angle columns to keep, in this order, such as the
+            reference's; None keeps every column. A run's files also hold frame
+            counters, each frame's status and its timings (docs/outputs.md).
+
+    Raises:
+        ValueError: a column of ``joints`` is not in the run.
+    """
     run = {"path": Path(path)}
-    run["joint_header"], run["joint_values"] = _read_table(
-        _resolve(path, "joint_angles.csv"))
+    header, values = _read_table(_resolve(path, "joint_angles.csv"))
+    if joints is not None:
+        absent = [name for name in joints if name not in header]
+        if absent:
+            raise ValueError(f"{path} has no joint angle columns {absent}")
+        values = values[:, [header.index(name) for name in joints]]
+        header = list(joints)
+    run["joint_header"], run["joint_values"] = header, values
 
     try:
         marker_path = _resolve(path, "markers.csv", "markers_trajectories.csv")
@@ -778,7 +800,7 @@ def main():
         label, _, path = spec.partition("=")
         if not path:
             path, label = label, Path(label).name
-        loaded.append((label, load_run(path)))
+        loaded.append((label, load_run(path, joints=reference["joint_header"])))
 
     # The cameras are synchronised with each other but not with the mocap, so
     # one common offset covers them all. Estimate it per run from knee flexion

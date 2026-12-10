@@ -17,13 +17,16 @@ separate processes and read it.
 import logging
 from collections import OrderedDict
 
-from rtcosmik.saver.csv_saver import CSVSaver
+from rtcosmik.saver.csv_saver import CSVSaver, frame_rows, status_header
 
 LOGGER = logging.getLogger(__name__)
 
 
 class Recorder:
-    """Start/stop recording, and write markers and joint angles while on.
+    """Start/stop recording, and write every processed frame while on.
+
+    Each row starts with the cameras' frame counters and ends with the frame's
+    status and each camera's capture time (``csv_saver.status_header``).
 
     Args:
         settings: the RT-COSMIK settings object. ``SAVE_CSV`` enables the CSV
@@ -63,6 +66,7 @@ class Recorder:
                 markers_header=self._counter_names + list(self.settings.marker_names),
                 joint_angles_header=self._counter_names
                 + list(self.settings.joint_angles_names),
+                status_header=status_header(self.num_cameras, timestamps=True),
             )
             self.logger.info(f"[REC] writing CSV to {self.settings.SAVE_DIR}")
 
@@ -151,28 +155,23 @@ class Recorder:
                 f"[REC] recording {'started' if wanted else 'stopped'}")
         return self.enabled
 
-    def record(self, frame_counters, mks_dict, q):
-        """Write one frame, if recording is on and CSV output is configured."""
+    def record(self, frame_counters, timestamps, result):
+        """Write one processed frame, if recording is on and CSV output is configured.
+
+        Args:
+            frame_counters: each camera's frame counter.
+            timestamps: each camera's capture time, in seconds since the epoch.
+            result: the frame's ``FrameResult``, LOST frames included.
+        """
         self.poll()
         if not (self.enabled and self._csv is not None):
             return False
 
-        counters = OrderedDict(zip(self._counter_names, frame_counters))
-        markers = OrderedDict(counters)
-        for name in self.settings.marker_names:
-            p = mks_dict.get(name)
-            try:
-                markers[f"{name}_x"] = float(p[0]) if p is not None else None
-                markers[f"{name}_y"] = float(p[1]) if p is not None else None
-                markers[f"{name}_z"] = float(p[2]) if p is not None else None
-            except Exception:
-                markers[f"{name}_x"] = None
-                markers[f"{name}_y"] = None
-                markers[f"{name}_z"] = None
-        angles = OrderedDict(counters)
-        angles.update(zip(self.settings.joint_angles_names,
-                          (float(v) for v in q)))
-        self._csv.save_markers(markers)
-        self._csv.save_joint_angles(angles)
+        markers, angles, status = frame_rows(
+            result, self.settings.marker_names, self.settings.joint_angles_names,
+            self.num_cameras, timestamps)
+        counters = list(zip(self._counter_names, frame_counters))
+        self._csv.save_markers(OrderedDict([*counters, *markers.items(), *status.items()]))
+        self._csv.save_joint_angles(OrderedDict([*counters, *angles.items(), *status.items()]))
         self.rows += 1
         return True

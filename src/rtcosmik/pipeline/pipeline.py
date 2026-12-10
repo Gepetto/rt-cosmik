@@ -167,6 +167,7 @@ class PipelineProcess(Process):
             while not self.stop_event.is_set():
                     t_loop0 = time.perf_counter()
                     frames = []
+                    stamps = []
                     new_counters = []
                     for i, (lock, buffer, cam_ts, frame_counter) in enumerate(zip(self.camera_locks, self.camera_buffers, self.timestamp_buffers, self.frame_counters)):
                         with lock:
@@ -182,6 +183,7 @@ class PipelineProcess(Process):
                                     continue
                                 else:
                                     frames.append(frame)
+                                    stamps.append(timestamp)
                                 new_counters.append(frame_counter.value)
                     
                     if len(frames)!=self.num_cameras:
@@ -196,6 +198,14 @@ class PipelineProcess(Process):
 
                     result = pipeline.process(frames)
                     frame_ms = result.timings_ms
+                    # Every processed frame is recorded, LOST ones too: their
+                    # row places the gap in time (docs/outputs.md).
+                    t_rec0 = time.perf_counter()
+                    recorder.record(
+                        new_counters,
+                        [datetime.fromisoformat(stamp).timestamp() for stamp in stamps],
+                        result)
+                    record_ms = (time.perf_counter()-t_rec0)*1e3
                     if result.status is FrameStatus.LOST:
                         continue
 
@@ -218,9 +228,7 @@ class PipelineProcess(Process):
                     else:
                         stage_ms["ik"].append(frame_ms["ik"])
 
-                        t_rec0 = time.perf_counter()
-                        recorder.record(new_counters, mks_dict, q)
-                        stage_ms["record"].append((time.perf_counter()-t_rec0)*1e3)
+                        stage_ms["record"].append(record_ms)
 
                         t_disp0 = time.perf_counter()
                         if viewer is not None:

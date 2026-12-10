@@ -10,6 +10,7 @@ import pytest
 sys.path.insert(0, os.path.abspath(
     os.path.join(os.path.dirname(__file__), "..", "..", "..", "src")))
 
+from rtcosmik.pipeline.frame_pipeline import FrameResult, FrameStatus  # noqa: E402
 from rtcosmik.saver.recorder import Recorder      # noqa: E402
 
 
@@ -22,14 +23,29 @@ def make_settings(directory, **over):
     return SimpleNamespace(**base)
 
 
-def frame():
-    return {"RASI": np.array([1.0, 2.0, 3.0]), "LASI": np.array([4.0, 5.0, 6.0])}
+def frame(status=FrameStatus.TRACKING):
+    """One processed frame: RASI at (1, 2, 3), LASI at (4, 5, 6), or LOST."""
+    if status is FrameStatus.LOST:
+        return FrameResult(status, consecutive_lost=1)
+    return FrameResult(status, markers=np.array([[1.0, 2.0, 3.0], [4.0, 5.0, 6.0]]),
+                       q=np.array([0.1, 0.2, 0.3]), valid_views=1, fused_views=(0,),
+                       missing=np.zeros(2, bool))
+
+
+def rows(path):
+    """The CSV at ``path`` as dicts, one per row."""
+    import csv
+    with open(path, newline="") as handle:
+        return list(csv.DictReader(handle))
+
+
+STAMPS = [1.0, 1.0]   # each camera's capture time, s
 
 
 def test_records_nothing_until_enabled():
     with tempfile.TemporaryDirectory() as d:
         with Recorder(make_settings(d), num_cameras=2) as rec:
-            assert rec.record([0, 0], frame(), [0.1, 0.2, 0.3]) is False
+            assert rec.record([0, 0], STAMPS, frame()) is False
             assert rec.rows == 0
 
 
@@ -37,9 +53,9 @@ def test_toggling_starts_and_stops_recording():
     with tempfile.TemporaryDirectory() as d:
         with Recorder(make_settings(d), num_cameras=2) as rec:
             rec.set_enabled(True)
-            assert rec.record([1, 1], frame(), [0.1, 0.2, 0.3]) is True
+            assert rec.record([1, 1], STAMPS, frame()) is True
             rec.set_enabled(False)
-            assert rec.record([2, 2], frame(), [0.1, 0.2, 0.3]) is False
+            assert rec.record([2, 2], STAMPS, frame()) is False
             assert rec.rows == 1
 
 
@@ -48,7 +64,7 @@ def test_record_on_start_needs_no_toggle():
     with tempfile.TemporaryDirectory() as d:
         with Recorder(make_settings(d, record_on_start=True), num_cameras=2) as rec:
             assert rec.enabled
-            assert rec.record([3, 3], frame(), [0.1, 0.2, 0.3]) is True
+            assert rec.record([3, 3], STAMPS, frame()) is True
 
 
 def test_shared_flag_follows_the_toggle():
@@ -66,16 +82,35 @@ def test_shared_flag_follows_the_toggle():
 def test_csv_carries_a_frame_counter_per_camera():
     with tempfile.TemporaryDirectory() as d:
         with Recorder(make_settings(d, record_on_start=True), num_cameras=3) as rec:
-            rec.record([7, 8, 9], frame(), [0.1, 0.2, 0.3])
+            rec.record([7, 8, 9], [1.5, 1.25, 1.75], frame())
         header = open(os.path.join(d, "markers.csv")).readline().strip()
         assert header.startswith("Frame_0,Frame_1,Frame_2,")
         row = open(os.path.join(d, "markers.csv")).readlines()[1].strip()
         assert row.startswith("7,8,9,")
 
 
+def test_every_processed_frame_is_recorded_with_its_status_and_time():
+    """Calibration and LOST frames too: a LOST row is NaN, but still placed in time."""
+    with tempfile.TemporaryDirectory() as d:
+        with Recorder(make_settings(d, record_on_start=True), num_cameras=2) as rec:
+            for counter, status in enumerate((FrameStatus.CALIBRATING, FrameStatus.LOST,
+                                              FrameStatus.TRACKING)):
+                rec.record([counter, counter], [10.0 + counter, 10.5 + counter], frame(status))
+        for name in ("markers.csv", "joint_angles.csv"):
+            written = rows(os.path.join(d, name))
+            assert [r["status"] for r in written] == ["calibrating", "lost", "tracking"]
+            assert [(r["Frame_0"], r["time_0"], r["time_1"]) for r in written] == [
+                ("0", "10.0", "10.5"), ("1", "11.0", "11.5"), ("2", "12.0", "12.5")]
+            assert [r["view_0"] for r in written] == ["fresh", "none", "fresh"]
+        markers, angles = (rows(os.path.join(d, n)) for n in ("markers.csv", "joint_angles.csv"))
+        assert [r["RASI_x"] for r in markers] == ["1.0", "nan", "1.0"]
+        assert [r["j2"] for r in angles] == ["0.3", "nan", "0.3"]
+        assert markers[1]["missing"] == "RASI LASI"
+
+
 def test_no_csv_when_saving_is_off():
     with tempfile.TemporaryDirectory() as d:
         with Recorder(make_settings(d, SAVE_CSV=False, record_on_start=True),
                       num_cameras=1) as rec:
-            assert rec.record([0], frame(), [0.1, 0.2, 0.3]) is False
+            assert rec.record([0], STAMPS, frame()) is False
         assert not os.path.exists(os.path.join(d, "markers.csv"))

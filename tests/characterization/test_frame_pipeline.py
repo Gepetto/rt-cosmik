@@ -173,6 +173,7 @@ def test_a_frame_with_fewer_views_than_cameras_is_degraded(stub_solver):
     assert [r.status for r in results] == [FrameStatus.CALIBRATING, FrameStatus.TRACKING,
                                            FrameStatus.DEGRADED]
     assert [r.valid_views for r in results] == [1, C, 1]
+    assert [r.fused_views for r in results] == [(0,), (0, 1), (0,)]
     assert stub_solver[0].calls == ["calibrate", "step", "step"]
     assert results[2].markers is not None and results[2].q is not None
 
@@ -187,6 +188,7 @@ def test_lost_frames_are_counted_until_a_view_returns(stub_solver):
         FrameStatus.DEGRADED, FrameStatus.TRACKING]
     assert [r.consecutive_lost for r in results] == [1, 0, 1, 2, 0, 0]
     assert [r.valid_views for r in results] == [0, C, 0, 0, 1, C]
+    assert [r.fused_views for r in results] == [(), (0, 1), (), (), (0,), (0, 1)]
 
 
 def _seen_without(landmark):
@@ -209,7 +211,7 @@ def test_a_frame_with_a_landmark_no_view_saw_is_lost(stub_solver):
     assert np.isnan(lost.fused[5]).all()
     assert np.isfinite(np.delete(lost.fused, 5, axis=0)).all()
     assert lost.markers is None and lost.q is None
-    assert (lost.valid_views, lost.consecutive_lost) == (C, 1)
+    assert (lost.valid_views, lost.fused_views, lost.consecutive_lost) == (C, (0, 1), 1)
     assert not results[2].missing.any()
     assert stub_solver[0].calls == ["calibrate", "step"]
 
@@ -351,7 +353,7 @@ def test_a_held_view_next_to_a_fresh_one_is_flagged_and_fused(stub_solver):
 
     assert [r.status for r in results] == [FrameStatus.CALIBRATING, FrameStatus.DEGRADED]
     assert [r.held_views for r in results] == [(), (1,)]
-    assert results[1].valid_views == C
+    assert (results[1].valid_views, results[1].fused_views) == (C, (0, 1))
     np.testing.assert_array_equal(results[1].fused,
                                   reconstruct_3d(_two_poses(), _calibration().projections))
 
@@ -363,8 +365,8 @@ def test_a_frame_whose_every_view_is_held_is_lost(stub_solver):
     results = [pipeline.process(None) for _ in range(3)]
 
     assert results[1].status is FrameStatus.LOST
-    assert (results[1].held_views, results[1].valid_views, results[1].consecutive_lost) == (
-        (0, 1), 0, 1)
+    assert (results[1].held_views, results[1].valid_views, results[1].fused_views,
+            results[1].consecutive_lost) == ((0, 1), 0, (), 1)
     # The next fresh frame ends a gap: the IK steps on and its fit is checked.
     assert stub_solver[0].calls == ["calibrate", "step"]
     assert stub_solver[0].residual_checks == 1

@@ -3,6 +3,73 @@ import csv
 from collections import OrderedDict
 import os
 
+import numpy as np
+
+# The timing columns and the ``FrameResult.timings_ms`` keys they come from.
+_TIMINGS = (("pose_ms", "pose"), ("yolo_ms", "yolo_ms"), ("nlf_ms", "nlf_ms"),
+            ("reconstruct_ms", "reconstruct"), ("ik_ms", "ik"))
+
+
+def status_header(num_cameras, timestamps=False):
+    """The columns that end every row of both files, in order (docs/outputs.md).
+
+    Args:
+        num_cameras: one ``view_<i>`` column per camera, and as many
+            ``time_<i>`` when ``timestamps``.
+        timestamps: add each camera's capture time, which only live runs have.
+    """
+    return (["status", "valid_views", "consecutive_lost", "restarted", "missing"]
+            + [f"view_{i}" for i in range(num_cameras)]
+            + [column for column, _ in _TIMINGS]
+            + ([f"time_{i}" for i in range(num_cameras)] if timestamps else []))
+
+
+def frame_rows(result, marker_names, joint_names, num_cameras, timestamps=None):
+    """One processed frame as ``(markers, joint_angles, status)`` OrderedDicts.
+
+    Every processed frame has a row, LOST ones too: their markers and angles are
+    NaN, and the row still places the frame in time, so a recording can be
+    resampled. ``status`` follows :func:`status_header`.
+
+    Args:
+        result: the frame's :class:`~rtcosmik.pipeline.frame_pipeline.FrameResult`.
+        marker_names, joint_names: the landmark and joint angle names, in order.
+        num_cameras: how many cameras the run has.
+        timestamps: each camera's capture time (s since the epoch), or None.
+
+    Raises:
+        ValueError: ``result.q`` does not have one value per joint angle name.
+    """
+    nan = float("nan")
+    points = (result.markers if result.markers is not None
+              else np.full((len(marker_names), 3), nan))
+    markers = OrderedDict(
+        (f"{name}_{axis}", float(value))
+        for name, point in zip(marker_names, points) for axis, value in zip("xyz", point))
+    q = result.q if result.q is not None else np.full(len(joint_names), nan)
+    if len(q) != len(joint_names):
+        raise ValueError(f"Model has {len(q)} configuration variables but "
+                         f"{len(joint_names)} joint angle names are defined")
+    angles = OrderedDict(zip(joint_names, (float(value) for value in q)))
+
+    # No ``missing`` means no view saw anyone, so no landmark was seen.
+    missing = (marker_names if result.missing is None
+               else [name for name, gone in zip(marker_names, result.missing) if gone])
+    fused, held = set(result.fused_views), set(result.held_views)
+    status = OrderedDict(
+        status=result.status.value, valid_views=result.valid_views,
+        consecutive_lost=result.consecutive_lost, restarted=int(result.restarted),
+        missing=" ".join(missing))
+    for i in range(num_cameras):
+        status[f"view_{i}"] = ("held" if i in held else "fresh" if i in fused else "none")
+    for column, key in _TIMINGS:
+        status[column] = float(result.timings_ms.get(key, nan))
+    if timestamps is not None:
+        for i, stamp in enumerate(timestamps):
+            status[f"time_{i}"] = float(stamp)
+    return markers, angles, status
+
+
 class CSVSaver:
     """Write ``markers.csv`` and ``joint_angles.csv`` in a directory, row by row.
 
@@ -16,9 +83,12 @@ class CSVSaver:
             ``Frame``, kept as one column. None writes no markers file.
         joint_angles_header: joint angle column names. None writes no joint
             angles file.
+        status_header: columns appended, as given, to both headers; see
+            :func:`status_header`.
     """
 
-    def __init__(self, save_dir, markers_header=None, joint_angles_header=None):
+    def __init__(self, save_dir, markers_header=None, joint_angles_header=None,
+                 status_header=()):
         self._save_dir = save_dir
         os.makedirs(self._save_dir, exist_ok=True)
 
@@ -31,6 +101,9 @@ class CSVSaver:
         self.joint_angles_header = (
             list(joint_angles_header) if joint_angles_header is not None else None
         )
+        for header in (self.markers_header, self.joint_angles_header):
+            if header is not None:
+                header.extend(status_header)
 
         self.markers_file = self.joint_angles_file = None
         self.markers_writer = self.joint_angles_writer = None
