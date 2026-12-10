@@ -407,6 +407,12 @@ class NLFEstimator:
         from an earlier frame is kept for up to ten frames, and NLF estimates
         a pose from it. ``held_views`` then lists, for this call, the cameras
         whose box was held in this way.
+
+        NLF is always given one box per camera. It compiles itself again for
+        each new number of boxes, which stops the pipeline for seconds
+        (measured: 3.8 s the first time 3 boxes out of 4 were given). A view
+        without a box gets the whole image instead, and NLF's output for it is
+        dropped: ``out`` is as if it had had none.
         """
         # --- CPU preprocess timing (stacking etc.) ---
         t_cpu0 = time.perf_counter()
@@ -430,10 +436,16 @@ class NLFEstimator:
         imgs = self.preprocess_batch(frames_bgr)
         t3 = time.perf_counter()
 
-        # NLF
+        # NLF, on one box per camera (see the docstring)
+        boxless = [i for i, box in enumerate(boxes) if len(box) == 0]
+        whole_image = boxless and torch.tensor([[0.0, 0.0, self.W - 1.0, self.H - 1.0]],
+                                               device=self.device, dtype=self.geom_dtype)
         out = self.nlf0.estimate_poses_batched(
-            imgs, boxes, intrinsic_matrix=self.Kt, weights=self.weights, num_aug=1
+            imgs, [whole_image if i in boxless else box for i, box in enumerate(boxes)],
+            intrinsic_matrix=self.Kt, weights=self.weights, num_aug=1
         )
+        out = {key: [view[:0] if i in boxless else view for i, view in enumerate(views)]
+               for key, views in out.items()}
         t4 = time.perf_counter()
 
         timings = {

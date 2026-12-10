@@ -89,6 +89,8 @@ class FrameResult:
         held_views: the cameras whose detection box was held from an earlier
             frame, the detector having missed the person there (ADR-0007). A
             frame with one is DEGRADED, or LOST if every view was held.
+        offline_views: the cameras that gave no image for this frame, which
+            were left out (see :meth:`FramePipeline.process`).
     """
     status: FrameStatus
     fused: Optional[np.ndarray] = None
@@ -101,6 +103,7 @@ class FrameResult:
     missing: Optional[np.ndarray] = None
     restarted: bool = False
     held_views: tuple = ()
+    offline_views: tuple = ()
 
 
 class NLFFrontEnd:
@@ -192,8 +195,23 @@ class FramePipeline:
         DEGRADED. A frame whose every view was held is LOST: the subject may have
         left them all, and NLF would then estimate from the background. Either
         way the held views are listed in ``held_views`` (ADR-0007).
+
+        A camera may give None instead of an image, when it has stopped
+        sending them (unplugged, frozen, or its recording ended). It is left
+        out of the frame, which is DEGRADED, and listed in ``offline_views``.
+        Its view is estimated from a black image, because the detector engines
+        take one image per camera, then dropped. A frame no camera gave an
+        image for is LOST.
         """
         self._frame += 1
+        offline = tuple(i for i, frame in enumerate(frames or ()) if frame is None)
+        if frames is not None and len(offline) == len(frames):
+            self._lost += 1
+            return FrameResult(FrameStatus.LOST, consecutive_lost=self._lost,
+                               offline_views=offline)
+        if offline:
+            black = np.zeros_like(next(frame for frame in frames if frame is not None))
+            frames = [black if frame is None else frame for frame in frames]
         timings = {}
         t0 = time.perf_counter()
         views, front_end_ms = self.front_end(frames)
@@ -204,6 +222,13 @@ class FramePipeline:
         if len(views.poses3d) != self.calibration.num_cameras:
             raise ValueError(f"{len(views.poses3d)} views but the calibration has "
                              f"{self.calibration.num_cameras} cameras")
+        if offline:
+            # Whatever came out of the black image, a held box included.
+            views = views._replace(
+                keypoints=[None if i in offline else k for i, k in enumerate(views.keypoints)],
+                poses3d=[None if i in offline else p for i, p in enumerate(views.poses3d)],
+                valid_cam_ids=[i for i in views.valid_cam_ids if i not in offline],
+                held=tuple(i for i in views.held if i not in offline))
         held = tuple(views.held)
         if held and set(views.valid_cam_ids) <= set(held):
             # Every view was held: nothing left to fuse (see the docstring).
@@ -214,7 +239,8 @@ class FramePipeline:
         if len(p3d) == 0:
             self._lost += 1
             return FrameResult(FrameStatus.LOST, timings_ms=timings,
-                               consecutive_lost=self._lost, held_views=held)
+                               consecutive_lost=self._lost, held_views=held,
+                               offline_views=offline)
         # The views fuse_camera_poses3d takes: those with a 3D pose.
         fused_views = tuple(i for i, pose in enumerate(views.poses3d)
                             if pose is not None and len(pose) > 0)
@@ -225,7 +251,7 @@ class FramePipeline:
             return FrameResult(FrameStatus.LOST, fused=p3d, timings_ms=timings,
                                valid_views=valid_views, fused_views=fused_views,
                                consecutive_lost=self._lost, missing=missing,
-                               held_views=held)
+                               held_views=held, offline_views=offline)
         gap, self._lost = self._lost, 0
         if gap and self._calibrated:
             # Restart the filter from this frame (see the docstring).
@@ -255,7 +281,8 @@ class FramePipeline:
         return FrameResult(status, fused=p3d, markers=markers, q=np.array(q, copy=True),
                            timings_ms=timings, valid_views=valid_views,
                            fused_views=fused_views, missing=missing,
-                           restarted=restarted, held_views=held)
+                           restarted=restarted, held_views=held,
+                           offline_views=offline)
 
     def _recover(self, q, mks_dict, gap):
         """After a gap of ``gap`` frames: ``(q, restarted)``, restarting the IK when

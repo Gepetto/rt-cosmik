@@ -56,12 +56,14 @@ def frame_rows(result, marker_names, joint_names, num_cameras, timestamps=None):
     missing = (marker_names if result.missing is None
                else [name for name, gone in zip(marker_names, result.missing) if gone])
     fused, held = set(result.fused_views), set(result.held_views)
+    offline = set(result.offline_views)
     status = OrderedDict(
         status=result.status.value, valid_views=result.valid_views,
         consecutive_lost=result.consecutive_lost, restarted=int(result.restarted),
         missing=" ".join(missing))
     for i in range(num_cameras):
-        status[f"view_{i}"] = ("held" if i in held else "fresh" if i in fused else "none")
+        status[f"view_{i}"] = ("offline" if i in offline else "held" if i in held
+                               else "fresh" if i in fused else "none")
     for column, key in _TIMINGS:
         status[column] = float(result.timings_ms.get(key, nan))
     if timestamps is not None:

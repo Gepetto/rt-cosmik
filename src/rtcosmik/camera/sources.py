@@ -23,17 +23,30 @@ burst of frames. A camera does not do that, and neither does this source.
 The grab/retrieve split mirrors ``cv2.VideoCapture`` so the barrier protocol in
 :class:`rtcosmik.camera.camera.Camera` is unchanged: every camera is told to
 fetch a frame, all of them wait, and only then is each frame read out.
+
+A device is read differently from a file: as fast as it sends, keeping only its
+newest frame (:class:`_NewestFrame`). A device keeps capturing whether it is
+read or not, and queues what it captured (ffmpeg's V4L2 input asks for 256
+buffers). Read one frame at a time, in step with the other cameras, a camera
+that fell behind once -- its device started first, the others waited for it --
+would stay behind them for the rest of the session.
 """
 
 import logging
 import os
+import select
 import shutil
 import subprocess
+import threading
 import time
 
 import numpy as np
 
 LOGGER = logging.getLogger(__name__)
+
+NO_FRAME_TIMEOUT = 0.5
+"""Seconds without a new frame after which a camera gives up waiting for it,
+and the others go on without it (docs/live.md)."""
 
 
 def ffmpeg_available():
@@ -97,9 +110,14 @@ class FFmpegSource:
         self._frame_bytes = self.width * self.height * 3
         self._proc = None
         self._pending = None
+        self._partial = None    # the frame being read, kept across a timeout
+        self._got = 0           # its bytes read so far
+        self._paced = False     # its pacing wait is done
+        self.ended = False      # the stream ended: ffmpeg stopped or the file ran out
         self.frames_read = 0
         self._period = None     # seconds per frame when pacing a replay
         self._due = None        # when the next paced frame is due
+        self._newest = None     # a device's reader (_NewestFrame)
 
     # -- lifecycle --------------------------------------------------------
 
@@ -117,8 +135,11 @@ class FFmpegSource:
             os.makedirs(os.path.dirname(os.path.abspath(self.record_path)),
                         exist_ok=True)
 
+        self._partial, self._got, self._paced, self.ended = None, 0, False, False
         self._proc = subprocess.Popen(self.command(), stdout=subprocess.PIPE,
                                       stderr=subprocess.DEVNULL, bufsize=0)
+        if self.is_device:
+            self._newest = _NewestFrame(self._proc.stdout, self._frame_bytes, self.fps)
         self.logger.info("[CAP] %s %s%s", "device" if self.is_device else "replay",
                          self.source,
                          f", recording to {self.record_path}" if self.record_path else "")
@@ -132,7 +153,10 @@ class FFmpegSource:
             # ffmpeg start decoding mid-GOP, so the first frames come out
             # corrupted (measured: mean pixel difference of 45 against a normal
             # decode of the same frame).
-            cmd += ["-fflags", "nobuffer", "-flags", "low_delay",
+            # Each captured frame once: ffmpeg's raw output otherwise keeps a
+            # constant rate, and after a gap in capture sends one frame dozens
+            # of times over (measured: about 50 copies after a 2 s freeze).
+            cmd += ["-fflags", "nobuffer", "-flags", "low_delay", "-vsync", "passthrough",
                     "-f", "v4l2", "-input_format", self.input_format,
                     "-video_size", f"{self.width}x{self.height}",
                     "-framerate", str(self.fps)]
@@ -158,6 +182,9 @@ class FFmpegSource:
             self._proc.kill()
         finally:
             self._proc = None
+            if self._newest is not None:
+                self._newest.join()
+                self._newest = None
 
     def __enter__(self):
         return self.open()
@@ -168,28 +195,60 @@ class FFmpegSource:
 
     # -- the cv2.VideoCapture-shaped interface ----------------------------
 
-    def grab(self):
+    def grab(self, timeout=None):
         """Pull the next frame's bytes off the pipe. Cheap; decode is retrieve.
 
         A pipe read returns whatever is available, which for a 2.7 MB frame is
         routinely a partial buffer -- so this loops until the frame is complete
         rather than treating a short read as end of stream.
+
+        Args:
+            timeout: the longest to wait for the stream, in seconds; None waits
+                as long as it takes. A frozen camera sends nothing, and would
+                otherwise hold its reader forever. A frame only partly read by
+                then is kept, and the next call goes on with it.
+
+        A device has a frame ready as soon as a frame newer than the one
+        retrieved last has come (see :class:`_NewestFrame`).
+
+        Returns:
+            bool: whether a frame is ready to retrieve. False when nothing came
+            in time, or when the stream ended, which sets :attr:`ended`.
         """
         if self._proc is None:
             return False
-        if self._period is not None:
+        if self._newest is not None:
+            ready = self._newest.wait(timeout)
+            self.ended = self._newest.ended
+            return ready
+        if self._period is not None and not self._paced:
             self._pace()
-        buf = bytearray(self._frame_bytes)
-        view = memoryview(buf)
-        got = 0
-        while got < self._frame_bytes:
-            chunk = self._proc.stdout.readinto(view[got:])
+            self._paced = True
+        deadline = None if timeout is None else time.perf_counter() + timeout
+        if self._partial is None:
+            self._partial, self._got = bytearray(self._frame_bytes), 0
+        view = memoryview(self._partial)
+        while self._got < self._frame_bytes:
+            if deadline is not None:
+                wait = max(deadline - time.perf_counter(), 0.0)
+                if not select.select([self._proc.stdout], [], [], wait)[0]:
+                    return False
+            chunk = self._proc.stdout.readinto(view[self._got:])
             if not chunk:                      # genuine end of stream
-                self._pending = None
+                self._pending, self._partial, self.ended = None, None, True
                 return False
-            got += chunk
-        self._pending = buf
+            self._got += chunk
+        self._pending, self._partial, self._paced = self._partial, None, False
         return True
+
+    def ready(self):
+        """Whether :meth:`grab` has something to go on with: the stream has
+        sent bytes not read yet (from a device, a newer frame), or ended.
+        Never waits."""
+        if self._newest is not None:
+            return self._newest.wait(0) or self._newest.ended
+        return (self._proc is not None
+                and bool(select.select([self._proc.stdout], [], [], 0)[0]))
 
     def _pace(self):
         """Wait until the next replayed frame is due, as a camera would deliver it.
@@ -206,7 +265,10 @@ class FFmpegSource:
         self._due += self._period
 
     def retrieve(self):
-        """Return the frame grabbed last, as an (H, W, 3) BGR array."""
+        """Return the frame grabbed last, as an (H, W, 3) BGR array; from a
+        device, the newest frame it has sent."""
+        if self._newest is not None:
+            self._pending = self._newest.take()
         if self._pending is None:
             return False, None
         frame = np.frombuffer(self._pending, dtype=np.uint8).reshape(
@@ -224,3 +286,76 @@ class FFmpegSource:
     def isOpened(self):  # noqa: N802 - matches cv2.VideoCapture
         """Whether ffmpeg is running, as ``cv2.VideoCapture.isOpened``."""
         return self._proc is not None and self._proc.poll() is None
+
+
+class _NewestFrame:
+    """Reads a device's stream on a thread as fast as it comes, keeping only
+    the newest frame.
+
+    Only a frame that had to be waited for is kept: a frame that comes at once
+    -- within 0.4 of a frame period of asking for it -- was queued, and newer
+    ones follow (measured on two webcams at 40 fps: about 1.5 ms against
+    23 ms). Nor is a frame that came after a wait long enough to put its camera
+    offline (``NO_FRAME_TIMEOUT``): it may be the oldest of a queue, if ffmpeg
+    itself was held up rather than the device. The next one tells.
+
+    Args:
+        stream: ffmpeg's stdout, raw frames of ``frame_bytes`` each.
+        frame_bytes: the size of one frame.
+        fps: the device's frame rate.
+    """
+
+    def __init__(self, stream, frame_bytes, fps):
+        self._stream, self._frame_bytes = stream, frame_bytes
+        self._at_once = 0.4 / max(fps, 1)
+        self._changed = threading.Condition()
+        self._frame = None        # the newest frame kept
+        self._kept = 0            # frames kept so far
+        self._taken = 0           # of those, the newest taken by take()
+        self.ended = False
+        self._thread = threading.Thread(target=self._read, daemon=True)
+        self._thread.start()
+
+    def _read(self):
+        frame = bytearray(self._frame_bytes)
+        view = memoryview(frame)
+        while True:
+            got, asked, waited = 0, time.perf_counter(), None
+            while got < self._frame_bytes:
+                try:
+                    chunk = self._stream.readinto(view[got:])
+                except (OSError, ValueError):      # the pipe was closed
+                    chunk = 0
+                if not chunk:
+                    with self._changed:
+                        self.ended = True
+                        self._changed.notify_all()
+                    return
+                if waited is None:
+                    waited = time.perf_counter() - asked
+                got += chunk
+            if self._at_once < waited <= NO_FRAME_TIMEOUT:
+                with self._changed:
+                    self._frame, self._kept = frame, self._kept + 1
+                    self._changed.notify_all()
+                frame = bytearray(self._frame_bytes)   # the kept one is never written again
+                view = memoryview(frame)
+
+    def wait(self, timeout=None):
+        """Wait at most ``timeout`` seconds (None: as long as it takes) for a
+        frame newer than the one taken last; whether there is one."""
+        with self._changed:
+            return self._changed.wait_for(
+                lambda: self._kept > self._taken or self.ended, timeout) and self._kept > self._taken
+
+    def take(self):
+        """The newest frame kept, if newer than the one taken last; else None."""
+        with self._changed:
+            if self._kept == self._taken:
+                return None
+            self._taken = self._kept
+            return self._frame
+
+    def join(self):
+        """Wait for the reader to stop, once the stream is closed."""
+        self._thread.join(timeout=2)

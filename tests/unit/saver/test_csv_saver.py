@@ -137,6 +137,17 @@ def test_missing_landmarks_are_named():
     assert frame_rows(result, MARKERS, JOINTS, 1)[2]["missing"] == "LASI LWRI"
 
 
+def test_a_camera_without_a_frame_is_recorded_as_offline():
+    result = FrameResult(FrameStatus.DEGRADED, markers=np.zeros((3, 3)), q=np.zeros(2),
+                         valid_views=1, fused_views=(0,), offline_views=(1,),
+                         missing=np.zeros(3, bool))
+
+    status = frame_rows(result, MARKERS, JOINTS, 3, timestamps=[1.5, float("nan"), 1.75])[2]
+
+    assert [status[f"view_{i}"] for i in range(3)] == ["fresh", "offline", "none"]
+    assert status["time_0"] == 1.5 and np.isnan(status["time_1"])
+
+
 def test_a_configuration_that_does_not_match_the_joint_names_is_refused():
     import pytest
     result = FrameResult(FrameStatus.TRACKING, markers=np.zeros((3, 3)), q=np.zeros(3),

@@ -90,7 +90,8 @@ generated once for everybody; a new person only changes its parameters. See
 
 **Live** (`run_pipeline.py --online`, or the ROS 2 node), the work is split
 across processes. One process per camera reads it through ffmpeg into shared
-memory, and records its stream as is when recording is on. A single pipeline
+memory, keeping only its newest frame, and records its stream as is when
+recording is on. A single pipeline
 process runs the detector and NLF on the GPU and the inverse kinematics on the
 CPU. It always takes the latest image of every camera: when processing falls
 behind, frames are skipped rather than queued, so the delay does not grow. A 3D

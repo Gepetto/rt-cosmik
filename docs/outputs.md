@@ -18,7 +18,8 @@ Offline runs write to `output/<participant>/<task>/<variant>/` (see
 
 In live runs, both CSV files start with one frame counter per camera, `Frame_0`,
 `Frame_1`, ... in the order of `--cameras`, to check that the cameras stayed in
-step. The columns below follow them, and both files end with the
+step. A camera that sent no frame for the row, being offline, has `nan` there.
+The columns below follow them, and both files end with the
 [frame's status](#frame-status).
 
 Every processed frame has a row, in the same order in both files. That includes
@@ -91,14 +92,14 @@ Both files end with the same columns, which say how each frame was estimated:
 
 | Column | Meaning |
 |---|---|
-| `status` | `calibrating`: the first frame estimated, on which the model is calibrated. `tracking`: every camera saw the person. `degraded`: fewer cameras did, or a detection was held. `lost`: no estimate, the positions and angles are `nan` |
+| `status` | `calibrating`: the first frame estimated, on which the model is calibrated. `tracking`: every camera saw the person. `degraded`: fewer cameras did, one was offline, or a detection was held. `lost`: no estimate, the positions and angles are `nan` |
 | `valid_views` | How many cameras' poses were fused |
 | `consecutive_lost` | On a `lost` frame, how many lost frames in a row end with it; 0 on any other frame |
 | `restarted` | 1 if the inverse kinematics restarted on this frame, the first after a gap, because continuing from before the gap missed the markers; 0 otherwise |
 | `missing` | The landmarks no camera saw, separated by spaces; all of them when no camera saw the person |
-| `view_0`, `view_1`, ... | Each camera, in the order of `--cameras`: `fresh` if its pose was fused, `held` if the detector missed the person and the box was held from an earlier frame, `none` if it did not see the person |
+| `view_0`, `view_1`, ... | Each camera, in the order of `--cameras`: `fresh` if its pose was fused, `held` if the detector missed the person and the box was held from an earlier frame, `none` if it did not see the person, `offline` if it sent no frame: it sent none for more than 0.5 s while the others did, and the frame was processed without it (see [Live capture](live.md#when-a-camera-stops)) |
 | `pose_ms`, `yolo_ms`, `nlf_ms`, `reconstruct_ms`, `ik_ms` | The frame's processing times in ms: the whole pose estimation, its person detection, its NLF inference, the fusion, and the inverse kinematics; `nan` for a stage that did not run |
-| `time_0`, `time_1`, ... | Live runs only: when each camera's frame was grabbed, read from the computer's clock, in seconds since 1970-01-01 UTC |
+| `time_0`, `time_1`, ... | Live runs only: when each camera's frame was grabbed, read from the computer's clock, in seconds since 1970-01-01 UTC; `nan` for an offline camera |
 
 A held view is fused only next to a fresh one; a frame whose every view was held
 is lost (see [ADR-0007](adr/0007-observation-validity-contract.md)). Offline

@@ -372,6 +372,55 @@ def test_a_frame_whose_every_view_is_held_is_lost(stub_solver):
     assert stub_solver[0].residual_checks == 1
 
 
+class ImageFrontEnd(RecordedFrontEnd):
+    """A recorded front end that also keeps the images it was given."""
+
+    def __init__(self, views):
+        super().__init__(views)
+        self.images = []
+
+    def __call__(self, frames):
+        self.images.append(frames)
+        return super().__call__(frames)
+
+
+def _image():
+    return np.full((4, 6, 3), 7, np.uint8)
+
+
+def test_a_camera_without_a_frame_is_left_out_and_the_frame_degraded(stub_solver):
+    from rtcosmik.config_loader import settings
+    from rtcosmik.triangulation.triangulation import reconstruct_3d
+    # A black image stands in for the camera's: the detector engines take one
+    # image per camera. Whatever comes out for it, even a held box, is dropped.
+    front_end = ImageFrontEnd([_two_poses(), _two_poses(held=(1,))])
+    pipeline = FramePipeline(settings, _calibration(), front_end=front_end)
+
+    results = [pipeline.process([_image(), _image()]), pipeline.process([_image(), None])]
+
+    given = front_end.images[1]
+    assert given[0] is not None and given[1].shape == _image().shape and not given[1].any()
+    degraded = results[1]
+    assert degraded.status is FrameStatus.DEGRADED
+    assert (degraded.offline_views, degraded.fused_views, degraded.valid_views,
+            degraded.held_views) == ((1,), (0,), 1, ())
+    alone = _two_poses()._replace(poses3d=[_two_poses().poses3d[0], None], valid_cam_ids=[0])
+    np.testing.assert_array_equal(degraded.fused, reconstruct_3d(alone, _calibration().projections))
+    assert results[0].offline_views == ()
+
+
+def test_a_frame_with_no_camera_frame_is_lost_without_the_front_end(stub_solver):
+    from rtcosmik.config_loader import settings
+    front_end = ImageFrontEnd([_two_poses()])
+    pipeline = FramePipeline(settings, _calibration(), front_end=front_end)
+
+    result = pipeline.process([None, None])
+
+    assert front_end.images == []
+    assert (result.status, result.offline_views, result.consecutive_lost) == (
+        FrameStatus.LOST, (0, 1), 1)
+
+
 def test_views_for_another_camera_count_are_refused(stub_solver):
     three_views = Views([None] * 3, [None] * 3, None, [])
     pipeline = _pipeline([three_views])

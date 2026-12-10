@@ -3,7 +3,7 @@ import time
 
 import cv2
 
-from rtcosmik.camera.sources import FFmpegSource
+from rtcosmik.camera.sources import NO_FRAME_TIMEOUT, FFmpegSource
 import numpy as np
 from datetime import datetime
 import multiprocessing as mp
@@ -11,6 +11,38 @@ from multiprocessing import Process, Array, Value, Lock, Barrier, Event, Queue
 import logging
 
 LOGGER = logging.getLogger(__name__)
+
+class CameraWatch:
+    """Which cameras the others have left behind, for a reader of their shared memory.
+
+    A camera is offline once the others have published for ``timeout``
+    seconds without it: its frame counter was last seen to move more than
+    ``timeout`` before another camera's. Cameras that all stop together are
+    not offline: a frozen camera holds every other one at the barrier for
+    :data:`NO_FRAME_TIMEOUT`, and with none publishing there is nothing to
+    process without them. Before its first frame a camera is never offline:
+    the rig is still starting.
+
+    Args:
+        num_cameras: number of cameras.
+        timeout: seconds without a new frame; :data:`NO_FRAME_TIMEOUT` by default.
+    """
+
+    def __init__(self, num_cameras, timeout=NO_FRAME_TIMEOUT):
+        self.timeout = timeout
+        self._counters = [0] * num_cameras
+        self._moved = [None] * num_cameras   # when each counter last moved
+
+    def update(self, counters, now):
+        """Take the cameras' frame counters, read at ``now`` (seconds);
+        returns the offline cameras, in order."""
+        for i, counter in enumerate(counters):
+            if counter != self._counters[i]:
+                self._counters[i], self._moved[i] = counter, now
+        newest = max((moved for moved in self._moved if moved is not None), default=None)
+        return tuple(i for i, moved in enumerate(self._moved)
+                     if moved is not None and newest - moved > self.timeout)
+
 
 class Camera(Process):
     """Grab one camera's images in step with the others, into shared memory.
@@ -20,6 +52,12 @@ class Camera(Process):
     retrieving, so the cameras of a rig take their images together. The
     latest image is copied into ``shared_buffer`` with its timestamp, and
     ``frame_counter`` is incremented, under ``lock``.
+
+    After its first image, a camera waits at most :data:`NO_FRAME_TIMEOUT`
+    for each next one, so a frozen camera holds the others at the barrier no
+    longer than that. It then grabs only once its source sends again; a
+    source that ended is released. A device always hands over its newest
+    frame, never one it queued (see :mod:`rtcosmik.camera.sources`).
 
     Args:
         cam_id: calibrated camera id, for logs; also the device
@@ -110,6 +148,7 @@ class Camera(Process):
         self.barrier.wait()
 
         held = None
+        online = True
         try:
             while not self.stop_event.is_set():
                 # --- 1) all processes synchronize before grabbing next frame
@@ -123,18 +162,42 @@ class Camera(Process):
                 advance = (held is None or self.calibrated_event is None
                            or self.calibrated_event.is_set())
 
-                # --- 2) tell the driver to queue the next frame
-                if advance:
-                    cap.grab()
+                # --- 2) tell the driver to queue the next frame. Waiting
+                # without limit only for the first: the rig is starting.
+                # Offline, only once the source sends again.
+                if advance and cap is not None:
+                    if held is None:
+                        grabbed = cap.grab()
+                    elif online or cap.ready():
+                        grabbed = cap.grab(timeout=NO_FRAME_TIMEOUT)
+                    else:
+                        grabbed = False
 
                 # --- 3) wait here until everyone has grabbed
                 self.barrier.wait()
 
                 # --- 4) pull the actual image out of the buffer
                 if advance:
+                    if cap is None:
+                        continue
+                    if not grabbed:
+                        if cap.ended:
+                            self.logger.warning("[CAP] camera %d: %s ended; going on without it",
+                                                self.cam_id, source)
+                            cap.release()
+                            cap = None
+                        elif online:
+                            self.logger.warning(
+                                "[CAP] camera %d: no frame for %.1f s; going on without it",
+                                self.cam_id, NO_FRAME_TIMEOUT)
+                        online = False
+                        continue
                     ret, frame = cap.retrieve()
                     if not ret:
                         continue
+                    if not online:
+                        self.logger.warning("[CAP] camera %d delivers again", self.cam_id)
+                        online = True
                     held = frame
                 else:
                     # Pace the hold at the camera's own rate. Without this the
@@ -160,8 +223,10 @@ class Camera(Process):
                     self.frame_counter.value += 1
 
         finally:
-            cap.release()
+            if cap is not None:
+                cap.release()
             self.logger.info(f"[INFO] Camera process for camera {self.cam_id} terminated...")
+
 
 class DisplayConsumer(Process):
     """Show the latest image of every camera in one OpenCV window.

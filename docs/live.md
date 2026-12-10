@@ -14,6 +14,12 @@ Cameras are opened through **ffmpeg**, not OpenCV: `cv2.VideoCapture` ignores
 arrive late, and it cannot record without a decode/re-encode cycle. ffmpeg needs
 to be on `PATH`.
 
+Each camera's stream is read as fast as it comes, and only its newest frame is
+kept, so no frame waits in a queue. Measured on two webcams at 40 fps: 31–45 ms
+from capture to the pipeline, and the frames processed together were captured
+12–15 ms apart. Before, the camera that started first ran 164 ms behind the
+other for the whole session.
+
 Camera calibration comes from `settings.cam_calib_path`, or `--cam-params`.
 
 ## Which cameras are used
@@ -56,6 +62,26 @@ press **`s`** to start and **`q`** to stop. The
 listener reads the terminal, so it works over SSH — unlike a keyboard hook,
 which needs an X display and fails on a headless or remote session.
 
+## When a camera stops
+
+Each turn of the pipeline waits for a new frame from every camera. A camera that
+has sent none for 0.5 s while the others sent theirs is **offline**: it was
+unplugged, it froze, or its recording ended. The pipeline goes on without it,
+the frames are [`degraded`](outputs.md#frame-status) and its `view_<i>` column
+reads `offline`. It rejoins as soon as it sends frames again. The log says when
+a camera stops or its source ends, and when it comes back.
+
+The cameras grab their frames together, at a shared barrier, so a frozen camera
+holds the others for those 0.5 s, once. The pipeline gets no frame meanwhile;
+the next one is processed as after any slow turn, and the capture times
+(`time_<i>`) show the pause. A camera that comes back hands over new frames
+only, not those its device queued meanwhile. An unplugged camera is not reopened
+yet: it stays offline until the run is restarted.
+
+With fewer cameras, the joint angles change little but the position of the body
+does, unless two of the remaining cameras face each other (see
+[Accuracy](accuracy.md#deployment-guidelines)).
+
 ## Testing it without a rig
 
 Recordings can be replayed through the *live* path — the same camera processes,
@@ -77,7 +103,8 @@ and the model gets scaled from whatever pose it lands on.
 
 It exercises the software path, not the capture hardware: every file source is
 always ready, so the barrier never actually waits and real inter-camera skew
-stays invisible.
+stays invisible. A file is also read one frame after the other, not newest
+first as a device is: a replay that falls behind resumes where it stopped.
 
 ## Reading the timings
 
