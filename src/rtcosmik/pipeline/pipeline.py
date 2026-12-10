@@ -48,6 +48,9 @@ class PipelineProcess(Process):
         subject: ``(height, weight, gender)`` of the person.
         calibrated_event: set once the model is calibrated, which releases
             replayed recordings.
+        recalibrate_event: set to calibrate the model anew, for a new person,
+            on the next frame the person is tracked in
+            (:meth:`FramePipeline.recalibrate`); cleared here.
         report_every: seconds between two timing reports.
         viewer_url: the viewer's server (``ViewerServer.zmq_url``), run by
             the session's parent; None starts one in this process.
@@ -70,6 +73,7 @@ class PipelineProcess(Process):
                  saving_flag=None,
                  subject=None,   # (height, weight, gender)
                  calibrated_event=None,
+                 recalibrate_event=None,
                  report_every: float = 2.0,
                  viewer_url=None,
                  logger=None,
@@ -85,6 +89,7 @@ class PipelineProcess(Process):
         self.saving_flag = saving_flag
         self.subject = subject
         self.calibrated_event = calibrated_event
+        self.recalibrate_event = recalibrate_event
         self.report_every = report_every
         self.viewer_url = viewer_url
 
@@ -234,6 +239,9 @@ class PipelineProcess(Process):
                         self.last_frame_counters[i] = new_counters[i]
                     t_wait = time.perf_counter()
 
+                    if self.recalibrate_event is not None and self.recalibrate_event.is_set():
+                        self.recalibrate_event.clear()
+                        pipeline.recalibrate()
                     result = pipeline.process(frames)
                     frame_ms = result.timings_ms
                     # Every processed frame is recorded, LOST ones too: their
@@ -249,7 +257,8 @@ class PipelineProcess(Process):
 
                     if result.status is FrameStatus.CALIBRATING:
                         self.first_sample = False
-                        # Built here, from the *calibrated* model. The old
+                        # Built here, from the *calibrated* model, and again
+                        # on a recalibration, for the new person. The old
                         # viewer process rebuilt its own from settings
                         # defaults and drew a differently sized person.
                         # Releases the replay sources, which have been

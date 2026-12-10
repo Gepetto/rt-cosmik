@@ -9,9 +9,17 @@
 and nothing else. Reading frames, shared memory, frame counters, recording,
 display, publishing and what to do when calibration files are missing stay
 with the caller, which passes an already-loaded :class:`Calibration`.
+
+It also warns when the tracked person may have changed, and calibrates anew
+when asked to (:meth:`FramePipeline.recalibrate`). The model is scaled to the
+person it was calibrated on: another person is tracked with the wrong segment
+lengths. On three COMFI subjects scored against mocap, a model calibrated on
+someone of another build cost 9-15 deg of joint-angle error against 3-6 deg with
+their own calibration.
 """
 import logging
 import time
+from collections import deque
 from dataclasses import dataclass, field
 from enum import Enum
 from typing import Optional
@@ -23,6 +31,42 @@ from rtcosmik.pipeline.solver import HumanSolver
 from rtcosmik.triangulation.triangulation import FUSION_RULES, reconstruct_3d
 
 LOGGER = logging.getLogger(__name__)
+
+# When the tracked person may have changed (see FramePipeline.process).
+# Measured on the paper campaign's NLF markers, 18 COMFI subjects x 6 tasks: one
+# person's proportions, from 2 s after calibration on, stayed within 6.3% of
+# those of the first 2 s; 1 trial in 108 went past 6%, by 0.26%.
+CHANGE_AFTER_LOST = 3.0    # s: nobody tracked for this long, then someone is
+CHANGE_SCALE = 0.06        # body proportions this far from the calibrated ones
+CHANGE_REFERENCE = 2.0     # s of tracked frames from calibration on: the calibrated proportions
+CHANGE_WINDOW = 5.0        # s of tracked frames whose median proportions are compared to them
+CHANGE_REPEAT = 30.0       # s between two warnings while the proportions stay off
+
+# The landmarks _body_proportions reads.
+PROPORTION_LANDMARKS = frozenset(
+    side + name for side in "RL"
+    for name in ("KNE", "MKNE", "ANK", "MANK", "ELB", "MELB", "WRI", "MWRI", "HEE", "TOE",
+                 "ASI", "PSI")) | {"C7"}
+
+
+def _body_proportions(mks):
+    """Shank, forearm and foot lengths, left and right averaged, pelvis width and
+    trunk length, in metres, from landmark name -> (3,) position: of the nine
+    segments measured, the five whose length tells people apart best."""
+    def mid(a, b):
+        return 0.5 * (mks[a] + mks[b])
+
+    def sides(length):
+        return 0.5 * (length("R") + length("L"))
+
+    pelvis = 0.25 * (mks["RASI"] + mks["LASI"] + mks["RPSI"] + mks["LPSI"])
+    return np.array([
+        sides(lambda s: np.linalg.norm(mid(s + "KNE", s + "MKNE") - mid(s + "ANK", s + "MANK"))),
+        sides(lambda s: np.linalg.norm(mid(s + "ELB", s + "MELB") - mid(s + "WRI", s + "MWRI"))),
+        sides(lambda s: np.linalg.norm(mks[s + "HEE"] - mks[s + "TOE"])),
+        np.linalg.norm(mks["RASI"] - mks["LASI"]),
+        np.linalg.norm(mks["C7"] - pelvis),
+    ])
 
 
 @dataclass(frozen=True)
@@ -53,7 +97,8 @@ class FrameStatus(Enum):
     A degraded frame is filtered and fitted like a tracked one: test for
     ``LOST`` to skip frames, not for ``TRACKING`` to keep them.
     """
-    CALIBRATING = "calibrating"  # first fused frame: model built and calibrated
+    CALIBRATING = "calibrating"  # first fused frame, or the first after
+                                 # FramePipeline.recalibrate: model built and calibrated
     TRACKING = "tracking"        # IK stepped, every camera saw the subject
     DEGRADED = "degraded"        # IK stepped, on fewer views than cameras or
                                  # with a held view (FrameResult.held_views)
@@ -147,7 +192,8 @@ class FramePipeline:
         subject: ``(height, weight, gender)``, or None for the settings' defaults.
         front_end: a callable ``frames -> (Views, timings_ms)``; None builds
             :class:`NLFFrontEnd`.
-        logger: passed to the IK solver, and used for the restarts after a gap.
+        logger: passed to the IK solver, and used for the restarts after a gap
+            and the warnings that the person may have changed.
 
     Raises:
         ValueError: ``settings.fusion`` is not one of
@@ -176,6 +222,36 @@ class FramePipeline:
         self._frame = -1
         self._last_restart = None
         self._restart_interval = round(settings.restart_interval * settings.fs)
+        # A change of person (see process): the body proportions of the tracked
+        # frames since calibration, the calibrated ones, and the frame of the
+        # last warning about them.
+        self._proportions = deque(maxlen=round(CHANGE_WINDOW * settings.fs))
+        self._reference = None
+        self._proportions_warned = None
+        self._watch_proportions = PROPORTION_LANDMARKS <= set(settings.marker_names)
+        if not self._watch_proportions:
+            self._logger.info(
+                "[IK] marker_names lacks %s, so a change of person is noticed only "
+                "after nobody was tracked for %.0f s",
+                ", ".join(sorted(PROPORTION_LANDMARKS - set(settings.marker_names))),
+                CHANGE_AFTER_LOST)
+
+    def recalibrate(self):
+        """Calibrate the model anew on the next fused frame, for a new person.
+
+        That frame is CALIBRATING, as the first one was: the model is built
+        and calibrated on it, with this pipeline's ``subject``, and the filter
+        restarts from it. The person should stand still and in full view of the
+        cameras, as for the first calibration. Changing ``subject`` was not
+        worth it: on three COMFI subjects, calibrating with another one's
+        height, weight and gender changed the joint angles by 0.05 deg at most.
+        """
+        self._calibrated = False
+        self._filter = MarkerFilter(len(self.settings.marker_names), self.settings)
+        self._proportions.clear()
+        self._reference = None
+        self._proportions_warned = None
+        self._logger.info("[IK] recalibrating on the next frame the person is tracked in")
 
     def process(self, frames):
         """Run one synchronized set of frames (one per camera, in reference order).
@@ -202,6 +278,19 @@ class FramePipeline:
         Its view is estimated from a black image, because the detector engines
         take one image per camera, then dropped. A frame no camera gave an
         image for is LOST.
+
+        Once calibrated, a warning says when the tracked person may have changed,
+        for someone to call :meth:`recalibrate` while the new person stands
+        still; nothing changes otherwise. It comes on the first fused frame after
+        ``CHANGE_AFTER_LOST`` seconds of LOST frames, and when the person's body
+        proportions over the last ``CHANGE_WINDOW`` seconds of fused frames are
+        more than ``CHANGE_SCALE`` off those of the first ``CHANGE_REFERENCE``
+        seconds from calibration on, again every ``CHANGE_REPEAT`` seconds while
+        they stay off. Seconds are counted in processed frames at
+        ``settings.fs``. The proportions are the median ratio, over five segment
+        lengths, of their median over the window to the calibrated one. They
+        cannot tell apart two people of a similar build: on COMFI they tell
+        apart half of the pairs whose heights differ by 10 cm or more.
         """
         self._frame += 1
         offline = tuple(i for i, frame in enumerate(frames or ()) if frame is None)
@@ -273,16 +362,44 @@ class FramePipeline:
             q = self.solver.step(mks_dict)
             if gap:
                 q, restarted = self._recover(q, mks_dict, gap)
+            if gap >= round(CHANGE_AFTER_LOST * self.settings.fs):
+                self._warn_change(f"nobody tracked for {gap / self.settings.fs:.1f} s")
             status = (FrameStatus.TRACKING
                       if valid_views == self.calibration.num_cameras and not held
                       else FrameStatus.DEGRADED)
         timings["ik"] = (time.perf_counter() - t_ik) * 1e3
+        if self._watch_proportions:
+            self._check_proportions(mks_dict)
         # A copy: the solver may return a view of a state it overwrites next frame.
         return FrameResult(status, fused=p3d, markers=markers, q=np.array(q, copy=True),
                            timings_ms=timings, valid_views=valid_views,
                            fused_views=fused_views, missing=missing,
                            restarted=restarted, held_views=held,
                            offline_views=offline)
+
+    def _check_proportions(self, mks_dict):
+        """Warn when the body proportions are off the calibrated ones (see
+        :meth:`process`)."""
+        self._proportions.append(_body_proportions(mks_dict))
+        if self._reference is None:
+            if len(self._proportions) == round(CHANGE_REFERENCE * self.settings.fs):
+                self._reference = np.median(self._proportions, axis=0)
+            return
+        if len(self._proportions) < self._proportions.maxlen:
+            return
+        scale = float(np.median(np.median(self._proportions, axis=0) / self._reference))
+        if abs(scale - 1) <= CHANGE_SCALE:
+            return
+        if (self._proportions_warned is not None
+                and self._frame - self._proportions_warned < round(CHANGE_REPEAT * self.settings.fs)):
+            return
+        self._proportions_warned = self._frame
+        self._warn_change(f"body proportions {abs(scale - 1):.0%} "
+                          f"{'larger' if scale > 1 else 'smaller'} than calibrated")
+
+    def _warn_change(self, why):
+        self._logger.warning("[IK] the tracked person may have changed (%s): recalibrate "
+                             "the model while they stand still ('c' in a live session)", why)
 
     def _recover(self, q, mks_dict, gap):
         """After a gap of ``gap`` frames: ``(q, restarted)``, restarting the IK when

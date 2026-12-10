@@ -92,7 +92,7 @@ Both files end with the same columns, which say how each frame was estimated:
 
 | Column | Meaning |
 |---|---|
-| `status` | `calibrating`: the first frame estimated, on which the model is calibrated. `tracking`: every camera saw the person. `degraded`: fewer cameras did, one was offline, or a detection was held. `lost`: no estimate, the positions and angles are `nan` |
+| `status` | `calibrating`: the first frame estimated, on which the model is calibrated, and the first after a [recalibration](live.md#when-the-person-changes). `tracking`: every camera saw the person. `degraded`: fewer cameras did, one was offline, or a detection was held. `lost`: no estimate, the positions and angles are `nan` |
 | `valid_views` | How many cameras' poses were fused |
 | `consecutive_lost` | On a `lost` frame, how many lost frames in a row end with it; 0 on any other frame |
 | `restarted` | 1 if the inverse kinematics restarted on this frame, the first after a gap, because continuing from before the gap missed the markers; 0 otherwise |

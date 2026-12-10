@@ -112,6 +112,8 @@ def main(args):
         saving_flag = Value('b', settings.record_on_start)
         # Replay sources hold their first frame until this is set.
         calibrated_event = MPEvent()
+        # Set by the 'c' key: the pipeline calibrates anew, for a new person.
+        recalibrate_event = MPEvent()
 
         # Recording is a stream copy alongside capture, so it costs no decode
         # and no re-encode -- which is why the online path can now save video at
@@ -157,6 +159,7 @@ def main(args):
             stop_event=stop_event,
             saving_flag=saving_flag,
             calibrated_event=calibrated_event,
+            recalibrate_event=recalibrate_event,
             mtxs=mtxs,
             dists=dists,
             projections=projections,
@@ -180,14 +183,15 @@ def main(args):
 
         hotkeys = TerminalHotkeys(
             {"s": lambda: _set_recording(True),
-             "q": lambda: _set_recording(False)}, logger=LOGGER)
+             "q": lambda: _set_recording(False),
+             "c": recalibrate_event.set}, logger=LOGGER)
 
         @contextlib.contextmanager
         def hotkeys_on():
             with hotkeys:
                 if hotkeys.active:
                     LOGGER.info("[KEY] press 's' to start recording, 'q' to stop, "
-                                "Ctrl-C to quit")
+                                "'c' to recalibrate for a new person, Ctrl-C to quit")
                 yield
 
         try:

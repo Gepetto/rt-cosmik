@@ -97,6 +97,35 @@ With fewer cameras, the joint angles change little but the position of the body
 does, unless two of the remaining cameras face each other (see
 [Accuracy](accuracy.md#deployment-guidelines)).
 
+## When the person changes
+
+The model is scaled to the person it was calibrated on, at the start of the
+session. Someone else is tracked with the wrong segment lengths: on COMFI
+subjects scored against motion capture, a model calibrated on someone of another
+build cost 9–15° of joint-angle error, against 3–6° with their own calibration.
+
+Press **`c`** while the new person stands still and in full view of the
+cameras: the model is calibrated again on the next frame they are tracked in.
+That frame's [status](outputs.md#frame-status) is `calibrating`, as the first
+one's was, and the viewer redraws the new body. The run stops for the 1.3–1.6 s
+the calibration takes. The subject's height, weight and gender stay the
+configured ones: calibrating with someone else's changed the joint angles by
+0.05° at most.
+
+The log warns when the person may have changed, and nothing changes until `c`
+is pressed:
+
+- when someone is tracked after **nobody was for 3 s** or more;
+- when the **body proportions** of the last 5 s — the lengths of the shanks,
+  forearms, feet, pelvis and trunk — are more than **6 %** off those of the
+  first 2 s after calibration, and again every 30 s while they stay off.
+
+The proportions only tell apart people of a different build: on COMFI, half of
+the pairs whose heights differ by 10 cm or more. Someone of a similar build who
+steps in where the previous person stood, without a gap, goes unnoticed: press
+`c` anyway. Without a terminal, as in Docker without `-it`, there are no keys
+and the warning can only be read.
+
 ## Stopping a session
 
 **Ctrl-C** stops a session; so does SIGTERM (`docker stop`, `timeout`). Every

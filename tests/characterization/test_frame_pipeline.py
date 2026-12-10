@@ -6,6 +6,7 @@ by today's chain (see replay.py). The behaviour tests use synthetic views and
 stub the solver, so they run without the fixture.
 """
 import json
+import logging
 
 import numpy as np
 import pytest
@@ -67,6 +68,41 @@ def test_frame_pipeline_matches_reference():
     np.testing.assert_array_equal(np.asarray(out["fused"]), reference["fused"])
     np.testing.assert_array_equal(np.asarray(out["markers"]), reference["markers"])
     np.testing.assert_allclose(np.asarray(out["q"]), reference["q"], rtol=0, atol=Q_ATOL)
+
+
+def test_a_recalibration_is_a_fresh_calibration():
+    """Recalibrating a running pipeline gives the markers and joint angles of a
+    new pipeline started on the same frame: nothing of the first calibration stays."""
+    directory = fixture_dir()
+    if not (directory / "reference.npz").is_file():
+        pytest.skip(f"no fixture and reference in {directory}; see test_pipeline_characterization.py")
+    subject = json.loads((directory / "meta.json").read_text())["subject"]
+    with np.load(directory / "frontend.npz") as data:
+        frontend = {key: data[key] for key in data.files}
+    views = list(load_views(frontend))
+    calibration = Calibration(intrinsics=None, projections=frontend["projections"],
+                              world_R=frontend["world_R1_cam"], world_T=frontend["world_T1_cam"])
+    from rtcosmik.config_loader import settings
+
+    def pipeline(views):
+        return FramePipeline(settings, calibration,
+                             subject=(subject["height"], subject["weight"], subject["gender"]),
+                             front_end=RecordedFrontEnd(views))
+
+    start, after = 200, 20
+    running = pipeline(views)
+    for _ in range(start):
+        running.process(None)
+    running.recalibrate()
+    recalibrated = [running.process(None) for _ in range(after)]
+    fresh = pipeline(views[start:])
+    started = [fresh.process(None) for _ in range(after)]
+
+    assert recalibrated[0].status is FrameStatus.CALIBRATING
+    for again, new in zip(recalibrated, started):
+        assert again.status is new.status
+        np.testing.assert_array_equal(again.markers, new.markers)
+        np.testing.assert_allclose(again.q, new.q, rtol=0, atol=Q_ATOL)
 
 
 # ---- Per-frame contract, on synthetic views with a stub solver ----
@@ -510,3 +546,100 @@ def test_the_default_front_end_passes_the_held_views_on(monkeypatch):
     NLFFrontEnd(settings, _calibration())(None)
     assert passed["held"] == (1,)
 
+
+
+# ---- A change of person (slice 9i): a warning, and recalibrating on request ----
+
+FS = 40                                       # settings.fs
+CHANGED = "the tracked person may have changed"
+
+
+def _person(scale=1.0, noise=0.0, rng=None):
+    """Views of one person: _seen()'s landmarks scaled about the origin (another
+    build), each moved at random by ``noise`` metres (NLF's jitter)."""
+    pose = _seen().poses3d[0] * scale
+    if noise:
+        pose = pose + rng.normal(scale=noise, size=pose.shape).astype(np.float32)
+    return Views([np.zeros((J, 2), np.float32)] * C, [pose] * C, None, list(range(C)))
+
+
+def _run(pipeline, frames, caplog):
+    """Process ``frames`` frames; returns the frame index of each warning of a change."""
+    warned = []
+    with caplog.at_level(logging.WARNING, logger="rtcosmik.pipeline.frame_pipeline"):
+        for frame in range(frames):
+            before = len(caplog.records)
+            pipeline.process(None)
+            warned += [frame for record in caplog.records[before:]
+                       if CHANGED in record.getMessage()]
+    return warned
+
+
+def test_one_person_is_not_taken_for_another(stub_solver, caplog):
+    rng = np.random.default_rng(1)
+    pipeline = _pipeline([_person(noise=0.01, rng=rng) for _ in range(60 * FS)])
+
+    assert _run(pipeline, 60 * FS, caplog) == []
+
+
+@pytest.mark.parametrize("scale, word", [(1.1, "larger"), (0.9, "smaller")])
+def test_a_person_of_another_build_is_warned_about_every_30_s(stub_solver, caplog, scale, word):
+    first = 1 + 7 * FS              # calibration, then the 2 s reference and a full 5 s window
+    pipeline = _pipeline([_person()] * first + [_person(scale=scale)] * (60 * FS))
+
+    warned = _run(pipeline, first + 60 * FS, caplog)
+
+    # Once more than half of the 5 s window is the new person, then 30 s later.
+    assert len(warned) == 2
+    assert 2.5 * FS <= warned[0] - first <= 3 * FS
+    assert warned[1] - warned[0] == 30 * FS
+    # The first as the median passes 6%, the window still holding the
+    # filter's transition; the second once it holds only the new person.
+    first, second = (r.getMessage() for r in caplog.records if CHANGED in r.getMessage())
+    assert f"% {word} than calibrated" in first
+    assert f"body proportions 10% {word} than calibrated" in second
+    assert "'c' in a live session" in second
+
+
+@pytest.mark.parametrize("lost, warned", [(3 * FS - 1, False), (3 * FS, True)])
+def test_a_person_seen_again_after_3_s_with_nobody_tracked_is_warned_about(
+        stub_solver, caplog, lost, warned):
+    pipeline = _pipeline([_person()] * FS + [_unseen()] * lost + [_person()] * 2)
+
+    assert bool(_run(pipeline, FS + lost + 2, caplog)) == warned
+    if warned:
+        assert any("nobody tracked for 3.0 s" in r.getMessage() for r in caplog.records)
+
+
+def test_nobody_in_view_before_the_first_calibration_is_no_change(stub_solver, caplog):
+    pipeline = _pipeline([_unseen()] * (5 * FS) + [_person()] * 2)
+
+    assert _run(pipeline, 5 * FS + 2, caplog) == []
+
+
+def test_recalibrate_calibrates_the_next_fused_frame_anew(stub_solver, caplog):
+    new = [_unseen()] + [_person(scale=1.1)] * (40 * FS)
+    pipeline = _pipeline([_person()] * 3 + new)
+    statuses = [pipeline.process(None).status for _ in range(3)]
+
+    pipeline.recalibrate()
+    statuses.append(pipeline.process(None).status)
+    statuses.append(pipeline.process(None).status)
+    warned = _run(pipeline, len(new) - 2, caplog)
+
+    assert statuses == [FrameStatus.CALIBRATING, FrameStatus.TRACKING, FrameStatus.TRACKING,
+                        FrameStatus.LOST, FrameStatus.CALIBRATING]
+    assert stub_solver[0].calls.count("calibrate") == 2
+    # The new person is the reference now: not taken for another.
+    assert warned == []
+
+
+def test_recalibrating_does_not_filter_the_previous_person_in(stub_solver):
+    pipeline = _pipeline([_person()] * FS + [_unseen()] + [_person(scale=1.1)])
+    for _ in range(FS + 1):
+        pipeline.process(None)
+
+    pipeline.recalibrate()
+    calibrated = pipeline.process(None)
+
+    np.testing.assert_allclose(calibrated.markers, _person(scale=1.1).poses3d[0], atol=1e-6)
