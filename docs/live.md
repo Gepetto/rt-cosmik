@@ -75,8 +75,23 @@ The cameras grab their frames together, at a shared barrier, so a frozen camera
 holds the others for those 0.5 s, once. The pipeline gets no frame meanwhile;
 the next one is processed as after any slow turn, and the capture times
 (`time_<i>`) show the pause. A camera that comes back hands over new frames
-only, not those its device queued meanwhile. An unplugged camera is not reopened
-yet: it stays offline until the run is restarted.
+only, not those its device queued meanwhile.
+
+An **unplugged** camera is reopened once it is plugged back into the **same USB
+port**, under whatever `/dev/video` number it comes back as; the log says
+`back as /dev/videoN; reopening it`, then `delivers again`, about 1.5 s after
+it was plugged back in (measured on a webcam). A camera plugged into another
+port stays offline until the run is restarted: identical webcams cannot be told
+apart otherwise, and the wrong one would be paired with the calibration.
+Conversely, another camera plugged into that port is taken for it. A camera
+moved while it was unplugged needs recalibrating.
+
+Each reopening records to a new file: `camera_<id>.mkv`, then
+`camera_<id>.2.mkv`, `camera_<id>.3.mkv`, ...; the capture times in the CSV
+tell which rows each file holds. In Docker, `/dev` must be mounted, as
+`docker/run.sh` does: a container whose `/dev` is a copy made at its start
+has no node for a camera that comes back under a new number, and the log says
+so.
 
 With fewer cameras, the joint angles change little but the position of the body
 does, unless two of the remaining cameras face each other (see

@@ -30,6 +30,10 @@ read or not, and queues what it captured (ffmpeg's V4L2 input asks for 256
 buffers). Read one frame at a time, in step with the other cameras, a camera
 that fell behind once -- its device started first, the others waited for it --
 would stay behind them for the rest of the session.
+
+A camera is known by the USB port it is plugged into (:func:`device_port`), so
+that one unplugged and plugged back in is found again, whatever number its
+device node comes back under (:func:`find_device`).
 """
 
 import logging
@@ -53,6 +57,59 @@ FIRST_FRAME_TIMEOUT = 5.0
 """Seconds a camera has to send its first frame. One that has not could not
 start, and the session stops (docs/live.md). Webcams send it about 0.6 s after
 ffmpeg starts."""
+
+REOPEN_INTERVAL = 1.0
+"""Seconds between two looks for an unplugged camera, and between two attempts
+at reopening it (docs/live.md)."""
+
+V4L2_SYSFS = "/sys/class/video4linux"
+"""Where the kernel lists its V4L2 device nodes, each with the USB port its
+device is plugged into."""
+
+
+def device_port(path):
+    """The USB port device node ``path`` is plugged into (its device in
+    sysfs), or None for a node the kernel does not list: a recording, a node
+    of a test."""
+    name = os.path.basename(os.path.realpath(path))
+    try:
+        return os.path.realpath(os.path.join(V4L2_SYSFS, name, "device"), strict=True)
+    except OSError:
+        return None
+
+
+def find_device(port):
+    """The capture node now plugged into USB ``port``, as ``/dev/<name>``, or
+    None. A camera plugged back in can come back under another number; its
+    other nodes (metadata, ``index`` other than 0) send no frames."""
+    try:
+        names = sorted(os.listdir(V4L2_SYSFS))
+    except OSError:
+        return None
+    for name in names:
+        entry = os.path.join(V4L2_SYSFS, name)
+        try:
+            if os.path.realpath(os.path.join(entry, "device"), strict=True) != port:
+                continue
+            with open(os.path.join(entry, "index")) as index:
+                if index.read().strip() == "0":
+                    return f"/dev/{name}"
+        except OSError:
+            continue        # unplugged while being read
+    return None
+
+
+def has_node(path):
+    """Whether ``path`` is the node of the device the kernel lists under its
+    name. A container's /dev can be a copy made when it started (``docker
+    run --privileged`` without ``-v /dev:/dev``): a camera back under a new
+    number has no node there."""
+    try:
+        with open(os.path.join(V4L2_SYSFS, os.path.basename(path), "dev")) as dev:
+            major, minor = (int(number) for number in dev.read().split(":"))
+        return os.stat(path).st_rdev == os.makedev(major, minor)
+    except (OSError, ValueError):
+        return False
 
 
 def ffmpeg_available():

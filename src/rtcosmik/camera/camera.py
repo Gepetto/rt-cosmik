@@ -1,10 +1,12 @@
 """Camera processes: one per camera, publishing its latest image in shared memory."""
+import os
 import threading
 import time
 
 import cv2
 
-from rtcosmik.camera.sources import FIRST_FRAME_TIMEOUT, NO_FRAME_TIMEOUT, FFmpegSource
+from rtcosmik.camera.sources import (FIRST_FRAME_TIMEOUT, NO_FRAME_TIMEOUT, REOPEN_INTERVAL,
+                                     FFmpegSource, device_port, find_device, has_node)
 from rtcosmik.utils.mp_utils import StopRequest, abort_barrier
 import numpy as np
 from datetime import datetime
@@ -60,6 +62,10 @@ class Camera(Process):
     longer than that. It then grabs only once its source sends again; a
     source that ended is released. A device always hands over its newest
     frame, never one it queued (see :mod:`rtcosmik.camera.sources`).
+
+    A device unplugged meanwhile is released too, and reopened once a device
+    is plugged back into its USB port, under whatever number. Each reopening
+    records to a new part: ``camera_0.2.mkv``, ``camera_0.3.mkv``, ...
 
     Args:
         cam_id: calibrated camera id, for logs; also the device
@@ -136,13 +142,7 @@ class Camera(Process):
         cap = None
         try:
             try:
-                cap = FFmpegSource(
-                    source,
-                    width=self.frame_shape[1], height=self.frame_shape[0],
-                    fps=self.cam_fps, input_format=("mjpeg" if self.cam_fourcc == "MJPG"
-                                                    else "yuyv422"),
-                    realtime=self.realtime, record_path=self.record_path,
-                    logger=self.logger).open()
+                cap = self._open(source, self.record_path)
             except (OSError, RuntimeError) as exc:
                 # No ffmpeg, or the recording missing or unreadable.
                 self.logger.error("[CAP] camera %d: %s could not start: %s",
@@ -161,6 +161,14 @@ class Camera(Process):
 
             held = None
             online = True
+            # Where the camera is plugged in, to find it again once unplugged;
+            # None for a source that is never reopened: a recording that ended
+            # is done.
+            port = device_port(source) if cap.is_device else None
+            part = 1              # the part of the recording being written
+            look_at = 0.0         # when to look for the camera next, while it is away
+            reopened_at = None    # when it was reopened, until it delivers
+            self._told = set()
             while not should_stop():
                 # --- 1) all processes synchronize before grabbing next frame
                 self.barrier.wait()
@@ -211,15 +219,43 @@ class Camera(Process):
                 # --- 4) pull the actual image out of the buffer
                 if advance:
                     if cap is None:
+                        if port is not None and time.monotonic() >= look_at:
+                            look_at = time.monotonic() + REOPEN_INTERVAL
+                            cap = self._reopen(port, self._record_part(part + 1))
+                            if cap is not None:
+                                source, reopened_at, online = cap.source, time.monotonic(), False
                         continue
                     if not grabbed:
-                        if cap.ended:
-                            reason = cap.error
-                            self.logger.warning("[CAP] camera %d: %s ended%s; going on without it",
-                                                self.cam_id, source,
-                                                f" ({reason})" if reason else "")
+                        # Offline, an ffmpeg can go on running with its device
+                        # unplugged: whether it is still there is in sysfs.
+                        unplugged = False
+                        if (port is not None and not online and not cap.ended
+                                and time.monotonic() >= look_at):
+                            look_at = time.monotonic() + REOPEN_INTERVAL
+                            unplugged = find_device(port) != source
+                        if cap.ended or unplugged:
+                            until = " until it is back on its port" if port is not None else ""
+                            reason = cap.error if cap.ended else ""
+                            if reopened_at is not None:
+                                self._tell("[CAP] camera %d: reopening %s failed (%s); trying again",
+                                           self.cam_id, source, reason or "its stream ended")
+                            elif cap.ended:
+                                self.logger.warning(
+                                    "[CAP] camera %d: %s ended%s; going on without it%s",
+                                    self.cam_id, source, f" ({reason})" if reason else "", until)
+                            else:
+                                self.logger.warning(
+                                    "[CAP] camera %d: %s is no longer plugged in; going on "
+                                    "without it%s", self.cam_id, source, until)
                             cap.release()
-                            cap = None
+                            cap, reopened_at = None, None
+                        elif (reopened_at is not None
+                              and time.monotonic() - reopened_at > FIRST_FRAME_TIMEOUT):
+                            self._tell("[CAP] camera %d: %s sent nothing in %.0f s once "
+                                       "reopened; trying again",
+                                       self.cam_id, source, FIRST_FRAME_TIMEOUT)
+                            cap.release()
+                            cap, reopened_at = None, None
                         elif online:
                             self.logger.warning(
                                 "[CAP] camera %d: no frame for %.1f s; going on without it",
@@ -232,6 +268,9 @@ class Camera(Process):
                     if not online:
                         self.logger.warning("[CAP] camera %d delivers again", self.cam_id)
                         online = True
+                        self._told.clear()
+                        if reopened_at is not None:
+                            part, reopened_at = part + 1, None
                     held = frame
                 else:
                     # Pace the hold at the camera's own rate. Without this the
@@ -268,6 +307,49 @@ class Camera(Process):
             if cap is not None:
                 cap.release()
             self.logger.info(f"[INFO] Camera process for camera {self.cam_id} terminated...")
+
+    def _open(self, source, record_path):
+        """Start reading ``source``, recording it to ``record_path``."""
+        return FFmpegSource(
+            source,
+            width=self.frame_shape[1], height=self.frame_shape[0],
+            fps=self.cam_fps, input_format=("mjpeg" if self.cam_fourcc == "MJPG"
+                                            else "yuyv422"),
+            realtime=self.realtime, record_path=record_path, logger=self.logger).open()
+
+    def _reopen(self, port, record_path):
+        """Open the camera again if a device is plugged back into its USB
+        ``port``; returns the source, or None while there is none to open."""
+        path = find_device(port)
+        if path is None:
+            return None
+        if not has_node(path):
+            self._tell("[CAP] camera %d is back as %s, which has no node in this system's "
+                       "/dev (in Docker, mount /dev, as docker/run.sh does); it stays offline",
+                       self.cam_id, path)
+            return None
+        self._tell("[CAP] camera %d: back as %s; reopening it", self.cam_id, path)
+        try:
+            return self._open(path, record_path)
+        except (OSError, RuntimeError) as exc:
+            self._tell("[CAP] camera %d: reopening %s failed (%s); trying again",
+                       self.cam_id, path, exc)
+            return None
+
+    def _record_part(self, part):
+        """Where the ``part``-th opening of the camera records: reopening must
+        not overwrite what was recorded before the camera was unplugged."""
+        if self.record_path is None or part == 1:
+            return self.record_path
+        root, ext = os.path.splitext(self.record_path)
+        return f"{root}.{part}{ext}"
+
+    def _tell(self, message, *args):
+        """Log ``message`` once while the camera is away: it is tried again
+        every :data:`REOPEN_INTERVAL`."""
+        if (message, args) not in self._told:
+            self._told.add((message, args))
+            self.logger.warning(message, *args)
 
 
 class DisplayConsumer(Process):
