@@ -8,8 +8,7 @@ if str(SRC_ROOT) not in sys.path:
 from rtcosmik.config_loader import settings
 from rtcosmik.camera.cam_utils import list_cameras
 from rtcosmik.camera.camera import Camera, DisplayConsumer
-from rtcosmik.utils.mp_utils import (create_camera_shared_ressources, start_processes,
-                                     stop_processes, wait_for_stop)
+from rtcosmik.utils.mp_utils import create_camera_shared_ressources, run_session
 
 def main():
     cameras = list_cameras()
@@ -45,11 +44,9 @@ def main():
 
     processes = camera_processes   + [display]
 
-    try:
-        start_processes(processes)
-        wait_for_stop(processes, stop_event)
-    finally:
-        stop_processes(processes, stop_event, camera_barrier)
+    status = run_session(processes, stop_event, camera_barrier)
+    if status:
+        sys.exit(status)
 
 if __name__ == "__main__":
     main()

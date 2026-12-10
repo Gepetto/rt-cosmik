@@ -37,6 +37,7 @@ import os
 import select
 import shutil
 import subprocess
+import tempfile
 import threading
 import time
 
@@ -47,6 +48,11 @@ LOGGER = logging.getLogger(__name__)
 NO_FRAME_TIMEOUT = 0.5
 """Seconds without a new frame after which a camera gives up waiting for it,
 and the others go on without it (docs/live.md)."""
+
+FIRST_FRAME_TIMEOUT = 5.0
+"""Seconds a camera has to send its first frame. One that has not could not
+start, and the session stops (docs/live.md). Webcams send it about 0.6 s after
+ffmpeg starts."""
 
 
 def ffmpeg_available():
@@ -118,6 +124,7 @@ class FFmpegSource:
         self._period = None     # seconds per frame when pacing a replay
         self._due = None        # when the next paced frame is due
         self._newest = None     # a device's reader (_NewestFrame)
+        self._errors = None     # ffmpeg's error output (a temporary file)
 
     # -- lifecycle --------------------------------------------------------
 
@@ -137,9 +144,11 @@ class FFmpegSource:
 
         self._partial, self._got, self._paced, self.ended = None, 0, False, False
         # A session of its own: Ctrl-C in the terminal is not for ffmpeg, but
-        # for the session to stop, which then stops ffmpeg (release()).
+        # for the session to stop, which then stops ffmpeg (release()). Its
+        # error output is kept, to say why it ended (error).
+        self._errors = tempfile.TemporaryFile()
         self._proc = subprocess.Popen(self.command(), stdout=subprocess.PIPE,
-                                      stderr=subprocess.DEVNULL, bufsize=0,
+                                      stderr=self._errors, bufsize=0,
                                       start_new_session=True)
         if self.is_device:
             self._newest = _NewestFrame(self._proc.stdout, self._frame_bytes, self.fps)
@@ -200,6 +209,22 @@ class FFmpegSource:
             if self._newest is not None:
                 self._newest.join()
                 self._newest = None
+            self._errors.close()
+            self._errors = None
+
+    @property
+    def error(self):
+        """The last line ffmpeg wrote to its error output, or ``''``: why the
+        stream ended, when it did not just run out ("/dev/video0: Device or
+        resource busy")."""
+        if self._errors is None:
+            return ""
+        fd = self._errors.fileno()
+        size = os.fstat(fd).st_size
+        # pread: ffmpeg writes at the file's offset, which reading must not move.
+        tail = os.pread(fd, min(size, 4096), max(size - 4096, 0))
+        lines = tail.decode(errors="replace").splitlines()
+        return next((line.strip() for line in reversed(lines) if line.strip()), "")
 
     def __enter__(self):
         return self.open()

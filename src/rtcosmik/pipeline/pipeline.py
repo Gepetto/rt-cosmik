@@ -49,6 +49,8 @@ class PipelineProcess(Process):
         calibrated_event: set once the model is calibrated, which releases
             replayed recordings.
         report_every: seconds between two timing reports.
+        viewer_url: the viewer's server (``ViewerServer.zmq_url``), run by
+            the session's parent; None starts one in this process.
         logger: optional logger.
     """
     def __init__(self, 
@@ -69,9 +71,10 @@ class PipelineProcess(Process):
                  subject=None,   # (height, weight, gender)
                  calibrated_event=None,
                  report_every: float = 2.0,
+                 viewer_url=None,
                  logger=None,
                  ):
-        super().__init__()
+        super().__init__(name="pipeline")
         # MP
         self.camera_buffers = camera_buffers
         self.camera_locks = camera_locks
@@ -83,6 +86,7 @@ class PipelineProcess(Process):
         self.subject = subject
         self.calibrated_event = calibrated_event
         self.report_every = report_every
+        self.viewer_url = viewer_url
 
         self.last_frame_counters = [0] * self.num_cameras
         self.frame_counters = frame_counters
@@ -255,7 +259,8 @@ class PipelineProcess(Process):
                         viewer = Viewer(self.solver.model,
                                         self.solver.collision_model,
                                         self.solver.visual_model,
-                                        self.settings.marker_names)
+                                        self.settings.marker_names,
+                                        zmq_url=self.viewer_url)
                     else:
                         stage_ms["ik"].append(frame_ms["ik"])
 

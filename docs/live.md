@@ -89,13 +89,30 @@ process then ends by itself, usually within a second or two: the cameras
 release their devices and finish their videos, the pipeline writes the rest of
 its CSV, and the viewer's server closes. A pipeline still loading its models
 ends at once. A process still running 10 s later is killed, and the log names
-it; a second Ctrl-C meanwhile is ignored. Only a process that had to be killed
-can leave something behind: if it was the pipeline, the viewer's meshcat
-server.
+it; a second Ctrl-C meanwhile is ignored. The viewer's server belongs to the
+script, not to the pipeline, so it closes even after the pipeline crashed.
 
-A session also stops when one of its processes ends: a camera that cannot be
-opened, or the pipeline failing. The log names the process and its exit code.
-If the script itself is killed, its processes notice and stop.
+A session also stops when one of its processes ends: a camera that could not
+start (below), or the pipeline failing. The log names the process and its exit
+code. If the script itself is killed, its processes notice and stop.
+
+The script exits with status 1 when a process failed or had to be killed, and
+0 otherwise, so a launcher can tell a failed session from a stopped one.
+
+## When a camera cannot start
+
+A camera that sends no first frame within 5 s, or whose ffmpeg ends before
+sending one, stops the session: the device is busy, the format is not
+supported, the USB bus has not enough bandwidth for every camera, or the
+recording cannot be read. The log names the camera and gives ffmpeg's reason,
+for example `camera 0: /dev/video0 could not start: /dev/video0: Device or
+resource busy`. Going on without it would calibrate on fewer cameras than
+asked for; to run without it, leave it out of `--cameras`. The webcams tested
+send their first frame about 0.6 s after starting.
+
+A camera that stops later, once the session runs, does not stop it (see
+[When a camera stops](#when-a-camera-stops)); the log gives ffmpeg's reason
+there too.
 
 ## Testing it without a rig
 

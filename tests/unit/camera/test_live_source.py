@@ -40,6 +40,13 @@ FIVE = """
 import sys
 sys.stdout.buffer.write(bytes(8 * 4 * 3 * 5)); sys.stdout.buffer.flush()
 """
+# ffmpeg failing at once, as on a device another program holds.
+BUSY = """
+import sys
+sys.stderr.write("[video4linux2,v4l2 @ 0x5] Cannot open video device\\n"
+                 "/dev/video0: Device or resource busy\\n")
+sys.exit(1)
+"""
 
 
 @pytest.fixture
@@ -98,3 +105,13 @@ def test_a_device_hands_each_captured_frame_over_once():
 
     assert device[device.index("-vsync") + 1] == "passthrough"
     assert "-vsync" not in recording
+
+
+def test_a_source_that_fails_says_why(camera):
+    # ffmpeg's error output used to go to /dev/null: the log said a camera
+    # ended, never why.
+    source = camera(BUSY)
+
+    assert not source.grab(timeout=2.0)
+    assert source.ended
+    assert source.error == "/dev/video0: Device or resource busy"

@@ -9,6 +9,7 @@ and the children ignore it from their start (:func:`start_processes`).
 Otherwise some of them would quit in the middle of the barrier, and leave the
 others waiting there for good.
 """
+import contextlib
 import logging
 import signal
 import threading
@@ -16,6 +17,7 @@ import time
 
 import numpy as np
 import multiprocessing as mp
+from multiprocessing import util as mp_util
 
 LOGGER = logging.getLogger(__name__)
 
@@ -79,6 +81,13 @@ class StopRequest:
         # Only a flag: setting the event here could deadlock on its lock,
         # held by the code the signal interrupted.
         signal.signal(signal.SIGTERM, self._on_sigterm)
+        # Once run() is over, the child's exit status stands. Python resets
+        # the handler above early in its shutdown, which takes a spawned
+        # camera about 0.5 s: the stop's SIGTERM would end it there, and its
+        # status would read -SIGTERM. An ignored signal stays ignored.
+        # multiprocessing runs this right after run() returns.
+        mp_util.Finalize(None, signal.signal, args=(signal.SIGTERM, signal.SIG_IGN),
+                         exitpriority=100)
 
     def _on_sigterm(self, signum, frame):
         self._terminated = True
@@ -152,9 +161,6 @@ def stop_processes(processes, stop_event, barrier, timeout=10.0, logger=None):
         deadline = time.monotonic() + timeout
         for process in started:
             process.join(max(deadline - time.monotonic(), 0.0))
-        for process in started:
-            if process.exitcode == -signal.SIGTERM:
-                logger.info("[STOP] %s was still starting; it ended at once", process.name)
         forced = [process for process in started if process.is_alive()]
         for process in forced:
             logger.warning("[STOP] %s did not stop within %.0f s; killing it",
@@ -165,3 +171,29 @@ def stop_processes(processes, stop_event, barrier, timeout=10.0, logger=None):
     finally:
         for signum, handler in handlers.items():
             signal.signal(signum, handler)
+
+
+def run_session(processes, stop_event, barrier, while_running=None, logger=None):
+    """Run a live session, from its parent: start ``processes``, wait until the
+    session should stop (:func:`wait_for_stop`), then stop them all
+    (:func:`stop_processes`).
+
+    Args:
+        while_running: a context manager held while the session runs, such
+            as the terminal's hotkeys.
+
+    Returns:
+        int: the script's exit status: 1 when a process failed or had to be
+        killed, else 0.
+    """
+    try:
+        start_processes(processes)
+        with while_running or contextlib.nullcontext():
+            wait_for_stop(processes, stop_event, logger)
+    finally:
+        forced = stop_processes(processes, stop_event, barrier, logger=logger)
+    # Every process's, once all have ended: the first to end is not always
+    # the one that failed. SIGTERM is how stop_processes ends one still loading.
+    failed = [process for process in processes
+              if process.exitcode not in (None, 0, -signal.SIGTERM)]
+    return int(bool(failed or forced))

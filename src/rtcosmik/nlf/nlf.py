@@ -604,7 +604,7 @@ class DisplayConsumerNLF(Process):
                  projections=None,
                  logger=None,
                  ):
-        super().__init__()
+        super().__init__(name="display")
         self.camera_buffers = camera_buffers
         self.camera_locks = camera_locks
         self.timestamp_buffers = timestamp_buffers

@@ -13,23 +13,47 @@ import logging
 
 import meshcat
 import meshcat.geometry as g
+from meshcat.servers.zmqserver import start_zmq_server_as_subprocess
 from pinocchio.visualize import MeshcatVisualizer
 import numpy as np
 
 LOGGER = logging.getLogger(__name__)
 
+
+class ViewerServer:
+    """A Meshcat server for a live session, run by the session's parent.
+
+    meshcat stops a server it starts only on a normal exit (``atexit``), so a
+    pipeline process that crashed or was killed left its server running,
+    holding its port: the next session's viewer moved to another one. Started
+    here, it lives as long as the session, whatever happens to the pipeline;
+    :meth:`close` stops it.
+    """
+
+    def __init__(self):
+        self._proc, self.zmq_url, self.web_url = start_zmq_server_as_subprocess()
+
+    def close(self):
+        """Stop the server."""
+        self._proc.kill()
+        self._proc.wait()
+
+
 class Viewer:
     """Draw a calibrated human model and its landmarks in a Meshcat viewer.
 
-    Opens a Meshcat server, whose URL is logged, and loads the model in it.
+    Loads the model in a Meshcat server, whose URL is logged: the one at
+    ``zmq_url`` (a :class:`ViewerServer`), or else a server of its own.
 
     Args:
         model, collision_model, visual_model: the Pinocchio models of the
             calibrated person (see :class:`~rtcosmik.pipeline.solver.HumanSolver`).
         marker_names: names of the landmarks to draw.
         freeflyer: whether the model has a free-flyer root joint.
+        zmq_url: the server to draw in; None starts one.
     """
-    def __init__(self, model, collision_model, visual_model, marker_names, freeflyer=True):
+    def __init__(self, model, collision_model, visual_model, marker_names, freeflyer=True,
+                 zmq_url=None):
         self.model = model
         self.collision_model = collision_model 
         self.visual_model = visual_model
@@ -37,7 +61,7 @@ class Viewer:
         self.marker_names = marker_names
         self.freeflyer = freeflyer
         
-        self.vis = meshcat.Visualizer()
+        self.vis = meshcat.Visualizer(zmq_url=zmq_url)
         LOGGER.info(f"[INFO] Meshcat visualizer available here: {self.vis.url()}")
         self.vis_markers = self.vis["markers"]
 

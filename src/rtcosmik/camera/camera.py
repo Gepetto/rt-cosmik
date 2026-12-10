@@ -4,7 +4,7 @@ import time
 
 import cv2
 
-from rtcosmik.camera.sources import NO_FRAME_TIMEOUT, FFmpegSource
+from rtcosmik.camera.sources import FIRST_FRAME_TIMEOUT, NO_FRAME_TIMEOUT, FFmpegSource
 from rtcosmik.utils.mp_utils import StopRequest, abort_barrier
 import numpy as np
 from datetime import datetime
@@ -100,7 +100,7 @@ class Camera(Process):
                  logger=None,
                  ):
         
-        super().__init__()
+        super().__init__(name=f"camera {cam_id}")
         self.cam_id = cam_id
         self.shared_buffer = shared_buffer
         self.timestamp_buffer = timestamp_buffer  # For timestamp string
@@ -135,13 +135,19 @@ class Camera(Process):
         source = self.source if self.source is not None else f"/dev/video{self.cam_id}"
         cap = None
         try:
-            cap = FFmpegSource(
-                source,
-                width=self.frame_shape[1], height=self.frame_shape[0],
-                fps=self.cam_fps, input_format=("mjpeg" if self.cam_fourcc == "MJPG"
-                                                else "yuyv422"),
-                realtime=self.realtime, record_path=self.record_path,
-                logger=self.logger).open()
+            try:
+                cap = FFmpegSource(
+                    source,
+                    width=self.frame_shape[1], height=self.frame_shape[0],
+                    fps=self.cam_fps, input_format=("mjpeg" if self.cam_fourcc == "MJPG"
+                                                    else "yuyv422"),
+                    realtime=self.realtime, record_path=self.record_path,
+                    logger=self.logger).open()
+            except (OSError, RuntimeError) as exc:
+                # No ffmpeg, or the recording missing or unreadable.
+                self.logger.error("[CAP] camera %d: %s could not start: %s",
+                                  self.cam_id, source, exc)
+                raise SystemExit(1)
             if not cap.isOpened():
                 raise Exception(f"Camera {self.cam_id} could not be opened ({source}).")
 
@@ -168,16 +174,28 @@ class Camera(Process):
                            or self.calibrated_event.is_set())
 
                 # --- 2) tell the driver to queue the next frame. Waiting
-                # without limit only for the first: the rig is starting -- in
-                # slices, to stop meanwhile if asked. Offline, only once the
-                # source sends again.
+                # longer only for the first: the rig is starting -- in slices,
+                # to stop meanwhile if asked. Offline, only once the source
+                # sends again.
                 if advance and cap is not None:
                     if held is None:
+                        deadline = time.monotonic() + FIRST_FRAME_TIMEOUT
                         grabbed = cap.grab(timeout=NO_FRAME_TIMEOUT)
-                        while not (grabbed or cap.ended or should_stop()):
+                        while not (grabbed or cap.ended or should_stop()
+                                   or time.monotonic() > deadline):
                             grabbed = cap.grab(timeout=NO_FRAME_TIMEOUT)
-                        if not grabbed and should_stop():
-                            break
+                        if not grabbed:
+                            if should_stop():
+                                break
+                            # A setup problem, to fix before a session: busy
+                            # device, wrong format, USB bandwidth. Going on
+                            # without it would calibrate on fewer cameras
+                            # than asked for (docs/live.md).
+                            self.logger.error(
+                                "[CAP] camera %d: %s could not start: %s", self.cam_id, source,
+                                cap.error or ("its stream ended" if cap.ended else
+                                              f"no frame in {FIRST_FRAME_TIMEOUT:.0f} s"))
+                            raise SystemExit(1)
                     elif online or cap.ready():
                         grabbed = cap.grab(timeout=NO_FRAME_TIMEOUT)
                     else:
@@ -196,8 +214,10 @@ class Camera(Process):
                         continue
                     if not grabbed:
                         if cap.ended:
-                            self.logger.warning("[CAP] camera %d: %s ended; going on without it",
-                                                self.cam_id, source)
+                            reason = cap.error
+                            self.logger.warning("[CAP] camera %d: %s ended%s; going on without it",
+                                                self.cam_id, source,
+                                                f" ({reason})" if reason else "")
                             cap.release()
                             cap = None
                         elif online:
@@ -264,7 +284,7 @@ class DisplayConsumer(Process):
                  stop_event, 
                  frame_shape, 
                  num_cameras):
-        super().__init__()
+        super().__init__(name="display")
         self.camera_buffers = camera_buffers
         self.camera_locks = camera_locks
         self.timestamp_buffers = timestamp_buffers

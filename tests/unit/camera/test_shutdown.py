@@ -6,8 +6,12 @@ waiting there for good, and the session's parent waiting on them. Only the
 parent acts on it now: it sets the stop event and breaks the barrier
 (``stop_processes``). A camera also stops when its parent is gone.
 
+A camera that cannot start -- no first frame, or its source failing at once --
+stops the session, saying why, and the script exits with status 1 (slice 9h-2).
+
 The cameras read fake devices: small writers standing in for ffmpeg.
 """
+import contextlib
 import multiprocessing as mp
 import os
 import signal
@@ -16,10 +20,11 @@ import time
 
 import pytest
 
+from rtcosmik.camera import camera as camera_module
 from rtcosmik.camera.camera import Camera
 from rtcosmik.camera.sources import FFmpegSource
-from rtcosmik.utils.mp_utils import (create_camera_shared_ressources, start_processes,
-                                     stop_processes, wait_for_stop)
+from rtcosmik.utils.mp_utils import (StopRequest, create_camera_shared_ressources,
+                                     run_session, start_processes, stop_processes)
 
 SMALL, FPS = (4, 8, 3), 40
 STEADY = """
@@ -29,6 +34,15 @@ while True:
     time.sleep(0.025)
 """
 SILENT = "import time; time.sleep(60)"       # a device that never sends a frame
+# Frozen: it sends nothing and SIGTERM does not stop it, so releasing it takes 2 s.
+FROZEN = "import signal, time; signal.signal(signal.SIGTERM, signal.SIG_IGN); time.sleep(60)"
+# ffmpeg failing at once, as on a device another program holds.
+BUSY = """
+import sys
+sys.stderr.write("[video4linux2,v4l2 @ 0x5] Cannot open video device\\n"
+                 "/dev/video0: Device or resource busy\\n")
+sys.exit(1)
+"""
 
 
 def _cameras(writers):
@@ -75,12 +89,14 @@ def fake_devices(monkeypatch):
         return started
 
     yield use
-    for pid in started:
-        for each in [pid] + _children(pid):
-            try:
-                os.kill(each, signal.SIGKILL)
-            except ProcessLookupError:
-                pass
+    # Every child listed before any is killed: a killed camera lists none,
+    # and its ffmpeg, in a session of its own, would be left running.
+    everyone = [each for pid in started for each in [pid] + _children(pid)]
+    for each in everyone:
+        try:
+            os.kill(each, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
 
 
 def _start(cameras, started):
@@ -129,12 +145,13 @@ def _session(writers, pids):
     as a terminal's foreground job does."""
     os.setpgrp()
     cameras, _, barrier, stop = _cameras(writers)
-    try:
-        start_processes(cameras)
+
+    @contextlib.contextmanager
+    def tell_pids():
         pids.put([camera.pid for camera in cameras])
-        wait_for_stop(cameras, stop)
-    finally:
-        stop_processes(cameras, stop, barrier, timeout=5)
+        yield
+
+    sys.exit(run_session(cameras, stop, barrier, while_running=tell_pids()))
 
 
 def _run_session(writers, started):
@@ -173,7 +190,76 @@ def test_a_session_stops_when_one_of_its_processes_ends(fake_devices):
 
     parent.join(5)
 
-    assert parent.exitcode == 0
+    assert parent.exitcode == 1
+    assert all(_gone(pid) for pid in cameras + ffmpeg)
+
+
+@pytest.fixture
+def in_this_process():
+    """Run a camera's ``run()`` in the test process, for its log; returns its
+    exit status. The signal handlers it sets are put back."""
+    handlers = {signum: signal.getsignal(signum) for signum in (signal.SIGINT, signal.SIGTERM)}
+
+    def run(camera):
+        with pytest.raises(SystemExit) as ended:
+            camera.run()
+        return ended.value.code
+
+    yield run
+    for signum, handler in handlers.items():
+        signal.signal(signum, handler)
+
+
+def test_a_camera_that_sends_no_first_frame_gives_up(fake_devices, in_this_process,
+                                                     monkeypatch, caplog):
+    monkeypatch.setattr(camera_module, "FIRST_FRAME_TIMEOUT", 1.0)
+    writers = {"/dev/rtcosmik-silent": SILENT}
+    fake_devices(writers)
+    camera = _cameras(writers)[0][0]
+
+    t0 = time.monotonic()
+    assert in_this_process(camera) == 1
+
+    assert 1.0 <= time.monotonic() - t0 < 2.5
+    assert ("camera 0: /dev/rtcosmik-silent could not start: no frame in 1 s"
+            in caplog.text)
+
+
+def test_a_camera_whose_source_fails_says_why_at_once(fake_devices, in_this_process, caplog):
+    writers = {"/dev/rtcosmik-busy": BUSY}
+    fake_devices(writers)
+    camera = _cameras(writers)[0][0]
+
+    t0 = time.monotonic()
+    assert in_this_process(camera) == 1
+
+    assert time.monotonic() - t0 < 1.0
+    assert ("camera 0: /dev/rtcosmik-busy could not start: "
+            "/dev/video0: Device or resource busy" in caplog.text)
+
+
+def test_a_camera_whose_recording_is_missing_says_so(in_this_process, caplog):
+    camera = _cameras({"missing.mp4": STEADY})[0][0]
+
+    assert in_this_process(camera) == 1
+
+    assert ("camera 0: missing.mp4 could not start: no such recording: missing.mp4"
+            in caplog.text)
+
+
+@pytest.mark.parametrize("failing", [BUSY, FROZEN], ids=["busy", "frozen"])
+def test_a_session_whose_camera_cannot_start_stops_with_status_1(fake_devices, monkeypatch,
+                                                                 failing):
+    # Frozen, the failing camera is still releasing its device when the other
+    # one, woken by the broken barrier, has ended: the status must not be
+    # that of the first process to end.
+    monkeypatch.setattr(camera_module, "FIRST_FRAME_TIMEOUT", 1.0)
+    writers = {"/dev/rtcosmik-a": STEADY, "/dev/rtcosmik-failing": failing}
+    parent, cameras, ffmpeg = _run_session(writers, fake_devices(writers))
+
+    parent.join(8)
+
+    assert parent.exitcode == 1
     assert all(_gone(pid) for pid in cameras + ffmpeg)
 
 
@@ -202,6 +288,40 @@ def test_a_process_still_loading_ignores_ctrl_c_and_stops_at_once():
 
     assert time.monotonic() - t0 < 1
     assert loading.exitcode == -signal.SIGTERM
+
+
+class _SlowToDelete:
+    def __del__(self, sleep=time.sleep):
+        sleep(1.0)
+
+
+def _fails_then_shuts_down_slowly(stop_event, done):
+    """A child whose work failed, then whose Python takes a second to shut
+    down, as a spawned camera's does (about 0.5 s on the rig)."""
+    global _lingering
+    StopRequest(stop_event)
+    _lingering = _SlowToDelete()          # deleted with the modules, late in shutdown
+    done.set()
+    raise SystemExit(1)
+
+
+def test_an_ended_process_keeps_its_exit_status_through_the_stop():
+    # The stop's SIGTERM reaches processes that have already ended their
+    # work, and are only shutting down: a camera that failed, while another
+    # one, woken by the broken barrier, ended first. Python resets its signal
+    # handlers early in its shutdown, so the SIGTERM used to end it there,
+    # and its exit status 1 turned into -SIGTERM.
+    spawn = mp.get_context("spawn")
+    stop, done = spawn.Event(), spawn.Event()
+    process = spawn.Process(target=_fails_then_shuts_down_slowly, args=(stop, done))
+    process.start()
+    assert done.wait(20)
+    time.sleep(0.5)
+
+    process.terminate()
+    process.join(5)
+
+    assert process.exitcode == 1
 
 
 def _stubborn():

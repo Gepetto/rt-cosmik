@@ -6,6 +6,7 @@ SRC_ROOT = Path(__file__).resolve().parents[3] / "src"
 if str(SRC_ROOT) not in sys.path:
     sys.path.insert(0, str(SRC_ROOT))
 import argparse
+import contextlib
 import json
 import os
 
@@ -24,13 +25,13 @@ from rtcosmik.pipeline.frame_pipeline import Calibration, FramePipeline, FrameSt
 from rtcosmik.camera.cam_utils import (
     anchor_first, load_camera_parameters, load_world_transformation, select_live_cameras)
 from rtcosmik.camera.camera import Camera
-from rtcosmik.utils.mp_utils import (create_camera_shared_ressources, start_processes,
-                                     stop_processes, wait_for_stop)
+from rtcosmik.utils.mp_utils import create_camera_shared_ressources, run_session
 from rtcosmik.utils.VideoReader import OfflineVideoSource
 from rtcosmik.saver.csv_saver import CSVSaver, frame_rows, status_header
 from rtcosmik.saver.hotkeys import TerminalHotkeys
 from rtcosmik.viewer.async_display import AsyncDisplay
 from rtcosmik.viewer.comfi_scene import ComfiScene, TrialAssets
+from rtcosmik.viewer.viewer import ViewerServer
 from rtcosmik.utils.dataset import (
     TRIAL_CLI_EPILOG, add_trial_arguments, load_subject, resolve_trial, run_variant)
 from rtcosmik.pipeline.pipeline import PipelineProcess
@@ -141,6 +142,11 @@ def main(args):
         ]
 
         online_height, online_weight, online_gender = load_subject(subject_path)
+        # The viewer's server is this process's, not the pipeline's: it then
+        # outlives a pipeline that crashes, and closes with the session.
+        viewer_server = ViewerServer()
+        LOGGER.info("[INFO] Meshcat visualizer available here: %s "
+                    "(the person appears once calibrated)", viewer_server.web_url)
         pipeline = PipelineProcess(
             settings=settings,
             subject=(online_height, online_weight, online_gender),
@@ -158,6 +164,7 @@ def main(args):
             world_T1_cam=world_T1_cam,
             frame_shape=FRAME_SHAPE,
             num_cameras=NUM_CAMERAS,
+            viewer_url=viewer_server.zmq_url,
         )
 
         # Display and recording now live inside the pipeline process, where the
@@ -174,15 +181,22 @@ def main(args):
         hotkeys = TerminalHotkeys(
             {"s": lambda: _set_recording(True),
              "q": lambda: _set_recording(False)}, logger=LOGGER)
-        try:
-            start_processes(processes)
+
+        @contextlib.contextmanager
+        def hotkeys_on():
             with hotkeys:
                 if hotkeys.active:
                     LOGGER.info("[KEY] press 's' to start recording, 'q' to stop, "
                                 "Ctrl-C to quit")
-                wait_for_stop(processes, stop_event, LOGGER)
+                yield
+
+        try:
+            status = run_session(processes, stop_event, camera_barrier,
+                                 while_running=hotkeys_on(), logger=LOGGER)
         finally:
-            stop_processes(processes, stop_event, camera_barrier, logger=LOGGER)
+            viewer_server.close()
+        if status:
+            sys.exit(status)
     
     else: # offline mode
 
