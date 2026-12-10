@@ -21,6 +21,7 @@ import pinocchio as pin
 from pinocchio.visualize import MeshcatVisualizer
 
 from rtcosmik.config_loader import settings
+from rtcosmik.model_weights import detection_for
 from rtcosmik.pipeline.frame_pipeline import Calibration, FramePipeline, FrameStatus
 from rtcosmik.camera.cam_utils import (
     anchor_first, load_camera_parameters, load_world_transformation, select_live_cameras)
@@ -432,6 +433,9 @@ def main(args):
                 "videos": [str(v) for v in paths],
                 "fps": settings.fs,
                 "nlf_backend": settings.nlf_backend,
+                "detection_mode": detection_for(settings, NUM_CAMERAS),
+                "yolo_tiled_imgsz": (list(settings.yolo_tiled_imgsz)
+                                     if detection_for(settings, NUM_CAMERAS) == "tiled" else None),
                 "ik": {
                     "type": settings.ik_type,
                     "mhe_backend": settings.mhe_backend if settings.ik_type == "mhe" else None,

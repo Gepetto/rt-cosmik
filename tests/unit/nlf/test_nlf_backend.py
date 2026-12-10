@@ -41,7 +41,8 @@ def test_every_entry_point_gets_the_backend_from_the_settings(monkeypatch):
 
     args = model_weights.estimator_arguments(chosen, 4)
 
-    assert args == {"yolo_path": f"{settings.yolo_path} for 4", "nlf_path": settings.nlf_path,
+    assert args == {"yolo_path": f"{settings.yolo_path} for 4", "detection": "per_view",
+                    "tiled_imgsz": (736, 1280), "nlf_path": settings.nlf_path,
                     "cano_path": settings.cano_path, "indices": settings.nlf_indices,
                     "conf": settings.yolo_conf, "imgsz": settings.yolo_imgsz,
                     "device": settings.device, "backend": "tensorrt",
@@ -112,6 +113,7 @@ def _tensorrt_estimator(intrinsics, detections):
     estimator._locked_boxes_xyxy = [None] * cameras
     estimator._lock_missing_count = [0] * cameras
     estimator.backend, estimator.engine = "tensorrt", _StubEngine()
+    estimator.layout = None    # per-view detection
     estimator._K64 = np.stack(intrinsics)
     estimator.Kt = torch.from_numpy(estimator._K64).float()
     estimator.preprocess_batch = lambda frames: torch.zeros(cameras, 3, H, W)

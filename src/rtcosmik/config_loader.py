@@ -32,6 +32,7 @@ CHOICES = {
     "human_gender": ("m", "f"),
     "shoulder_reseed": (False, True),
     "nlf_backend": ("torchscript", "tensorrt"),
+    "detection_mode": ("per_view", "tiled"),
 }
 
 #: The model's articulated joints, the names ``locked_joints`` may use, in the
@@ -176,6 +177,8 @@ class DefaultSettings:
     yolo_path: str = field(init=False)
     yolo_conf: float = 0.2
     yolo_imgsz: int = 640
+    detection_mode: str = "per_view"  # or "tiled": 2 to 4 views in one detector image
+    yolo_tiled_imgsz: tuple = (736, 1280)  # (height, width) of that image
 
     # IK
     ik_type: str = "mhe"
@@ -305,6 +308,16 @@ def _problems(loaded):
     if interval is not None and (not _is_number(interval) or interval < 0):
         problems.append("restart_interval must be zero or a positive number of seconds; "
                         f"got {interval!r}")
+
+    # The tiled detector image: its engine is built at this size, and the
+    # detector's stride takes multiples of 32.
+    tiled = values.get("yolo_tiled_imgsz")
+    if tiled is not None and not (
+            isinstance(tiled, (list, tuple)) and len(tiled) == 2
+            and all(isinstance(v, int) and not isinstance(v, bool) and v > 0 and v % 32 == 0
+                    for v in tiled)):
+        problems.append("yolo_tiled_imgsz must be (height, width) in pixels, each a positive "
+                        f"multiple of 32; got {tiled!r}")
 
     # The landmarks are matched to their names by position (dict(zip(...))),
     # so lists that disagree would silently drop or misname landmarks.

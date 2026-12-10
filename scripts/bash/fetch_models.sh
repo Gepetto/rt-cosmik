@@ -67,6 +67,14 @@ YOLO_SELECTED="$(PYTHONPATH="${SRC_DIR}" python3 -c \
   'from rtcosmik.config_loader import settings; print(settings.yolo_model)' \
   2>/dev/null || echo yolo11n)"
 YOLO_EXPORT_MODELS="${YOLO_EXPORT_MODELS:-${YOLO_SELECTED}}"
+# <height>x<width> of the tiled detector image (settings.yolo_tiled_imgsz).
+TILED_IMGSZ="$(PYTHONPATH="${SRC_DIR}" python3 -c \
+  'from rtcosmik.config_loader import settings as s; print("%dx%d" % tuple(s.yolo_tiled_imgsz))' \
+  2>/dev/null || true)"
+if [[ -z "${TILED_IMGSZ}" ]]; then
+  TILED_IMGSZ="736x1280"
+  echo "[WARN] cannot read settings.yolo_tiled_imgsz; building the tiled engine for ${TILED_IMGSZ}"
+fi
 
 for MODEL in ${YOLO_MODELS}; do
   MODEL_PT="${YOLO_DIR}/${MODEL}.pt"
@@ -88,7 +96,10 @@ done
 # TensorRT engines are built non-dynamic, so an engine's batch size must equal
 # the number of cameras fed to it in one call. Rather than tie the install to a
 # single rig, build one engine per supported camera count and let the pipeline
-# pick the matching one at runtime (see rtcosmik.model_weights).
+# pick the matching one at runtime (see rtcosmik.model_weights). Tiled
+# detection has one more engine, for a single image of settings.yolo_tiled_imgsz,
+# built whatever settings.detection_mode says, so the mode can be switched
+# without building anything.
 DEVICE="${DEVICE:-0}"
 BATCHES="${BATCHES:-1 2 3 4 5 6}"
 IMGSZ=640
@@ -110,7 +121,7 @@ for m in ("onnx","tensorrt"):
         print("[WARN] cannot import", m, "->", e)
 PY
 
-echo "[INFO] Exporting engines for '${YOLO_EXPORT_MODELS}' (settings.yolo_model), camera counts: ${BATCHES}"
+echo "[INFO] Exporting engines for '${YOLO_EXPORT_MODELS}' (settings.yolo_model), camera counts: ${BATCHES}, tiled detection at ${TILED_IMGSZ}"
 echo "[INFO]   other checkpoints are downloaded but not exported; to build them:"
 echo "[INFO]   YOLO_EXPORT_MODELS=\"yolo11n yolo26n\" BATCHES=\"4\" bash scripts/bash/fetch_models.sh"
 
@@ -153,6 +164,29 @@ for BATCH in ${BATCHES}; do
   echo "${BATCH},${IMGSZ}" > "${META_PATH}"
   echo "[OK] ${MODEL} engine for ${BATCH} camera(s) saved to: ${ENGINE}"
 done
+
+TILED_ENGINE="${YOLO_DIR}/${MODEL}_tiled_${TILED_IMGSZ}.engine"
+if [[ -f "${TILED_ENGINE}" && "$(cat "${TILED_ENGINE}.meta" 2>/dev/null)" == "1,${TILED_IMGSZ}" ]]; then
+  echo "[OK] ${MODEL} engine for tiled detection at ${TILED_IMGSZ} already present"
+else
+  echo "[INFO] Exporting ${MODEL} TensorRT engine for tiled detection at ${TILED_IMGSZ} on device=${DEVICE}"
+  rm -f "${TILED_ENGINE}" "${TILED_ENGINE}.meta"
+  yolo export \
+    model="${YOLO_PT}" \
+    format=engine \
+    device="${DEVICE}" \
+    imgsz="${TILED_IMGSZ/x/,}" \
+    batch=1 \
+    dynamic=False \
+    simplify=False
+  if [[ ! -f "${YOLO_ENGINE}" ]]; then
+    echo "[ERR] Export for tiled detection produced no artifact at ${YOLO_ENGINE}" >&2
+    exit 2
+  fi
+  mv -f "${YOLO_ENGINE}" "${TILED_ENGINE}"
+  echo "1,${TILED_IMGSZ}" > "${TILED_ENGINE}.meta"
+  echo "[OK] ${MODEL} engine for tiled detection saved to: ${TILED_ENGINE}"
+fi
 done
 
 echo "[OK] All engines ready in ${YOLO_DIR}"

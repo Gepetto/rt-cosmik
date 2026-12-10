@@ -120,6 +120,13 @@ class Settings:
     yolo_path: str = field(init=False)
     yolo_conf = 0.2
     yolo_imgsz = 640
+    # How the detector sees the views: "per_view", one image per view; or
+    # "tiled", all the views shrunk into one image of yolo_tiled_imgsz
+    # (height, width, multiples of 32), in one call. Tiled detection applies to
+    # 2 to 4 cameras; 1, 5 or 6 are detected per view. fetch_models.sh builds
+    # the engines of both.
+    detection_mode: str = "per_view"
+    yolo_tiled_imgsz = (736, 1280)
 
     #### IK AND DATA HANDLING ###
     # For whole body model :

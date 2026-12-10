@@ -56,6 +56,8 @@ Offline runs of a dataset read the person from the dataset's metadata instead
 | `yolo_model` | `"yolov10n"` | Person detector. Run `fetch_models.sh` again after changing it. |
 | `yolo_conf` | `0.2` | Minimum detection confidence. |
 | `yolo_imgsz` | `640` | Detector input size (pixels). |
+| `detection_mode` | `"per_view"` | How the detector sees the views: `"per_view"`, one image per view; or `"tiled"`, all the views shrunk into one image, in one call. Tiled detection applies to 2 to 4 cameras; 1, 5 or 6 are detected per view, which the log says at startup. |
+| `yolo_tiled_imgsz` | `(736, 1280)` | (height, width) of the tiled detector image, multiples of 32. Up to four 1280 x 720 views, 736 x 1280 keeps each at the scale per-view detection gives it. Run `fetch_models.sh` again after changing it. |
 | `nlf_indices` | 43 vertex indices | Points of the SMPL-X template NLF is queried at, one per landmark of `marker_names`. |
 | `nlf_backend` | `"torchscript"` | How NLF runs: `"torchscript"`, the released model; or `"tensorrt"`, its crop network as a TensorRT engine at `nlf_engine_path`, which must be built first ([installation](installation.md#nlf-engine)). The TensorRT backend takes at most 8 cameras. |
 | `nlf_path`, `cano_path`, `yolo_path` | *computed* | Model files under `weights/`. |

@@ -14,7 +14,8 @@ camera rate, 40 Hz with four 720p webcams on one workstation.
 ### 1. Landmarks in each view
 
 A person detector (YOLO, as a TensorRT engine) finds the operator in every image,
-in one batch over all cameras, and keeps tracking the same person in each view
+in one batch over all cameras (or, with `detection_mode = "tiled"`, in one image
+holding all of them), and keeps tracking the same person in each view
 from frame to frame. When it misses that person in a view, the view's last box
 is held for up to ten frames; the view is then flagged as held, and the frame
 reported as degraded. A held view is fused like the others while another view

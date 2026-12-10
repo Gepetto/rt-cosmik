@@ -5,11 +5,13 @@ the runtime setup. The detector is the case in point: TensorRT engines are
 exported non-dynamic, so an engine only accepts the exact batch size it was
 built for. ``scripts/bash/fetch_models.sh`` builds one engine per supported
 camera count, named ``<stem>_b<N><suffix>``, and this module picks the one
-matching the cameras in use.
+matching the cameras in use. Tiled detection (``settings.detection_mode``) has
+one more engine, for one image of ``settings.yolo_tiled_imgsz`` holding every
+view: ``<stem>_tiled_<height>x<width><suffix>``.
 
 :func:`estimator_arguments` gathers, for every entry point that builds an
-``NLFEstimator``, what the settings say it loads: the detector engine, and NLF's
-backend and files.
+``NLFEstimator``, what the settings say it loads: the detection mode and its detector engine, and
+NLF's backend and files.
 
 Kept next to config_loader rather than under nlf/ because it resolves detector
 weights as well as NLF's, and is used by the pipeline as well.
@@ -19,6 +21,13 @@ import logging
 from pathlib import Path
 
 LOGGER = logging.getLogger(__name__)
+
+#: The camera counts detected tiled; the others are detected one view at a time.
+#: Up to four 1280 x 720 views, a 736 x 1280 detector image keeps each view at the
+#: scale per-view detection gives it (640 x 360); five or six get 0.34 of their
+#: width, and on the sample the person was then missed in 0.56 % of the views
+#: (ticket 31). A single view is per-view detection already.
+TILED_CAMERAS = (2, 3, 4)
 
 
 def engine_path_for(base_path, num_cameras):
@@ -92,15 +101,71 @@ def resolve_detector_engine(base_path, num_cameras):
     )
 
 
+def tiled_engine_path(base_path, imgsz):
+    """The engine of tiled detection for a (height, width) detector image."""
+    base = Path(base_path)
+    return base.with_name(f"{base.stem}_tiled_{imgsz[0]}x{imgsz[1]}{base.suffix}")
+
+
+def tiled_detector_engine(base_path, imgsz):
+    """The engine of tiled detection, recorded as built for one image of ``imgsz``.
+
+    Raises:
+        FileNotFoundError: no such engine.
+        RuntimeError: its ``.meta`` records another batch or size, or nothing.
+    """
+    engine = tiled_engine_path(base_path, imgsz)
+    size = f"{imgsz[0]}x{imgsz[1]}"
+    rebuild = ("Build it with: bash scripts/bash/fetch_models.sh "
+               f"(it builds the tiled engine for yolo_tiled_imgsz = {tuple(imgsz)})")
+    if not engine.is_file():
+        raise FileNotFoundError(f"No detector engine for tiled detection at {size} ({engine}).\n"
+                                f"{rebuild}")
+    meta = Path(f"{engine}.meta")
+    recorded = meta.read_text().strip() if meta.is_file() else None
+    if recorded != f"1,{size}":
+        raise RuntimeError(f"{engine} is named for one {size} detector image but records "
+                           f"{recorded or 'nothing'} ({meta}).\n{rebuild}")
+    LOGGER.info("Using detector engine for tiled detection: %s", engine)
+    return str(engine)
+
+
+def detection_for(settings, num_cameras):
+    """The detection that runs: ``settings.detection_mode``, except that tiled
+    detection takes the camera counts of :data:`TILED_CAMERAS` only; the others
+    are detected per view."""
+    if settings.detection_mode == "tiled" and num_cameras not in TILED_CAMERAS:
+        return "per_view"
+    return settings.detection_mode
+
+
+def detector_engine(settings, num_cameras):
+    """The detector engine for :func:`detection_for` ``num_cameras`` cameras.
+
+    Raises:
+        FileNotFoundError, RuntimeError: as :func:`resolve_detector_engine` and
+            :func:`tiled_detector_engine`.
+    """
+    detection = detection_for(settings, num_cameras)
+    if detection != settings.detection_mode:
+        LOGGER.info("tiled detection takes 2 to 4 cameras: each of the %d views is detected "
+                    "on its own", num_cameras)
+    if detection == "tiled":
+        return tiled_detector_engine(settings.yolo_path, settings.yolo_tiled_imgsz)
+    return resolve_detector_engine(settings.yolo_path, num_cameras)
+
+
 def estimator_arguments(settings, num_cameras):
     """The ``NLFEstimator`` arguments that ``settings`` give for ``num_cameras``
     cameras: all of them but the image size and the intrinsics.
 
     Raises:
-        FileNotFoundError: no detector engine for ``num_cameras`` cameras
-            (:func:`resolve_detector_engine`).
+        FileNotFoundError, RuntimeError: no usable detector engine for this
+            detection and number of cameras (:func:`detector_engine`).
     """
-    return {"yolo_path": resolve_detector_engine(settings.yolo_path, num_cameras),
+    return {"yolo_path": detector_engine(settings, num_cameras),
+            "detection": detection_for(settings, num_cameras),
+            "tiled_imgsz": tuple(settings.yolo_tiled_imgsz),
             "nlf_path": settings.nlf_path, "cano_path": settings.cano_path,
             "indices": settings.nlf_indices, "conf": settings.yolo_conf,
             "imgsz": settings.yolo_imgsz, "device": settings.device,

@@ -40,13 +40,17 @@ an earlier frame (see :meth:`NLFEstimator.estimate_from_frames`); it defaults
 to none.
 """
 
-from rtcosmik.model_weights import estimator_arguments
-from rtcosmik.nlf import crops
+from rtcosmik.model_weights import TILED_CAMERAS, estimator_arguments
+from rtcosmik.nlf import crops, tiling
 from rtcosmik.utils.mp_utils import StopRequest
 
 #: How NLF runs (``settings.nlf_backend``): the released TorchScript model, or its
 #: crop network as a TensorRT engine (:mod:`rtcosmik.nlf.crop_network`).
 BACKENDS = ("torchscript", "tensorrt")
+
+#: How the detector sees the views (``settings.detection_mode``): one image per
+#: view, or all of them tiled into one image (:mod:`rtcosmik.nlf.tiling`).
+DETECTION_MODES = ("per_view", "tiled")
 
 
 def set_inference_precision():
@@ -148,9 +152,14 @@ class NLFEstimator:
     in one pass, and the landmarks are turned back into each camera's frame.
     The TorchScript model is then not loaded.
 
+    The detector sees each view's image, or with ``detection="tiled"`` all the
+    uploaded views shrunk into the tiles of one image of ``tiled_imgsz``, in one
+    call; each box found there goes back to its view, in its pixels.
+
     Args:
-        yolo_path: detector weights, a TensorRT engine built for this number of
-            cameras (see :func:`~rtcosmik.model_weights.resolve_detector_engine`).
+        yolo_path: detector weights: a TensorRT engine built for this number of
+            cameras, or for one image of ``tiled_imgsz`` with tiled detection (see
+            :func:`~rtcosmik.model_weights.detector_engine`).
         nlf_path: NLF TorchScript model; with the TensorRT backend, the weights
             the engine must have been built from.
         cano_path: canonical vertices of the SMPL-X template (``.npy``).
@@ -168,9 +177,15 @@ class NLFEstimator:
         backend: one of :data:`BACKENDS` (``settings.nlf_backend``).
         engine_path: the TensorRT engine, for the ``"tensorrt"`` backend
             (``settings.nlf_engine_path``).
+        detection: one of :data:`DETECTION_MODES`; ``"tiled"`` takes the camera
+            counts of :data:`~rtcosmik.model_weights.TILED_CAMERAS`.
+        tiled_imgsz: (height, width) of the tiled detector image, multiples of
+            32 (``settings.yolo_tiled_imgsz``).
 
     Raises:
-        ValueError: an unknown backend, or more cameras than the engine takes.
+        ValueError: an unknown backend or detection; more cameras than the
+            engine takes; tiled detection of another camera count, or in an
+            image that is not a multiple of 32.
         FileNotFoundError: the TensorRT backend without an engine file.
         RuntimeError: no CUDA; or an engine built for other landmarks, other
             NLF weights, another TensorRT or another GPU
@@ -193,8 +208,18 @@ class NLFEstimator:
         warmup_iters=10,
         backend="torchscript",
         engine_path=None,
+        detection="per_view",
+        tiled_imgsz=(736, 1280),
     ):
         # Checked first: a wrong setting must not wait for the models to load.
+        if detection not in DETECTION_MODES:
+            raise ValueError(f"detection is {detection!r}; expected one of {DETECTION_MODES}")
+        self.layout = None
+        if detection == "tiled":
+            if len(cam_Ks) not in TILED_CAMERAS:
+                raise ValueError(f"tiled detection takes 2 to 4 cameras, not {len(cam_Ks)}")
+            self.layout = tiling.layout(len(cam_Ks), (image_size[1], image_size[0]),
+                                        tuple(tiled_imgsz))
         if backend not in BACKENDS:
             raise ValueError(f"nlf_backend is {backend!r}; expected one of {BACKENDS}")
         if backend == "tensorrt":
@@ -260,6 +285,11 @@ class NLFEstimator:
         # final tensor for NLF
         self._gpu_fp16 = torch.empty((self.C, 3, self.H, self.W), device=self.device, dtype=torch.float16)
 
+        # the tiled detector image, reused every call
+        if self.layout is not None:
+            self._canvas = torch.full((1, 3, *self.layout.canvas), tiling.PAD,
+                                      device=self.device, dtype=torch.float16)
+
         self._inv255 = 1.0 / 255.0
 
         if warmup:
@@ -296,18 +326,25 @@ class NLFEstimator:
         boxes_list = [dummy_xywh.clone() for _ in range(self.C)]
 
         with torch.inference_mode():
-            for _ in range(iters):
-                _ = self.yolo.predict(
-                    frames, imgsz=self.imgsz, classes=0, conf=self.conf,
-                    device=self.device, verbose=False, half=True,
-                )
-
-        with torch.inference_mode():
             imgs = self.preprocess_batch(frames)  # (C,3,H,W)
 
             for _ in range(iters):
+                self.detect(frames, imgs)
+            for _ in range(iters):
                 self.landmarks(imgs, boxes_list)
         torch.cuda.synchronize()
+
+    def detect(self, frames_bgr, imgs):
+        """The detector's people in each view, one result per view with
+        ``boxes.xyxy`` and ``boxes.conf`` in that view's pixels: from each view's
+        BGR image, or from the uploaded (C, 3, H, W) images tiled into one."""
+        if self.layout is None:
+            return self.yolo.predict(frames_bgr, imgsz=self.imgsz, classes=0, conf=self.conf,
+                                     device=self.device, verbose=False, half=True)
+        found = self.yolo.predict(
+            tiling.tile(imgs, self.layout, self._canvas), imgsz=list(self.layout.canvas),
+            classes=0, conf=self.conf, device=self.device, verbose=False, half=True)[0].boxes
+        return tiling.split_boxes(found.xyxy, found.conf, self.layout)
 
     @torch.inference_mode()
     def landmarks(self, imgs, boxes):
@@ -457,8 +494,9 @@ class NLFEstimator:
             output, from which :func:`extract_views` takes the per-view
             landmarks: ``poses3d`` in millimetres in each camera's frame,
             ``poses2d`` in pixels, ``uncertainties``. ``timings`` gives the
-            duration of each step in milliseconds, ``detections`` the raw YOLO
-            results, and ``boxes`` the box tracked in each view.
+            duration of each step in milliseconds, ``detections`` the
+            detector's results per view (:meth:`detect`), and ``boxes`` the box
+            tracked in each view.
 
         When the detector misses the tracked person in a view, the view's box
         from an earlier frame is kept for up to ten frames, and NLF estimates
@@ -474,23 +512,16 @@ class NLFEstimator:
         # --- CPU preprocess timing (stacking etc.) ---
         t_cpu0 = time.perf_counter()
 
+        # Uploaded first: tiled detection reads the uploaded images.
         t0 = time.perf_counter()
-
-        # YOLO
-        yres = self.yolo.predict(
-            frames_bgr, imgsz=self.imgsz, classes=0, conf=self.conf,
-            device=self.device, verbose=False, half=True
-        )
-
+        imgs = self.preprocess_batch(frames_bgr)   # includes H2D
         t1 = time.perf_counter()
+        yres = self.detect(frames_bgr, imgs)
+        t2 = time.perf_counter()
 
         selected = [self._select_locked_box_xywh(y, i) for i, y in enumerate(yres)]
         boxes = [box for box, _ in selected]
         self.held_views = tuple(i for i, (_, held) in enumerate(selected) if held)
-
-        # preprocess_batch includes H2D; count it separately
-        t2 = time.perf_counter()
-        imgs = self.preprocess_batch(frames_bgr)
         t3 = time.perf_counter()
 
         # NLF, on one box per camera (see the docstring)
@@ -504,8 +535,8 @@ class NLFEstimator:
         t4 = time.perf_counter()
 
         timings = {
-            "yolo_ms": (t1 - t0) * 1000.0,
-            "h2d+pre_ms": (t3 - t2) * 1000.0,
+            "yolo_ms": (t2 - t1) * 1000.0,
+            "h2d+pre_ms": (t1 - t0) * 1000.0,
             "nlf_ms": (t4 - t3) * 1000.0,
             "total_ms": (t4 - t0) * 1000.0,
             "cpu_overhead_ms": (time.perf_counter() - t_cpu0) * 1000.0,  # small sanity

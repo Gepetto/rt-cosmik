@@ -126,6 +126,7 @@ ALLOWED = {
     "human_gender": ("m", "f"),
     "shoulder_reseed": (False, True),
     "nlf_backend": ("torchscript", "tensorrt"),
+    "detection_mode": ("per_view", "tiled"),
 }
 
 #: A realistic mistake for each of them.
@@ -140,6 +141,7 @@ MISTAKES = {
     "human_gender": "male",      # today: silently the female tables
     "shoulder_reseed": "yes",
     "nlf_backend": "trt",
+    "detection_mode": "per-view",
 }
 
 
@@ -204,11 +206,12 @@ def test_landmark_lists_that_disagree_are_an_error(monkeypatch, tmp_path, statem
 
 def test_the_choices_follow_the_code():
     from rtcosmik.ik.ocp_model import SOLVER_PROFILES
-    from rtcosmik.nlf.nlf import BACKENDS
+    from rtcosmik.nlf.nlf import BACKENDS, DETECTION_MODES
     from rtcosmik.triangulation.triangulation import FUSION_RULES
     assert config_loader.CHOICES == ALLOWED
     assert ALLOWED["fusion"] == FUSION_RULES
     assert ALLOWED["nlf_backend"] == BACKENDS
+    assert ALLOWED["detection_mode"] == DETECTION_MODES
     assert set(ALLOWED["mhe_backend"]) == set(SOLVER_PROFILES)
     for backend, profiles in SOLVER_PROFILES.items():
         assert set(ALLOWED["mhe_profile"]) == set(profiles), backend
@@ -261,3 +264,16 @@ def test_bad_gap_recovery_settings_are_an_error(monkeypatch, tmp_path, statement
     message, _ = _load_error(monkeypatch, tmp_path, statement)
     assert problem in message
 
+
+def test_a_tiled_detector_image_of_another_size_loads(monkeypatch, tmp_path):
+    _use_settings_file(monkeypatch, tmp_path, "mine.py",
+                       _settings_text("self.yolo_tiled_imgsz = (1088, 1280)"))
+    assert load_settings().yolo_tiled_imgsz == (1088, 1280)
+
+
+@pytest.mark.parametrize("size", ["(720, 1280)", "736", "(736, 1280, 3)", "(0, 1280)", "(736.0, 1280)"],
+                         ids=["not-a-multiple", "one-number", "three-numbers", "zero", "float"])
+def test_a_tiled_detector_image_the_detector_cannot_take_is_an_error(monkeypatch, tmp_path, size):
+    message, _ = _load_error(monkeypatch, tmp_path, f"self.yolo_tiled_imgsz = {size}")
+    assert ("yolo_tiled_imgsz must be (height, width) in pixels, each a positive multiple "
+            f"of 32; got {size}") in message
