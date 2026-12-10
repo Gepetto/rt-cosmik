@@ -15,12 +15,16 @@ camera rate, 40 Hz with four 720p webcams on one workstation.
 
 A person detector (YOLO, as a TensorRT engine) finds the operator in every image,
 in one batch over all cameras (or, with `detection_mode = "tiled"`, in one image
-holding all of them), and keeps tracking the same person in each view
-from frame to frame. When it misses that person in a view, the view's last box
-is held for up to ten frames; the view is then flagged as held, and the frame
-reported as degraded. A held view is fused like the others while another view
-still sees the person. A frame whose every view is held is reported as lost: the
-person may have left every view, and the held boxes would show only background.
+holding all of them), and keeps tracking the same person in each view from frame
+to frame. With `detection_trigger = "when_lost"` it runs only on the first frame
+and when a view loses the person (NLF's uncertainty then says the box holds
+nobody); in between, each view's box follows the person's keypoints, and most
+frames skip the detector. When it misses that person in a view, the view's last
+box is held for up to ten frames; the view is then flagged as held, and the
+frame reported as degraded. A held view is fused like the others while another
+view still sees the person. A frame whose every view is held is reported as
+lost: the person may have left every view, and the held boxes would show only
+background.
 [NLF](https://github.com/isarandi/nlf) (Neural Localizer Fields) then regresses,
 for each view, the 3D position of 43 landmarks: points of the SMPL-X body
 template placed where anatomical markers sit, on the pelvis,

@@ -207,6 +207,7 @@ def main(args):
                      "nlf_model": Path(settings.nlf_path).name,
                      "nlf_backend": settings.nlf_backend,
                      "detection_mode": estimator_args["detection"],
+                     "detection_trigger": estimator_args["trigger"],
                      "detector_engine": Path(estimator_args["yolo_path"]).name,
                      "yolo_conf": settings.yolo_conf, "yolo_imgsz": settings.yolo_imgsz,
                      "nlf_indices": list(settings.nlf_indices),

@@ -436,6 +436,7 @@ def main(args):
                 "detection_mode": detection_for(settings, NUM_CAMERAS),
                 "yolo_tiled_imgsz": (list(settings.yolo_tiled_imgsz)
                                      if detection_for(settings, NUM_CAMERAS) == "tiled" else None),
+                "detection_trigger": settings.detection_trigger,
                 "ik": {
                     "type": settings.ik_type,
                     "mhe_backend": settings.mhe_backend if settings.ik_type == "mhe" else None,

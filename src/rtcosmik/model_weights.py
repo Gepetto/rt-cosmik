@@ -166,6 +166,7 @@ def estimator_arguments(settings, num_cameras):
     return {"yolo_path": detector_engine(settings, num_cameras),
             "detection": detection_for(settings, num_cameras),
             "tiled_imgsz": tuple(settings.yolo_tiled_imgsz),
+            "trigger": settings.detection_trigger,
             "nlf_path": settings.nlf_path, "cano_path": settings.cano_path,
             "indices": settings.nlf_indices, "conf": settings.yolo_conf,
             "imgsz": settings.yolo_imgsz, "device": settings.device,

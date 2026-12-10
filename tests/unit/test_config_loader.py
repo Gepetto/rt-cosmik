@@ -127,6 +127,7 @@ ALLOWED = {
     "shoulder_reseed": (False, True),
     "nlf_backend": ("torchscript", "tensorrt"),
     "detection_mode": ("per_view", "tiled"),
+    "detection_trigger": ("every_frame", "when_lost"),
 }
 
 #: A realistic mistake for each of them.
@@ -142,6 +143,7 @@ MISTAKES = {
     "shoulder_reseed": "yes",
     "nlf_backend": "trt",
     "detection_mode": "per-view",
+    "detection_trigger": "every frame",
 }
 
 
@@ -206,12 +208,13 @@ def test_landmark_lists_that_disagree_are_an_error(monkeypatch, tmp_path, statem
 
 def test_the_choices_follow_the_code():
     from rtcosmik.ik.ocp_model import SOLVER_PROFILES
-    from rtcosmik.nlf.nlf import BACKENDS, DETECTION_MODES
+    from rtcosmik.nlf.nlf import BACKENDS, DETECTION_MODES, DETECTION_TRIGGERS
     from rtcosmik.triangulation.triangulation import FUSION_RULES
     assert config_loader.CHOICES == ALLOWED
     assert ALLOWED["fusion"] == FUSION_RULES
     assert ALLOWED["nlf_backend"] == BACKENDS
     assert ALLOWED["detection_mode"] == DETECTION_MODES
+    assert ALLOWED["detection_trigger"] == DETECTION_TRIGGERS
     assert set(ALLOWED["mhe_backend"]) == set(SOLVER_PROFILES)
     for backend, profiles in SOLVER_PROFILES.items():
         assert set(ALLOWED["mhe_profile"]) == set(profiles), backend

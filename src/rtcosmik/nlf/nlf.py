@@ -52,6 +52,26 @@ BACKENDS = ("torchscript", "tensorrt")
 #: view, or all of them tiled into one image (:mod:`rtcosmik.nlf.tiling`).
 DETECTION_MODES = ("per_view", "tiled")
 
+#: When the detector runs (``settings.detection_trigger``): on every frame, or
+#: on the first frame and when a view loses the person, each view's box
+#: following NLF's keypoints in between.
+DETECTION_TRIGGERS = ("every_frame", "when_lost")
+
+#: With ``"when_lost"``, a view whose median NLF uncertainty over the landmarks
+#: is above this holds nobody. Measured on a COMFI walking trial, each view in
+#: turn: at most 0.036 with the person in view, 0.093 with their lower body
+#: hidden behind a block, at least 0.955 from the first frame of the empty
+#: room.
+LOST_UNCERTAINTY = 0.3
+
+#: With ``"when_lost"``, how the detector's box relates to the rectangle around
+#: NLF's 2D keypoints: width and height factors, then x and y shifts of the
+#: centre as fractions of the rectangle's width and height. The median over
+#: 20202 views of four COMFI participants in six tasks (walking, lifting, arms
+#: overhead, sit to stand, polishing, crouching); per participant, task or view,
+#: the width factor is 1.054 to 1.079 and the height factor 1.025 to 1.047.
+KEYPOINT_BOX = (1.063, 1.031, 0.004, -0.004)
+
 
 def set_inference_precision():
     """Set the numeric precision NLF runs at, for the whole calling process.
@@ -156,6 +176,17 @@ class NLFEstimator:
     uploaded views shrunk into the tiles of one image of ``tiled_imgsz``, in one
     call; each box found there goes back to its view, in its pixels.
 
+    With ``trigger="when_lost"``, the detector runs on the first frame, then
+    only when a view loses the person. In between, each view's box is the
+    rectangle around NLF's 2D keypoints of the previous frame, turned into the
+    box the detector would give by :data:`KEYPOINT_BOX`. A view is lost when
+    its median NLF uncertainty is above :data:`LOST_UNCERTAINTY`: its output is
+    then dropped, as for a view without a box. The detector runs on the next
+    frame when a view was lost or had no box, or when a keypoint box is
+    unusable (not finite, under 16 pixels, or less than a quarter of it inside
+    the image); so on every frame while a view stays lost. Between detections
+    no view counts as held.
+
     Args:
         yolo_path: detector weights: a TensorRT engine built for this number of
             cameras, or for one image of ``tiled_imgsz`` with tiled detection (see
@@ -181,11 +212,13 @@ class NLFEstimator:
             counts of :data:`~rtcosmik.model_weights.TILED_CAMERAS`.
         tiled_imgsz: (height, width) of the tiled detector image, multiples of
             32 (``settings.yolo_tiled_imgsz``).
+        trigger: one of :data:`DETECTION_TRIGGERS`
+            (``settings.detection_trigger``).
 
     Raises:
         ValueError: an unknown backend or detection; more cameras than the
             engine takes; tiled detection of another camera count, or in an
-            image that is not a multiple of 32.
+            image that is not a multiple of 32; an unknown trigger.
         FileNotFoundError: the TensorRT backend without an engine file.
         RuntimeError: no CUDA; or an engine built for other landmarks, other
             NLF weights, another TensorRT or another GPU
@@ -210,8 +243,11 @@ class NLFEstimator:
         engine_path=None,
         detection="per_view",
         tiled_imgsz=(736, 1280),
+        trigger="every_frame",
     ):
         # Checked first: a wrong setting must not wait for the models to load.
+        if trigger not in DETECTION_TRIGGERS:
+            raise ValueError(f"trigger is {trigger!r}; expected one of {DETECTION_TRIGGERS}")
         if detection not in DETECTION_MODES:
             raise ValueError(f"detection is {detection!r}; expected one of {DETECTION_MODES}")
         self.layout = None
@@ -270,6 +306,7 @@ class NLFEstimator:
         self._locked_boxes_xyxy = [None for _ in range(self.C)]
         self._lock_missing_count = [0 for _ in range(self.C)]
         self.held_views = ()
+        self._start_tracking(trigger)
 
         # CPU pinned buffer (fast H2D, non_blocking)
         self._cpu_pinned = torch.empty((self.C, self.H, self.W, 3), dtype=torch.uint8, pin_memory=True)
@@ -391,6 +428,45 @@ class NLFEstimator:
         area_n = torch.clamp((boxes_xyxy[:, 2] - boxes_xyxy[:, 0]) * (boxes_xyxy[:, 3] - boxes_xyxy[:, 1]), min=0.0)
         union = area_b + area_n - inter
         return inter / torch.clamp(union, min=1e-12)
+
+    def _start_tracking(self, trigger):
+        """Run the detector on ``trigger`` (see the class), from the next frame."""
+        self.trigger = trigger
+        self._next_boxes = None    # each view's (4,) xyxy box for the next frame; None: detect
+
+    def _lost_views(self, uncertainties):
+        """The views with an output whose median NLF uncertainty is above
+        :data:`LOST_UNCERTAINTY`: their box holds nobody."""
+        seen = [i for i, u in enumerate(uncertainties) if len(u)]
+        if not seen:
+            return []
+        medians = torch.stack([uncertainties[i][0].float().median() for i in seen]).tolist()
+        return [i for i, median in zip(seen, medians) if median > LOST_UNCERTAINTY]
+
+    def _keypoint_boxes(self, poses2d):
+        """Each view's (4,) xyxy box for the next frame from this frame's 2D
+        keypoints and :data:`KEYPOINT_BOX`; None when a view has nobody or its
+        box is not usable (not finite, under 16 pixels, or less than a quarter of
+        it inside the image): the next frame then runs the detector.
+        """
+        if any(len(p) == 0 for p in poses2d):
+            return None
+        points = torch.stack([p[0] for p in poses2d]).to(self.device, self.geom_dtype)  # (C, J, 2)
+        lo, hi = points.amin(1), points.amax(1)
+        size = hi - lo
+        relation = size.new_tensor(KEYPOINT_BOX)
+        centre = (lo + hi) / 2 + size * relation[2:]
+        half = size * relation[:2] / 2
+        box = torch.cat((centre - half, centre + half), 1)                            # (C, 4)
+        limit = box.new_tensor([self.W, self.H, self.W, self.H])
+        clipped = torch.minimum(box.clamp(min=0), limit)
+        area = (box[:, 2] - box[:, 0]) * (box[:, 3] - box[:, 1])
+        inside = (clipped[:, 2] - clipped[:, 0]) * (clipped[:, 3] - clipped[:, 1])
+        usable = (torch.isfinite(box).all(1) & (clipped[:, 2] - clipped[:, 0] >= 16)
+                  & (clipped[:, 3] - clipped[:, 1] >= 16) & (inside >= 0.25 * area))
+        if not bool(usable.all()):
+            return None
+        return list(clipped)
 
     def _select_locked_box_xywh(self, res, cam_idx):
         """
@@ -516,12 +592,24 @@ class NLFEstimator:
         t0 = time.perf_counter()
         imgs = self.preprocess_batch(frames_bgr)   # includes H2D
         t1 = time.perf_counter()
-        yres = self.detect(frames_bgr, imgs)
-        t2 = time.perf_counter()
-
-        selected = [self._select_locked_box_xywh(y, i) for i, y in enumerate(yres)]
-        boxes = [box for box, _ in selected]
-        self.held_views = tuple(i for i, (_, held) in enumerate(selected) if held)
+        tracked = self._next_boxes is not None
+        if tracked:
+            # Between detections: the boxes of the previous frame's keypoints, which
+            # become the tracked boxes.
+            yres = []
+            for i, xyxy in enumerate(self._next_boxes):
+                self._locked_boxes_xyxy[i] = xyxy
+                self._lock_missing_count[i] = 0
+                yres.append(tiling.Detection(tiling.Boxes(xyxy[None], xyxy.new_full((1,), float("nan")))))
+            boxes = [self._xyxy_to_xywh(xyxy) for xyxy in self._next_boxes]
+            self.held_views = ()
+            t2 = time.perf_counter()
+        else:
+            yres = self.detect(frames_bgr, imgs)
+            t2 = time.perf_counter()
+            selected = [self._select_locked_box_xywh(y, i) for i, y in enumerate(yres)]
+            boxes = [box for box, _ in selected]
+            self.held_views = tuple(i for i, (_, held) in enumerate(selected) if held)
         t3 = time.perf_counter()
 
         # NLF, on one box per camera (see the docstring)
@@ -532,6 +620,15 @@ class NLFEstimator:
             imgs, [whole_image if i in boxless else box for i, box in enumerate(boxes)])
         out = {key: [view[:0] if i in boxless else view for i, view in enumerate(views)]
                for key, views in out.items()}
+        if self.trigger == "when_lost":
+            # Lost views dropped, then the next frame's boxes. Timed with NLF:
+            # they read its output, so wait for it on the GPU.
+            lost = self._lost_views(out["uncertainties"])
+            if lost:
+                out = {key: [view[:0] if i in lost else view for i, view in enumerate(views)]
+                       for key, views in out.items()}
+                self.held_views = tuple(i for i in self.held_views if i not in lost)
+            self._next_boxes = self._keypoint_boxes(out["poses2d"])
         t4 = time.perf_counter()
 
         timings = {

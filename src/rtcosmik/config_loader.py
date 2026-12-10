@@ -33,6 +33,7 @@ CHOICES = {
     "shoulder_reseed": (False, True),
     "nlf_backend": ("torchscript", "tensorrt"),
     "detection_mode": ("per_view", "tiled"),
+    "detection_trigger": ("every_frame", "when_lost"),
 }
 
 #: The model's articulated joints, the names ``locked_joints`` may use, in the
@@ -179,6 +180,7 @@ class DefaultSettings:
     yolo_imgsz: int = 640
     detection_mode: str = "per_view"  # or "tiled": 2 to 4 views in one detector image
     yolo_tiled_imgsz: tuple = (736, 1280)  # (height, width) of that image
+    detection_trigger: str = "every_frame"  # or "when_lost": keypoint boxes between detections
 
     # IK
     ik_type: str = "mhe"

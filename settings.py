@@ -127,6 +127,10 @@ class Settings:
     # the engines of both.
     detection_mode: str = "per_view"
     yolo_tiled_imgsz = (736, 1280)
+    # When the detector runs: "every_frame"; or "when_lost", on the first frame
+    # and when a view loses the person, each view's box following NLF's
+    # keypoints of the previous frame in between (most frames skip the detector).
+    detection_trigger: str = "every_frame"
 
     #### IK AND DATA HANDLING ###
     # For whole body model :

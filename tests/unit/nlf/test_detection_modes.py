@@ -159,6 +159,7 @@ def test_the_boxes_found_in_the_tiled_image_reach_each_view_in_its_pixels():
     estimator.W, estimator.H, estimator.imgsz, estimator.conf = W, H, 640, 0.2
     estimator._locked_boxes_xyxy, estimator._lock_missing_count = [None] * 3, [0] * 3
     estimator.Kt = estimator.weights = None
+    estimator._start_tracking("every_frame")
     estimator.layout = tiling.layout(3, (H, W), (736, 1280))
     estimator._canvas = torch.full((1, 3, 736, 1280), tiling.PAD)
     estimator.preprocess_batch = lambda frames: torch.rand(3, 3, H, W)

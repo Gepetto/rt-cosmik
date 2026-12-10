@@ -42,7 +42,8 @@ def test_every_entry_point_gets_the_backend_from_the_settings(monkeypatch):
     args = model_weights.estimator_arguments(chosen, 4)
 
     assert args == {"yolo_path": f"{settings.yolo_path} for 4", "detection": "per_view",
-                    "tiled_imgsz": (736, 1280), "nlf_path": settings.nlf_path,
+                    "tiled_imgsz": (736, 1280), "trigger": "every_frame",
+                    "nlf_path": settings.nlf_path,
                     "cano_path": settings.cano_path, "indices": settings.nlf_indices,
                     "conf": settings.yolo_conf, "imgsz": settings.yolo_imgsz,
                     "device": settings.device, "backend": "tensorrt",
@@ -113,6 +114,7 @@ def _tensorrt_estimator(intrinsics, detections):
     estimator._locked_boxes_xyxy = [None] * cameras
     estimator._lock_missing_count = [0] * cameras
     estimator.backend, estimator.engine = "tensorrt", _StubEngine()
+    estimator._start_tracking("every_frame")
     estimator.layout = None    # per-view detection
     estimator._K64 = np.stack(intrinsics)
     estimator.Kt = torch.from_numpy(estimator._K64).float()
@@ -222,7 +224,7 @@ def test_the_backends_give_the_same_landmarks_and_joint_angles_on_the_sample(nlf
         chosen.nlf_backend, chosen.nlf_engine_path = backend, str(engine_path)
         front_end, views = NLFFrontEnd(chosen, calibration, image_size=(W, H)), []
 
-        def recorded(frame_set):
+        def recorded(frame_set, front_end=front_end, views=views):
             views.append(front_end(frame_set))
             return views[-1]
 

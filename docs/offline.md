@@ -34,8 +34,8 @@ Each directory holds:
 | `markers.csv`      | the fused 3D landmarks per frame, in metres, world frame |
 
 Alongside them, `run_info.json` records the full configuration (cameras,
-subject, NLF backend, detection mode, IK type and solver settings, filter, frame
-counts, model root frame),
+subject, NLF backend, detection mode and trigger, IK type and solver settings,
+filter, frame counts, model root frame),
 which the evaluation tools read. Only the discriminating knobs go in the
 directory name; everything else is recorded there. Columns, units and frames are
 detailed in [outputs.md](outputs.md).
