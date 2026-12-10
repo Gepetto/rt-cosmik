@@ -24,7 +24,8 @@ from rtcosmik.pipeline.frame_pipeline import Calibration, FramePipeline, FrameSt
 from rtcosmik.camera.cam_utils import (
     anchor_first, load_camera_parameters, load_world_transformation, select_live_cameras)
 from rtcosmik.camera.camera import Camera
-from rtcosmik.utils.mp_utils import create_camera_shared_ressources
+from rtcosmik.utils.mp_utils import (create_camera_shared_ressources, start_processes,
+                                     stop_processes, wait_for_stop)
 from rtcosmik.utils.VideoReader import OfflineVideoSource
 from rtcosmik.saver.csv_saver import CSVSaver, frame_rows, status_header
 from rtcosmik.saver.hotkeys import TerminalHotkeys
@@ -163,10 +164,6 @@ def main(args):
         # calibrated model and the results already are.
         processes = camera_processes + [pipeline]
 
-        # Start processes
-        for p in processes:
-            p.start()
-
         # The hotkey listener lives here, in the parent: children are started
         # with 'spawn' and get /dev/null for stdin, and reading the terminal is
         # what works over SSH where pynput's X hook does not.
@@ -177,19 +174,15 @@ def main(args):
         hotkeys = TerminalHotkeys(
             {"s": lambda: _set_recording(True),
              "q": lambda: _set_recording(False)}, logger=LOGGER)
-        with hotkeys:
-            if hotkeys.active:
-                LOGGER.info("[KEY] press 's' to start recording, 'q' to stop, "
-                            "Ctrl-C to quit")
-            try:
-                while True:
-                    time.sleep(0.1)
-            except KeyboardInterrupt:
-                stop_event.set()
-                # Stop processes
-                for process in processes:
-                    process.stop() if hasattr(process, 'stop') else None
-                    process.join(timeout=2)
+        try:
+            start_processes(processes)
+            with hotkeys:
+                if hotkeys.active:
+                    LOGGER.info("[KEY] press 's' to start recording, 'q' to stop, "
+                                "Ctrl-C to quit")
+                wait_for_stop(processes, stop_event, LOGGER)
+        finally:
+            stop_processes(processes, stop_event, camera_barrier, logger=LOGGER)
     
     else: # offline mode
 

@@ -136,8 +136,11 @@ class FFmpegSource:
                         exist_ok=True)
 
         self._partial, self._got, self._paced, self.ended = None, 0, False, False
+        # A session of its own: Ctrl-C in the terminal is not for ffmpeg, but
+        # for the session to stop, which then stops ffmpeg (release()).
         self._proc = subprocess.Popen(self.command(), stdout=subprocess.PIPE,
-                                      stderr=subprocess.DEVNULL, bufsize=0)
+                                      stderr=subprocess.DEVNULL, bufsize=0,
+                                      start_new_session=True)
         if self.is_device:
             self._newest = _NewestFrame(self._proc.stdout, self._frame_bytes, self.fps)
         self.logger.info("[CAP] %s %s%s", "device" if self.is_device else "replay",
@@ -147,7 +150,9 @@ class FFmpegSource:
 
     def command(self):
         """The ffmpeg invocation, as a list. Exposed so it can be asserted on."""
-        cmd = ["ffmpeg", "-hide_banner", "-loglevel", "error"]
+        # -nostdin: ffmpeg otherwise reads the terminal it inherits, and quits
+        # on a 'q' typed there -- the key that stops recording (run_pipeline.py).
+        cmd = ["ffmpeg", "-hide_banner", "-loglevel", "error", "-nostdin"]
         if self.is_device:
             # Low-latency flags belong on a live device only. On a file they make
             # ffmpeg start decoding mid-GOP, so the first frames come out
@@ -177,9 +182,19 @@ class FFmpegSource:
             return
         try:
             self._proc.terminate()
+            if self._newest is None:
+                # ffmpeg is ahead of its reader, blocked writing to the full
+                # pipe, where SIGTERM does not reach it: read what it writes
+                # until it ends. A device's reader does so already.
+                deadline = time.perf_counter() + 2
+                while (select.select([self._proc.stdout], [], [],
+                                     max(deadline - time.perf_counter(), 0))[0]
+                       and self._proc.stdout.read(self._frame_bytes)):
+                    pass
             self._proc.wait(timeout=2)
         except Exception:
             self._proc.kill()
+            self._proc.wait()
         finally:
             self._proc = None
             if self._newest is not None:

@@ -8,7 +8,6 @@ if str(SRC_ROOT) not in sys.path:
 
 import argparse
 
-import time
 from pathlib import Path
 
 import cv2
@@ -19,7 +18,8 @@ from rtcosmik.config_loader import settings
 from rtcosmik.camera.cam_utils import (
     load_camera_parameters, select_live_cameras)
 from rtcosmik.camera.camera import Camera
-from rtcosmik.utils.mp_utils import create_camera_shared_ressources
+from rtcosmik.utils.mp_utils import (create_camera_shared_ressources, start_processes,
+                                     stop_processes, wait_for_stop)
 from rtcosmik.utils.VideoReader import OfflineVideoSource
 from rtcosmik.utils.dataset import TRIAL_CLI_EPILOG, add_trial_arguments, resolve_trial
 from rtcosmik.model_weights import resolve_detector_engine
@@ -94,19 +94,11 @@ def main(args):
 
         processes = camera_processes + [display]
 
-        # Start processes
-        for p in processes:
-            p.start()
-
         try:
-            while True:
-                time.sleep(0.1)
-        except KeyboardInterrupt:
-            stop_event.set()
-            # Stop processes
-            for process in processes:
-                process.stop() if hasattr(process, 'stop') else None
-                process.join(timeout=2)
+            start_processes(processes)
+            wait_for_stop(processes, stop_event)
+        finally:
+            stop_processes(processes, stop_event, camera_barrier)
 
     else: # offline mode
         paths = video_paths

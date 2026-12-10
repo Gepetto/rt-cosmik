@@ -1,9 +1,11 @@
 """Camera processes: one per camera, publishing its latest image in shared memory."""
+import threading
 import time
 
 import cv2
 
 from rtcosmik.camera.sources import NO_FRAME_TIMEOUT, FFmpegSource
+from rtcosmik.utils.mp_utils import StopRequest, abort_barrier
 import numpy as np
 from datetime import datetime
 import multiprocessing as mp
@@ -123,34 +125,37 @@ class Camera(Process):
             raise ValueError("Timestamp buffer must be exactly 26 characters")
 
     def run(self):
-        """Open the source, then publish images until ``stop_event`` is set."""
+        """Open the source, then publish images until the session stops
+        (:class:`~rtcosmik.utils.mp_utils.StopRequest`)."""
+        should_stop = StopRequest(self.stop_event)
         # ffmpeg rather than cv2.VideoCapture: it honours the low-latency flags
         # OpenCV ignores, and it can copy the camera's own stream to disk with no
         # re-encode. The same class replays a recording as a fake camera, which
         # is how the online path is tested without a rig.
         source = self.source if self.source is not None else f"/dev/video{self.cam_id}"
-        cap = FFmpegSource(
-            source,
-            width=self.frame_shape[1], height=self.frame_shape[0],
-            fps=self.cam_fps, input_format=("mjpeg" if self.cam_fourcc == "MJPG"
-                                            else "yuyv422"),
-            realtime=self.realtime, record_path=self.record_path,
-            logger=self.logger).open()
-        if not cap.isOpened():
-            raise Exception(f"Camera {self.cam_id} could not be opened ({source}).")
-
-        # reshape shared buffer once
-        arr          = np.frombuffer(self.shared_buffer, dtype=np.uint8)
-        frame_buffer = arr.reshape(self.frame_shape)
-
-        # let everyone get to this point
-        self.logger.info(f"[INFO] Camera {self.cam_id} is ready to acquire images ...")
-        self.barrier.wait()
-
-        held = None
-        online = True
+        cap = None
         try:
-            while not self.stop_event.is_set():
+            cap = FFmpegSource(
+                source,
+                width=self.frame_shape[1], height=self.frame_shape[0],
+                fps=self.cam_fps, input_format=("mjpeg" if self.cam_fourcc == "MJPG"
+                                                else "yuyv422"),
+                realtime=self.realtime, record_path=self.record_path,
+                logger=self.logger).open()
+            if not cap.isOpened():
+                raise Exception(f"Camera {self.cam_id} could not be opened ({source}).")
+
+            # reshape shared buffer once
+            arr          = np.frombuffer(self.shared_buffer, dtype=np.uint8)
+            frame_buffer = arr.reshape(self.frame_shape)
+
+            # let everyone get to this point
+            self.logger.info(f"[INFO] Camera {self.cam_id} is ready to acquire images ...")
+            self.barrier.wait()
+
+            held = None
+            online = True
+            while not should_stop():
                 # --- 1) all processes synchronize before grabbing next frame
                 self.barrier.wait()
 
@@ -163,15 +168,24 @@ class Camera(Process):
                            or self.calibrated_event.is_set())
 
                 # --- 2) tell the driver to queue the next frame. Waiting
-                # without limit only for the first: the rig is starting.
-                # Offline, only once the source sends again.
+                # without limit only for the first: the rig is starting -- in
+                # slices, to stop meanwhile if asked. Offline, only once the
+                # source sends again.
                 if advance and cap is not None:
                     if held is None:
-                        grabbed = cap.grab()
+                        grabbed = cap.grab(timeout=NO_FRAME_TIMEOUT)
+                        while not (grabbed or cap.ended or should_stop()):
+                            grabbed = cap.grab(timeout=NO_FRAME_TIMEOUT)
+                        if not grabbed and should_stop():
+                            break
                     elif online or cap.ready():
                         grabbed = cap.grab(timeout=NO_FRAME_TIMEOUT)
                     else:
                         grabbed = False
+                elif cap is None:
+                    # The source ended: keep the others company at the
+                    # barrier, without spinning.
+                    time.sleep(0.5 / max(self.cam_fps, 1))
 
                 # --- 3) wait here until everyone has grabbed
                 self.barrier.wait()
@@ -222,7 +236,15 @@ class Camera(Process):
                     self.timestamp_buffer[:26] = now_str.ljust(26, "\0").encode("utf-8")
                     self.frame_counter.value += 1
 
+        except threading.BrokenBarrierError:
+            # Broken to stop the session (stop_processes), or by another
+            # camera on its way out.
+            if not should_stop():
+                self.logger.warning("[CAP] camera %d: another camera stopped; stopping",
+                                    self.cam_id)
         finally:
+            # Whatever ends this camera, the others must not wait for it.
+            abort_barrier(self.barrier)
             if cap is not None:
                 cap.release()
             self.logger.info(f"[INFO] Camera process for camera {self.cam_id} terminated...")
@@ -254,13 +276,15 @@ class DisplayConsumer(Process):
         self.frame_counters = frame_counters
         
     def run(self):
-        """Display the newest images until ``stop_event`` is set."""
+        """Display the newest images until the session stops
+        (:class:`~rtcosmik.utils.mp_utils.StopRequest`)."""
+        should_stop = StopRequest(self.stop_event)
         
         # Optimization 1: Create a single window for all cameras
         combined_window = "Multi-Camera View"
         
         try: 
-            while not self.stop_event.is_set():
+            while not should_stop():
                 frames = []
                 new_counters = []
                 for i, (lock, buffer, cam_ts, frame_counter) in enumerate(zip(self.camera_locks, self.camera_buffers, self.timestamp_buffers, self.frame_counters)):

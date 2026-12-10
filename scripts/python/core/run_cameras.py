@@ -5,11 +5,11 @@ SRC_ROOT = Path(__file__).resolve().parents[3] / "src"
 if str(SRC_ROOT) not in sys.path:
     sys.path.insert(0, str(SRC_ROOT))
 
-import time
 from rtcosmik.config_loader import settings
 from rtcosmik.camera.cam_utils import list_cameras
 from rtcosmik.camera.camera import Camera, DisplayConsumer
-from rtcosmik.utils.mp_utils import create_camera_shared_ressources
+from rtcosmik.utils.mp_utils import (create_camera_shared_ressources, start_processes,
+                                     stop_processes, wait_for_stop)
 
 def main():
     cameras = list_cameras()
@@ -45,19 +45,11 @@ def main():
 
     processes = camera_processes   + [display]
 
-    # Start processes
-    for p in processes:
-        p.start()
-
     try:
-        while True:
-            time.sleep(0.1)
-    except KeyboardInterrupt:
-        stop_event.set()
-        # Stop processes
-        for process in processes:
-            process.stop() if hasattr(process, 'stop') else None
-            process.join(timeout=2)
+        start_processes(processes)
+        wait_for_stop(processes, stop_event)
+    finally:
+        stop_processes(processes, stop_event, camera_barrier)
 
 if __name__ == "__main__":
     main()

@@ -13,6 +13,7 @@ from rtcosmik.saver.recorder import Recorder
 from rtcosmik.viewer.async_display import AsyncDisplay
 from rtcosmik.viewer.viewer import Viewer
 from rtcosmik.camera.cam_utils import load_camera_parameters,load_world_transformation
+from rtcosmik.utils.mp_utils import StopRequest
 
 import logging
 
@@ -145,7 +146,9 @@ class PipelineProcess(Process):
                 np.median(steps), np.percentile(steps, 95), steps.max(), kept)
 
     def run(self):
-        """Process frames until ``stop_event`` is set, then log the timing summary."""
+        """Process frames until the session stops
+        (:class:`~rtcosmik.utils.mp_utils.StopRequest`), then log the timing
+        summary."""
         # Front end, fusion, world transform, filter and IK (docs/adr/0005).
         # Built here, in the child process, never pickled.
         calibration = Calibration(intrinsics=self.mtxs, projections=self.projections,
@@ -156,6 +159,9 @@ class PipelineProcess(Process):
                                   image_size=(self.frame_shape[1], self.frame_shape[0])),
             logger=self.logger)
         self.solver = pipeline.solver
+        # Only now is there anything to finish before ending: until here, a
+        # stop ends the loading at once.
+        should_stop = StopRequest(self.stop_event)
 
         # Recording and display both live here now, with the data. The display
         # is a thread that drops frames when it falls behind, so a slow viewer
@@ -181,7 +187,7 @@ class PipelineProcess(Process):
         offline_before = ()
 
         try:
-            while not self.stop_event.is_set():
+            while not should_stop():
                     t_loop0 = time.perf_counter()
                     # One entry per camera: None, NaN when it has no new frame.
                     frames = [None] * self.num_cameras

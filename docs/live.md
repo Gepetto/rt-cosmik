@@ -82,6 +82,21 @@ With fewer cameras, the joint angles change little but the position of the body
 does, unless two of the remaining cameras face each other (see
 [Accuracy](accuracy.md#deployment-guidelines)).
 
+## Stopping a session
+
+**Ctrl-C** stops a session; so does SIGTERM (`docker stop`, `timeout`). Every
+process then ends by itself, usually within a second or two: the cameras
+release their devices and finish their videos, the pipeline writes the rest of
+its CSV, and the viewer's server closes. A pipeline still loading its models
+ends at once. A process still running 10 s later is killed, and the log names
+it; a second Ctrl-C meanwhile is ignored. Only a process that had to be killed
+can leave something behind: if it was the pipeline, the viewer's meshcat
+server.
+
+A session also stops when one of its processes ends: a camera that cannot be
+opened, or the pipeline failing. The log names the process and its exit code.
+If the script itself is killed, its processes notice and stop.
+
 ## Testing it without a rig
 
 Recordings can be replayed through the *live* path — the same camera processes,

@@ -64,3 +64,57 @@ def test_a_replay_whose_frame_rate_cannot_be_read_is_refused(tmp_path):
     bogus.write_text("not a video")
     with pytest.raises(RuntimeError, match="frame rate"):
         FFmpegSource(bogus, width=W, height=H, realtime=True).open()
+
+
+TYPES_Q = """
+import sys, time
+from rtcosmik.camera.sources import FFmpegSource
+source = FFmpegSource(sys.argv[1], width=%d, height=%d, realtime=True).open()
+frames = 0
+t0 = time.perf_counter()
+while time.perf_counter() - t0 < 2.0 and source.read()[0]:
+    frames += 1
+print(frames, flush=True)
+""" % (W, H)
+
+
+def test_typing_q_in_the_terminal_does_not_stop_the_source(clip):
+    # 'q' stops recording in a live session (run_pipeline.py). ffmpeg reads the
+    # terminal it inherits, where 'q' would quit it too.
+    import os
+    import pty
+    import sys
+    terminal, its_end = pty.openpty()
+    reader = subprocess.Popen(
+        [sys.executable, "-c", TYPES_Q, str(clip)], stdin=its_end,
+        stdout=subprocess.PIPE, text=True,
+        env={**os.environ, "PYTHONPATH": os.pathsep.join(sys.path)})
+    os.close(its_end)
+    time.sleep(0.7)
+    os.write(terminal, b"q")
+
+    frames = int(reader.communicate(timeout=10)[0])
+    os.close(terminal)
+
+    assert frames >= FPS * 2 - 10            # read for the whole 2 s
+
+
+def test_releasing_a_replay_ends_ffmpeg_and_its_recording(clip, tmp_path):
+    # ffmpeg runs ahead of the replay's reader, and blocks writing to the full
+    # pipe, where SIGTERM does not reach it. It used to be killed 2 s later,
+    # before writing its recording's index.
+    recording = tmp_path / "copy.mkv"
+    source = FFmpegSource(str(clip), width=W, height=H, realtime=True,
+                          record_path=str(recording)).open()
+    for _ in range(10):
+        assert source.read()[0]
+    time.sleep(0.5)
+
+    t0 = time.perf_counter()
+    source.release()
+
+    assert time.perf_counter() - t0 < 1
+    duration = subprocess.run(
+        ["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0",
+         str(recording)], capture_output=True, text=True).stdout.strip()
+    assert duration not in ("", "N/A") and float(duration) > 0

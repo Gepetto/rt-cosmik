@@ -40,6 +40,7 @@ to none.
 """
 
 from rtcosmik.model_weights import resolve_detector_engine
+from rtcosmik.utils.mp_utils import StopRequest
 
 
 def set_inference_precision():
@@ -635,8 +636,8 @@ class DisplayConsumerNLF(Process):
 
 
     def run(self):
-        """Estimate and display until ``stop_event`` is set."""
-
+        """Estimate and display until the session stops
+        (:class:`~rtcosmik.utils.mp_utils.StopRequest`)."""
         est = NLFEstimator(
             yolo_path=self.yolo_path,
             nlf_path=self.nlf_path,
@@ -648,6 +649,9 @@ class DisplayConsumerNLF(Process):
             imgsz=self.yolo_imgsz,
             device=self.device,
         )
+        # Only now is there anything to finish before ending (see
+        # PipelineProcess.run).
+        should_stop = StopRequest(self.stop_event)
 
         if self.with_triangul:
             
@@ -679,7 +683,7 @@ class DisplayConsumerNLF(Process):
             left_arm_medial_ids  = [self.marker_names.index("LMELB"), self.marker_names.index("LMWRI")]
 
             try: 
-                while not self.stop_event.is_set():
+                while not should_stop():
                     frames = []
                     new_counters = []
                     for i, (lock, buffer, cam_ts, frame_counter) in enumerate(zip(self.camera_locks, self.camera_buffers, self.timestamp_buffers, self.frame_counters)):
@@ -746,7 +750,7 @@ class DisplayConsumerNLF(Process):
             cv2.namedWindow("Visualization", cv2.WINDOW_NORMAL)
 
             try: 
-                while not self.stop_event.is_set():
+                while not should_stop():
                     frames = []
                     new_counters = []
                     for i, (lock, buffer, cam_ts, frame_counter) in enumerate(zip(self.camera_locks, self.camera_buffers, self.timestamp_buffers, self.frame_counters)):
