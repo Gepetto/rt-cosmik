@@ -101,8 +101,6 @@ class RTCosmikMarkerBridge(Node):
         self._projections = None
         self._world_r1_cam = np.eye(3, dtype=float)
         self._world_t1_cam = np.zeros(3, dtype=float)
-        self._max_frame_skew_s = 0.050
-        self._last_skew_warn_t = 0.0
         self._has_freeflyer_model = False
         self._last_invalid_warn_t = 0.0
         self._ff_rotation_correction = pin.utils.rotate('x', np.pi / 2.0)
@@ -338,17 +336,12 @@ class RTCosmikMarkerBridge(Node):
         self._replay_sources = sources
         self._mtxs, self._dists, self._projections, _, _ = load_camera_parameters(
             cam_calib_path, camera_ids=cam_ids)
-        try:
-            self._world_r1_cam, self._world_t1_cam = load_world_transformation(
-                cam_calib_path, ref_camera=cam_ids[0])
-            self._world_r1_cam = np.asarray(self._world_r1_cam, dtype=float).reshape(3, 3)
-            self._world_t1_cam = np.asarray(self._world_t1_cam, dtype=float).reshape(3)
-        except Exception as exc:
-            self.get_logger().warning(
-                f'Could not load world transform, falling back to identity: {exc}'
-            )
-            self._world_r1_cam = np.eye(3, dtype=float)
-            self._world_t1_cam = np.zeros(3, dtype=float)
+        # As run_pipeline.py: a calibration without a world pose for the
+        # reference camera puts positions in that camera's frame (the toolbox
+        # warns); a pose file that cannot be read stops the node at startup.
+        world_r, world_t = load_world_transformation(cam_calib_path, ref_camera=cam_ids[0])
+        self._world_r1_cam = np.asarray(world_r, dtype=float).reshape(3, 3)
+        self._world_t1_cam = np.asarray(world_t, dtype=float).reshape(3)
 
         if self._replay_every_frame:
             # The processing loop reads the recordings itself: no camera process.
@@ -415,29 +408,6 @@ class RTCosmikMarkerBridge(Node):
             if self.stop_event is not None:
                 self.stop_event.set()
             raise RuntimeError(f'Camera process failure detected: {dead}')
-
-    def _timestamps_are_coherent(self, timestamps):
-        parsed = []
-        for ts in timestamps:
-            try:
-                parsed.append(datetime.strptime(ts, "%Y-%m-%d %H:%M:%S.%f"))
-            except Exception:
-                return True
-
-        if len(parsed) < 2:
-            return True
-
-        skew_s = (max(parsed) - min(parsed)).total_seconds()
-        if skew_s <= self._max_frame_skew_s:
-            return True
-
-        now_t = time.monotonic()
-        if now_t - self._last_skew_warn_t > 1.0:
-            self._last_skew_warn_t = now_t
-            self.get_logger().warning(
-                f'Skipping desynchronized camera bundle (skew={skew_s*1000.0:.1f} ms).'
-            )
-        return False
 
     def _build_bundle_stamp(self, timestamps):
         parsed = []
