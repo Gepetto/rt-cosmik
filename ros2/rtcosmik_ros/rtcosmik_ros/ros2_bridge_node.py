@@ -192,7 +192,8 @@ class RTCosmikMarkerBridge(Node):
             },
             {
                 'name': 'middle_thorax_capsule2',
-                'segment_name': 'middle_thorax',
+                # A second capsule on the thorax, for its shape: its own pose topic.
+                'segment_name': 'middle_thorax_2',
                 'start_frame': 'middle_thorax',
                 'end_frame': None,
                 'radius': 0.14,

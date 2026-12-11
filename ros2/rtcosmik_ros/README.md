@@ -82,6 +82,7 @@ the calibrated ids. This is RT-COSMIK's own selection
 | `/rtcosmik/markers` | `MarkerArray` | estimated markers |
 | `/rtcosmik/collision_poses` | `PoseArray` | collision capsule poses |
 | `/rtcosmik/collision_markers` | `MarkerArray` | the same, drawable |
+| `/rtcosmik/collision_pose/<segment>` | `Pose` | one capsule's pose; segments `right_upperarm`, `right_lowerarm`, `right_hand`, `left_upperarm`, `left_lowerarm`, `left_hand`, `middle_thorax`, `middle_thorax_2` (the thorax's second capsule), `head` |
 
 The node also writes a scaled URDF for the calibrated subject and hands it to
 `robot_state_publisher`, so RViz shows a body the right size rather than the

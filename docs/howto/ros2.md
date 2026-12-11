@@ -36,6 +36,7 @@ once the model is calibrated on the person in front of the cameras.
 | `/rtcosmik/markers` | `MarkerArray` | The fused landmarks |
 | `/rtcosmik/collision_poses` | `PoseArray` | Poses of the body's collision capsules |
 | `/rtcosmik/collision_markers` | `MarkerArray` | The same capsules, drawable |
+| `/rtcosmik/collision_pose/<segment>` | `Pose` | One capsule's pose, for `right_upperarm`, `right_lowerarm`, `right_hand`, `left_upperarm`, `left_lowerarm`, `left_hand`, `middle_thorax`, `middle_thorax_2` (a second capsule for the thorax's shape) and `head` |
 
 The node also writes a URDF of the model scaled to the person and hands it to
 `robot_state_publisher`, so RViz shows a body of the right size.

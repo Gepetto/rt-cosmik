@@ -63,7 +63,12 @@
      "node": "/rtcosmik_bridge",
      "reliability": "RELIABLE",
      "durability": "VOLATILE"
-    },
+    }
+   ]
+  },
+  "/rtcosmik/collision_pose/middle_thorax_2": {
+   "type": "geometry_msgs/msg/Pose",
+   "publishers": [
     {
      "node": "/rtcosmik_bridge",
      "reliability": "RELIABLE",
