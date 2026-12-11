@@ -70,6 +70,7 @@ def _settings(folder, save_dir):
 
 def _env(settings):
     return {**os.environ, "ROS_DOMAIN_ID": str(random.randint(20, 200)),
+            "ROS_HOME": str(Path(settings).parent / "ros_home"),
             "RTCOSMIK_SETTINGS_PATH": str(settings), "RTCOSMIK_CAM_CALIB_PATH": str(CAM_PARAMS),
             "PYTHONPATH": f"{REPO / 'src'}:{os.environ.get('PYTHONPATH', '')}"}
 

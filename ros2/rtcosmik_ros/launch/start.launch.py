@@ -7,6 +7,8 @@ from launch_ros.actions import Node
 from launch_ros.parameter_descriptions import ParameterValue
 from launch_ros.substitutions import FindPackageShare
 
+from rtcosmik_ros.runtime_paths import default_scaled_urdf_path
+
 INIT_DONE_TOKEN = 'RTCOSMIK_INIT_DONE'
 
 
@@ -15,11 +17,9 @@ def generate_launch_description():
     cam_calib_path = LaunchConfiguration('cam_calib_path')
     replay_dir = LaunchConfiguration('replay_dir')
     robot_description_topic = LaunchConfiguration('robot_description_topic')
-    scaled_urdf_output_path = PathJoinSubstitution([
-        FindPackageShare('rtcosmik_ros'),
-        'urdf',
-        'human_scaled.urdf',
-    ])
+    # Written by the bridge once the model is calibrated, read then by
+    # robot_state_publisher: under ROS's home, not in the installed package.
+    scaled_urdf_output_path = str(default_scaled_urdf_path())
 
     bridge_node = Node(
         package='rtcosmik_ros',
@@ -29,7 +29,7 @@ def generate_launch_description():
         additional_env={
             'RTCOSMIK_CAM_CALIB_PATH': cam_calib_path,
         },
-        parameters=[{'replay_dir': replay_dir}],
+        parameters=[{'replay_dir': replay_dir, 'scaled_urdf_path': scaled_urdf_output_path}],
     )
 
     robot_state_publisher_node = Node(

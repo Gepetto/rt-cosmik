@@ -82,6 +82,7 @@ def replay(tmp_path_factory):
     settings.write_text(SETTINGS.format(settings=str(REPO / "settings.py")))
     domain = random.randint(20, 200)
     env = {**os.environ, "ROS_DOMAIN_ID": str(domain), "RTCOSMIK_SETTINGS_PATH": str(settings),
+           "ROS_HOME": str(root / "ros_home"),
            "PYTHONPATH": f"{REPO / 'src'}:{os.environ.get('PYTHONPATH', '')}"}
     log = root / "launch.log"
     with open(log, "w") as out:

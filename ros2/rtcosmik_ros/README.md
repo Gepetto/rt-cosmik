@@ -49,6 +49,11 @@ solver construction.
 Everything else is configuration and lives in RT-COSMIK's `settings.py` --
 cameras, backend, solver profile, recording. Only paths are arguments here.
 
+Once the model is calibrated, the bridge writes it, scaled to the person, to
+`$ROS_HOME/rtcosmik_ros/human_scaled.urdf` (`~/.ros/...` by default), and
+robot_state_publisher publishes it on `robot_description_topic`. Nothing is
+written into the installed package or a source tree.
+
 ## Cameras
 
 The node opens the cameras of `settings.cameras`, which are calibrated camera
