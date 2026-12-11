@@ -26,7 +26,10 @@ view still sees the person, and while NLF still sees the person in it: a box
 that NLF's uncertainty says holds nobody, held or not, is dropped, and its view
 reported as not seeing the person. A frame whose every view is held is reported
 as lost: the person may have left every view, and the held boxes would show
-only background.
+only background. When part of the person is hidden, say their legs behind a
+bench, the detector boxes only what it sees; NLF is then given the box of their
+whole body instead, from their keypoints in the previous frame: given only the
+visible part, it estimates the whole body much worse.
 [NLF](https://github.com/isarandi/nlf) (Neural Localizer Fields) then regresses,
 for each view, the 3D position of 43 landmarks: points of the SMPL-X body
 template placed where anatomical markers sit, on the pelvis,

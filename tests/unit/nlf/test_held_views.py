@@ -69,11 +69,13 @@ def test_the_estimator_publishes_which_views_were_held():
                        [_detection(NEARBY), _detection()]])
     estimator.yolo = SimpleNamespace(predict=lambda frames, **kwargs: next(detections))
     estimator.imgsz, estimator.conf, estimator.Kt, estimator.weights = 640, 0.2, None, None
+    estimator.W, estimator.H = 1280, 720
     estimator.preprocess_batch = lambda frames: None
     estimator._start_tracking("every_frame")
     estimator.layout = None    # per-view detection
     estimator.backend = "torchscript"
     estimator.nlf0 = SimpleNamespace(estimate_poses_batched=lambda imgs, boxes, **kwargs: {
+        "poses2d": [torch.tensor([[[150.0, 120.0], [250.0, 380.0]]] * len(box)) for box in boxes],
         "uncertainties": [torch.full((len(box), 2), 0.03) for box in boxes]})  # a person
 
     estimator.estimate_from_frames([None, None])

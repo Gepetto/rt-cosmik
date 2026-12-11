@@ -73,6 +73,21 @@ LOST_UNCERTAINTY = 0.3
 #: the width factor is 1.054 to 1.079 and the height factor 1.025 to 1.047.
 KEYPOINT_BOX = (1.063, 1.031, 0.004, -0.004)
 
+#: On a frame the detector runs, NLF crops the union of a view's detector box
+#: and its box from the previous frame's keypoints (:data:`KEYPOINT_BOX`) when
+#: that union is over this times the detector box's area: the person extends
+#: past the detector box, part of them hidden, and NLF does much better with
+#: their whole extent. Measured on COMFI against motion capture: with nobody
+#: hidden the ratio is 1.02-1.03 (95th percentile 1.06-1.09, never over 1.3 in
+#: 17628 views); with the lower body hidden, 2.5 (60 %) to 6.3 (80 %); every view
+#: 60 % hidden, joint angles 11.8 deg with the union against 19.2 with the
+#: detector box.
+HIDDEN_EXTENT = 1.3
+
+#: ... unless the two boxes overlap on less than this fraction of the detector
+#: box: they are then not of the same person, and NLF crops the detector box.
+SAME_PERSON_OVERLAP = 0.5
+
 
 def set_inference_precision():
     """Set the numeric precision NLF runs at, for the whole calling process.
@@ -188,7 +203,9 @@ class NLFEstimator:
 
     Whatever the trigger, a view is lost when its median NLF uncertainty is
     above :data:`LOST_UNCERTAINTY`: its box holds nobody, and its output is
-    dropped, as for a view without a box.
+    dropped, as for a view without a box. And on a frame the detector runs, a
+    view whose person extends past the detector box, part of them hidden, is
+    cropped with their whole extent (:data:`HIDDEN_EXTENT`).
 
     Args:
         yolo_path: detector weights: a TensorRT engine built for this number of
@@ -435,7 +452,7 @@ class NLFEstimator:
     def _start_tracking(self, trigger):
         """Run the detector on ``trigger`` (see the class), from the next frame."""
         self.trigger = trigger
-        self._next_boxes = None    # each view's (4,) xyxy box for the next frame; None: detect
+        self._next_boxes = None    # per view, a (4,) xyxy box from the last keypoints, or None
 
     def _lost_views(self, uncertainties):
         """The views with an output whose median NLF uncertainty is above
@@ -447,14 +464,16 @@ class NLFEstimator:
         return [i for i, median in zip(seen, medians) if median > LOST_UNCERTAINTY]
 
     def _keypoint_boxes(self, poses2d):
-        """Each view's (4,) xyxy box for the next frame from this frame's 2D
-        keypoints and :data:`KEYPOINT_BOX`; None when a view has nobody or its
-        box is not usable (not finite, under 16 pixels, or less than a quarter of
-        it inside the image): the next frame then runs the detector.
+        """Each view's (4,) xyxy box from this frame's 2D keypoints and
+        :data:`KEYPOINT_BOX`, for the next frame; None for a view with nobody or
+        whose box is not usable (not finite, under 16 pixels, or less than a
+        quarter of it inside the image).
         """
-        if any(len(p) == 0 for p in poses2d):
-            return None
-        points = torch.stack([p[0] for p in poses2d]).to(self.device, self.geom_dtype)  # (C, J, 2)
+        boxes = [None] * len(poses2d)
+        seen = [i for i, p in enumerate(poses2d) if len(p)]
+        if not seen:
+            return boxes
+        points = torch.stack([poses2d[i][0] for i in seen]).to(self.device, self.geom_dtype)
         lo, hi = points.amin(1), points.amax(1)
         size = hi - lo
         relation = size.new_tensor(KEYPOINT_BOX)
@@ -467,9 +486,40 @@ class NLFEstimator:
         inside = (clipped[:, 2] - clipped[:, 0]) * (clipped[:, 3] - clipped[:, 1])
         usable = (torch.isfinite(box).all(1) & (clipped[:, 2] - clipped[:, 0] >= 16)
                   & (clipped[:, 3] - clipped[:, 1] >= 16) & (inside >= 0.25 * area))
-        if not bool(usable.all()):
-            return None
-        return list(clipped)
+        for k, ok in enumerate(usable.tolist()):
+            if ok:
+                boxes[seen[k]] = clipped[k]
+        return boxes
+
+    def _crop_boxes(self, boxes, keypoint_boxes):
+        """The (1, 4) xywh box NLF crops in each view on a frame the detector
+        ran: the view's detector box, or its union with the view's box from the
+        previous frame's keypoints when the person extends past the detector box
+        (:data:`HIDDEN_EXTENT`) and the two boxes are of the same person
+        (:data:`SAME_PERSON_OVERLAP`).
+        """
+        if keypoint_boxes is None:
+            return boxes
+        views = [i for i, (box, kp) in enumerate(zip(boxes, keypoint_boxes))
+                 if len(box) and kp is not None]
+        if not views:
+            return boxes
+        # All the views at once: a few GPU operations instead of a few per view.
+        detected = torch.cat([boxes[i][:, :4] for i in views])                    # (V, 4) xywh
+        det = torch.cat((detected[:, :2], detected[:, :2] + detected[:, 2:]), 1)   # xyxy
+        kp = torch.stack([keypoint_boxes[i] for i in views]).to(det)
+        overlap = (torch.minimum(det[:, 2:], kp[:, 2:])
+                   - torch.maximum(det[:, :2], kp[:, :2])).clamp(min=0).prod(1)
+        union = torch.cat((torch.minimum(det[:, :2], kp[:, :2]), torch.maximum(det[:, 2:], kp[:, 2:])), 1)
+        area = detected[:, 2:].prod(1)
+        widen = ((overlap >= SAME_PERSON_OVERLAP * area)
+                 & ((union[:, 2:] - union[:, :2]).prod(1) > HIDDEN_EXTENT * area))
+        # A box not widened is the detector's, exactly.
+        chosen = torch.where(widen[:, None], torch.cat((union[:, :2], union[:, 2:] - union[:, :2]), 1), detected)
+        crops = list(boxes)
+        for k, i in enumerate(views):
+            crops[i] = chosen[k:k + 1]
+        return crops
 
     def _select_locked_box_xywh(self, res, cam_idx):
         """
@@ -596,7 +646,8 @@ class NLFEstimator:
         t0 = time.perf_counter()
         imgs = self.preprocess_batch(frames_bgr)   # includes H2D
         t1 = time.perf_counter()
-        tracked = self._next_boxes is not None
+        tracked = (self.trigger == "when_lost" and self._next_boxes is not None
+                   and all(box is not None for box in self._next_boxes))
         if tracked:
             # Between detections: the boxes of the previous frame's keypoints, which
             # become the tracked boxes.
@@ -606,6 +657,7 @@ class NLFEstimator:
                 self._lock_missing_count[i] = 0
                 yres.append(tiling.Detection(tiling.Boxes(xyxy[None], xyxy.new_full((1,), float("nan")))))
             boxes = [self._xyxy_to_xywh(xyxy) for xyxy in self._next_boxes]
+            crops = boxes
             self.held_views = ()
             t2 = time.perf_counter()
         else:
@@ -614,6 +666,7 @@ class NLFEstimator:
             selected = [self._select_locked_box_xywh(y, i) for i, y in enumerate(yres)]
             boxes = [box for box, _ in selected]
             self.held_views = tuple(i for i, (_, held) in enumerate(selected) if held)
+            crops = self._crop_boxes(boxes, self._next_boxes)
         t3 = time.perf_counter()
 
         # NLF, on one box per camera (see the docstring)
@@ -621,18 +674,17 @@ class NLFEstimator:
         whole_image = boxless and torch.tensor([[0.0, 0.0, self.W - 1.0, self.H - 1.0]],
                                                device=self.device, dtype=self.geom_dtype)
         out = self.landmarks(
-            imgs, [whole_image if i in boxless else box for i, box in enumerate(boxes)])
+            imgs, [whole_image if i in boxless else crop for i, crop in enumerate(crops)])
         out = {key: [view[:0] if i in boxless else view for i, view in enumerate(views)]
                for key, views in out.items()}
-        # Lost views dropped, then with "when_lost" the next frame's boxes.
-        # Timed with NLF: they read its output, so wait for it on the GPU.
+        # Lost views dropped, then the boxes of the keypoints for the next
+        # frame. Timed with NLF: they read its output, so wait for it on the GPU.
         lost = self._lost_views(out["uncertainties"])
         if lost:
             out = {key: [view[:0] if i in lost else view for i, view in enumerate(views)]
                    for key, views in out.items()}
             self.held_views = tuple(i for i in self.held_views if i not in lost)
-        if self.trigger == "when_lost":
-            self._next_boxes = self._keypoint_boxes(out["poses2d"])
+        self._next_boxes = self._keypoint_boxes(out["poses2d"])
         t4 = time.perf_counter()
 
         timings = {

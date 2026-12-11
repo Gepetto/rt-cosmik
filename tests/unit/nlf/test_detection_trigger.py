@@ -4,11 +4,12 @@ NLF's keypoints of the previous frame in between.
 
 The keypoint box (the rectangle around NLF's 2D keypoints) is turned into the box
 the detector would give by KEYPOINT_BOX: width and height factors, x and y
-shifts. A view whose NLF uncertainty says its box holds nobody is dropped, and
-the detector runs on the next frame; so does a view without a box, and a
-keypoint box that is unusable. With either trigger, a view whose NLF uncertainty says its
-box holds nobody is dropped. On the GPU, opt-in (RTCOSMIK_GPU_TESTS=1): detecting when lost
-against detecting on every frame on the sample.
+shifts. With "when_lost", the detector runs on the next frame after a view
+without a box or a keypoint box that is unusable. With either trigger, a view
+whose NLF uncertainty says its box holds nobody is dropped, and on a frame the
+detector runs, a person extending past the detector box (part of them hidden)
+is cropped with their whole extent. On the GPU, opt-in (RTCOSMIK_GPU_TESTS=1):
+detecting when lost against detecting on every frame on the sample.
 """
 import copy
 import json
@@ -39,14 +40,20 @@ class _Boxes:
 
 class _Scene:
     """The person, at BOX moved ``motion`` pixels right per frame, in every view but
-    those where they are ``gone(frame, view)``."""
+    those where they are ``gone(frame, view)``; ``hidden(frame, view)`` of their
+    height, from their feet up, is behind something."""
 
-    def __init__(self, motion=0.0, gone=never):
-        self.motion, self.gone, self.frame = motion, gone, 0
+    def __init__(self, motion=0.0, gone=never, hidden=lambda frame, view: 0.0):
+        self.motion, self.gone, self.hidden, self.frame = motion, gone, hidden, 0
 
     def box(self):
         shift = self.motion * self.frame
         return (BOX[0] + shift, BOX[1], BOX[2] + shift, BOX[3])
+
+    def visible(self, view):
+        """The part of the person the detector sees in ``view``."""
+        x1, y1, x2, y2 = self.box()
+        return (x1, y1, x2, y2 - self.hidden(self.frame, view) * (y2 - y1))
 
 
 class _Detector:
@@ -60,7 +67,7 @@ class _Detector:
         f = self.scene.frame
         self.passes.append(f)
         return [SimpleNamespace(boxes=_Boxes([] if self.scene.gone(f, v) or self.missed(f, v)
-                                             else [self.scene.box()]))
+                                             else [self.scene.visible(v)]))
                 for v in range(len(frames))]
 
 
@@ -91,7 +98,8 @@ class _NLF:
                 "uncertainties": [torch.full((len(b), 2), s) for b, s in zip(boxes, sigma)]}
 
 
-def _estimator(trigger="when_lost", motion=0.0, gone=never, missed=never, cameras=2):
+def _estimator(trigger="when_lost", motion=0.0, gone=never, missed=never, hidden=lambda frame, view: 0.0,
+               cameras=2):
     estimator = NLFEstimator.__new__(NLFEstimator)     # no models are loaded
     estimator.device, estimator.geom_dtype, estimator.C = "cpu", torch.float32, cameras
     estimator.W, estimator.H, estimator.imgsz, estimator.conf = W, H, 640, 0.2
@@ -99,7 +107,7 @@ def _estimator(trigger="when_lost", motion=0.0, gone=never, missed=never, camera
     estimator.Kt = estimator.weights = None
     estimator.layout = None
     estimator.preprocess_batch = lambda frames: None
-    estimator.scene = _Scene(motion, gone)
+    estimator.scene = _Scene(motion, gone, hidden)
     estimator.yolo = _Detector(estimator.scene, missed)
     estimator.backend, estimator.nlf0 = "torchscript", _NLF(estimator.scene)
     estimator._start_tracking(trigger)
@@ -107,13 +115,15 @@ def _estimator(trigger="when_lost", motion=0.0, gone=never, missed=never, camera
 
 
 def _run(estimator, frames):
-    """Per frame, the held views and each view's number of poses."""
-    held, poses = [], []
+    """Per frame, the held views and each view's number of poses; the tracked boxes
+    the estimator returns go to ``estimator.tracked``."""
+    held, poses, estimator.tracked = [], [], []
     for frame in range(frames):
         estimator.scene.frame = frame
-        out = estimator.estimate_from_frames([None] * estimator.C)[0]
+        out, _, _, tracked = estimator.estimate_from_frames([None] * estimator.C)
         held.append(estimator.held_views)
         poses.append([len(view) for view in out["poses3d"]])
+        estimator.tracked.append(tracked)
     return held, poses
 
 
@@ -226,6 +236,62 @@ def test_on_every_frame_a_held_box_with_the_person_still_in_it_is_kept():
     estimator = _estimator("every_frame", missed=lambda frame, view: (frame, view) == (1, 1))
     held, poses = _run(estimator, 2)
     assert held[1] == (1,) and poses[1] == [1, 1]
+
+
+HIDE_60 = (BOX[0], BOX[1], BOX[2], BOX[1] + 0.4 * (BOX[3] - BOX[1]))   # what the detector sees of BOX
+
+
+def test_with_nobody_hidden_nlf_crops_the_detector_box():
+    # Walking 10 px right per frame: the box from the previous keypoints lags 10 px,
+    # their union is 5 % larger than the detector box, under HIDDEN_EXTENT.
+    estimator = _estimator("every_frame", motion=10.0)
+    _run(estimator, 3)
+    for frame in range(3):
+        assert _given(estimator, frame, 1) == pytest.approx(_moved(10.0 * frame), abs=1e-3), frame
+
+
+def test_a_person_partly_hidden_is_cropped_with_their_whole_extent():
+    # From frame 1, view 1 sees only the person's upper 40 %: NLF still gets their
+    # whole box, from the previous frame's keypoints; view 0 its detector box.
+    estimator = _estimator("every_frame", hidden=lambda frame, view: 0.6 if view == 1 and frame >= 1 else 0.0)
+    _run(estimator, 3)
+    for frame in (1, 2):
+        assert _given(estimator, frame, 1) == pytest.approx(list(BOX), abs=1e-3), frame
+        assert _given(estimator, frame, 0) == pytest.approx(list(BOX), abs=1e-3), frame
+
+
+def test_the_tracked_box_of_a_partly_hidden_person_stays_the_detectors():
+    estimator = _estimator("every_frame", hidden=lambda frame, view: 0.6 if view == 1 and frame >= 1 else 0.0)
+    _run(estimator, 2)
+    x, y, w, h = estimator.tracked[1][1][0, :4].tolist()
+    assert [x, y, x + w, y + h] == pytest.approx(list(HIDE_60), abs=1e-3)
+    assert estimator._locked_boxes_xyxy[1].tolist() == pytest.approx(list(HIDE_60), abs=1e-3)
+
+
+def test_on_the_first_frame_a_partly_hidden_person_is_cropped_as_detected():
+    # No keypoints yet.
+    estimator = _estimator("every_frame", hidden=lambda frame, view: 0.6 if view == 1 else 0.0)
+    _run(estimator, 1)
+    assert _given(estimator, 0, 1) == pytest.approx(list(HIDE_60), abs=1e-3)
+
+
+def test_a_detector_box_mostly_off_the_keypoints_is_cropped_alone():
+    # 150 px right in one frame: the detector box overlaps the previous keypoint box
+    # on a quarter of itself, too little for the same person; their union, 1.75
+    # times the detector box, is not used.
+    estimator = _estimator("every_frame", motion=150.0)
+    _run(estimator, 2)
+    assert _given(estimator, 1, 1) == pytest.approx(_moved(150.0), abs=1e-3)
+
+
+def test_a_detection_with_when_lost_crops_a_partly_hidden_person_whole_too():
+    # View 0 loses the person on frame 2, so frame 3 detects; view 1 is 60 % hidden
+    # from frame 3: NLF gets its whole box.
+    estimator = _estimator(gone=lambda frame, view: (frame, view) == (2, 0),
+                           hidden=lambda frame, view: 0.6 if view == 1 and frame >= 3 else 0.0)
+    _run(estimator, 4)
+    assert 3 in estimator.yolo.passes
+    assert _given(estimator, 3, 1) == pytest.approx(list(BOX), abs=1e-3)
 
 
 class _TiledDetector(_Detector):
