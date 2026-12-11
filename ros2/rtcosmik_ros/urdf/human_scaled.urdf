@@ -1,0 +1,1292 @@
+<?xml version='1.0' encoding='utf-8'?>
+<robot name="human_scaled">
+  <material name="body_color">
+    <color rgba="0.2 0.05 0.8 1" />
+  </material>
+  <material name="body_color_R">
+    <color rgba="0.8 0.05 0.2 1" />
+  </material>
+  <material name="body_color_L">
+    <color rgba="0.05 0.8 0.2 1" />
+  </material>
+  <material name="Black">
+    <color rgba="0 0 0 1" />
+  </material>
+  <material name="marker_color">
+    <color rgba="1 0 0 1" />
+  </material>
+  <link name="middle_pelvis">
+    <inertial>
+      <mass value="7.1" />
+      <origin xyz="0.002000 -0.023000 -0.000000" rpy="0 0 0" />
+      <inertia ixx="0.04968" ixy="-0.00304" ixz="-0.0007" iyy="0.05472" iyz="-0.00031" izz="0.04395" />
+    </inertial>
+    <visual>
+      <origin xyz="0.000000 -0.045557 0.000000" rpy="0.000000 -0.000000 0.000000" />
+      <geometry>
+        <mesh filename="package://rtcosmik_ros/meshes/pelvis_mesh.STL" scale="0.005857 0.005373 0.005373" />
+      </geometry>
+      <material name="body_color" />
+    </visual>
+  </link>
+  <link name="left_upperleg_virtual">
+    <inertial>
+      <mass value="0" />
+      <origin xyz="0.000000 0.000000 0.000000" rpy="0 0 0" />
+      <inertia ixx="0" ixy="0" ixz="0" iyy="0" iyz="0" izz="0" />
+    </inertial>
+  </link>
+  <link name="left_upperleg_virtual_2">
+    <inertial>
+      <mass value="0" />
+      <origin xyz="0.000000 0.000000 0.000000" rpy="0 0 0" />
+      <inertia ixx="0" ixy="0" ixz="0" iyy="0" iyz="0" izz="0" />
+    </inertial>
+  </link>
+  <link name="left_upperleg">
+    <inertial>
+      <mass value="6.15" />
+      <origin xyz="-0.016000 -0.172000 0.013000" rpy="0 0 0" />
+      <inertia ixx="0.08289" ixy="0.00483" ixz="-0.00039" iyy="0.02218" iyz="-0.00483" izz="0.0887" />
+    </inertial>
+    <visual>
+      <origin xyz="0.000000 -0.045312 0.000000" rpy="0.000000 -0.000000 0.000000" />
+      <geometry>
+        <mesh filename="package://rtcosmik_ros/meshes/upperleg_mesh.STL" scale="0.005600 0.005800 0.006300" />
+      </geometry>
+      <material name="body_color_L" />
+    </visual>
+  </link>
+  <link name="left_lowerleg">
+    <inertial>
+      <mass value="2.4" />
+      <origin xyz="-0.019000 -0.164000 0.003000" rpy="0 0 0" />
+      <inertia ixx="0.03028" ixy="0.00062" ixz="0.00015" iyy="0.00386" iyz="0.00097" izz="0.03028" />
+    </inertial>
+    <visual>
+      <origin xyz="0.000000 0.000000 0.000000" rpy="0.000000 -0.000000 0.000000" />
+      <geometry>
+        <mesh filename="package://rtcosmik_ros/meshes/lowerleg_mesh.STL" scale="0.005700 0.006000 0.006400" />
+      </geometry>
+      <material name="body_color_L" />
+    </visual>
+    <visual>
+      <origin xyz="0.000000 0.000000 0.000000" rpy="0.000000 -0.000000 0.000000" />
+      <geometry>
+        <mesh filename="package://rtcosmik_ros/meshes/knee_mesh.STL" scale="0.005100 0.005100 0.005100" />
+      </geometry>
+      <material name="body_color_L" />
+    </visual>
+  </link>
+  <link name="left_foot_virtual">
+    <inertial>
+      <mass value="0" />
+      <origin xyz="0.000000 0.000000 0.000000" rpy="0 0 0" />
+      <inertia ixx="0" ixy="0" ixz="0" iyy="0" iyz="0" izz="0" />
+    </inertial>
+  </link>
+  <link name="left_foot">
+    <inertial>
+      <mass value="0.6" />
+      <origin xyz="0.094000 -0.037000 0.006000" rpy="0 0 0" />
+      <inertia ixx="0.00105" ixy="0.00061" ixz="-0.00023" iyy="0.00495" iyz="0" izz="0.00469" />
+    </inertial>
+    <visual>
+      <origin xyz="0.000000 0.000000 0.000000" rpy="0.000000 -0.000000 0.000000" />
+      <geometry>
+        <mesh filename="package://rtcosmik_ros/meshes/foot_mesh.STL" scale="0.006100 0.006100 0.006100" />
+      </geometry>
+      <material name="body_color_L" />
+    </visual>
+  </link>
+  <link name="middle_abdomen_virtual">
+    <inertial>
+      <mass value="0" />
+      <origin xyz="0.000000 0.000000 0.000000" rpy="0 0 0" />
+      <inertia ixx="0" ixy="0" ixz="0" iyy="0" iyz="0" izz="0" />
+    </inertial>
+  </link>
+  <link name="middle_abdomen">
+    <inertial>
+      <mass value="8.16" />
+      <origin xyz="-0.005000 0.062000 -0.000000" rpy="0 0 0" />
+      <inertia ixx="0.01126" ixy="0.00501" ixz="-6e-05" iyy="0.00966" iyz="-0.00025" izz="0.01211" />
+    </inertial>
+    <visual>
+      <origin xyz="0.000000 0.000000 0.000000" rpy="0.000000 -0.000000 0.000000" />
+      <geometry>
+        <mesh filename="package://rtcosmik_ros/meshes/abdomen_mesh.STL" scale="0.004600 0.004600 0.004600" />
+      </geometry>
+      <material name="body_color" />
+    </visual>
+  </link>
+  <link name="middle_thorax_virtual">
+    <inertial>
+      <mass value="0" />
+      <origin xyz="0.000000 0.000000 0.000000" rpy="0 0 0" />
+      <inertia ixx="0" ixy="0" ixz="0" iyy="0" iyz="0" izz="0" />
+    </inertial>
+  </link>
+  <link name="middle_thorax_virtual_2">
+    <inertial>
+      <mass value="0" />
+      <origin xyz="0.000000 0.000000 0.000000" rpy="0 0 0" />
+      <inertia ixx="0" ixy="0" ixz="0" iyy="0" iyz="0" izz="0" />
+    </inertial>
+  </link>
+  <link name="middle_thorax">
+    <inertial>
+      <mass value="7.98" />
+      <origin xyz="-0.011000 0.149000 -0.001000" rpy="0 0 0" />
+      <inertia ixx="0.05002" ixy="0.02223" ixz="-0.00027" iyy="0.04289" iyz="-0.0011" izz="0.05379" />
+    </inertial>
+    <visual>
+      <origin xyz="0.000000 -0.327646 0.000000" rpy="0.000000 -0.000000 0.000000" />
+      <geometry>
+        <mesh filename="package://rtcosmik_ros/meshes/torso_mesh.STL" scale="0.005269 0.008285 0.005269" />
+      </geometry>
+      <material name="body_color" />
+    </visual>
+  </link>
+  <link name="left_clavicle">
+    <inertial>
+      <mass value="0.156" />
+      <origin xyz="-0.011096 0.006370 0.054170" rpy="0 0 0" />
+      <inertia ixx="0.00024" ixy="-2e-05" ixz="-7e-05" iyy="0.00026" iyz="5e-05" izz="4e-05" />
+    </inertial>
+  </link>
+  <link name="left_upperarm_virtual">
+    <inertial>
+      <mass value="0" />
+      <origin xyz="0.000000 0.000000 0.000000" rpy="0 0 0" />
+      <inertia ixx="0" ixy="0" ixz="0" iyy="0" iyz="0" izz="0" />
+    </inertial>
+  </link>
+  <link name="left_upperarm_virtual_2">
+    <inertial>
+      <mass value="0" />
+      <origin xyz="0.000000 0.000000 0.000000" rpy="0 0 0" />
+      <inertia ixx="0" ixy="0" ixz="0" iyy="0" iyz="0" izz="0" />
+    </inertial>
+  </link>
+  <link name="left_upperarm">
+    <inertial>
+      <mass value="1.2" />
+      <origin xyz="0.004000 -0.113000 -0.007000" rpy="0 0 0" />
+      <inertia ixx="0.00727" ixy="0.00027" ixz="0.00019" iyy="0.00148" iyz="3e-05" izz="0.00775" />
+    </inertial>
+    <visual>
+      <origin xyz="0.000000 0.000000 0.000000" rpy="0.000000 -0.000000 0.000000" />
+      <geometry>
+        <mesh filename="package://rtcosmik_ros/meshes/shoulder_mesh.STL" scale="0.003600 0.003600 0.003600" />
+      </geometry>
+      <material name="body_color_L" />
+    </visual>
+    <visual>
+      <origin xyz="0.000000 0.045833 0.000000" rpy="0.000000 -0.000000 0.000000" />
+      <geometry>
+        <mesh filename="package://rtcosmik_ros/meshes/upperarm_mesh.STL" scale="0.005700 0.005500 0.006300" />
+      </geometry>
+      <material name="body_color_L" />
+    </visual>
+  </link>
+  <link name="left_lowerarm_virtual">
+    <inertial>
+      <mass value="0" />
+      <origin xyz="0.000000 0.000000 0.000000" rpy="0 0 0" />
+      <inertia ixx="0" ixy="0" ixz="0" iyy="0" iyz="0" izz="0" />
+    </inertial>
+  </link>
+  <link name="left_lowerarm">
+    <inertial>
+      <mass value="0.85" />
+      <origin xyz="0.003000 -0.109000 0.004000" rpy="0 0 0" />
+      <inertia ixx="0.00455" ixy="5e-05" ixz="2e-05" iyy="0.0007" iyz="-0.00037" izz="0.00423" />
+    </inertial>
+    <visual>
+      <origin xyz="0.000000 0.000000 0.000000" rpy="0.000000 -0.000000 0.000000" />
+      <geometry>
+        <mesh filename="package://rtcosmik_ros/meshes/lowerarm_mesh.STL" scale="0.005800 0.005800 0.005800" />
+      </geometry>
+      <material name="body_color_L" />
+    </visual>
+    <visual>
+      <origin xyz="0.000000 0.000000 0.000000" rpy="0.000000 -0.000000 0.000000" />
+      <geometry>
+        <mesh filename="package://rtcosmik_ros/meshes/elbow_mesh.STL" scale="0.005000 0.005000 0.005000" />
+      </geometry>
+      <material name="body_color_L" />
+    </visual>
+  </link>
+  <link name="left_hand_virtual">
+    <inertial>
+      <mass value="0" />
+      <origin xyz="0.000000 0.000000 0.000000" rpy="0 0 0" />
+      <inertia ixx="0" ixy="0" ixz="0" iyy="0" iyz="0" izz="0" />
+    </inertial>
+  </link>
+  <link name="left_hand">
+    <inertial>
+      <mass value="0.3" />
+      <origin xyz="0.014000 -0.140000 0.012000" rpy="0 0 0" />
+      <inertia ixx="0.00309" ixy="0.0004" ixz="0.00019" iyy="0.0012" iyz="-0.00033" izz="0.0026" />
+    </inertial>
+    <visual>
+      <origin xyz="0.000000 0.000000 0.000000" rpy="0.000000 -0.000000 0.000000" />
+      <geometry>
+        <mesh filename="package://rtcosmik_ros/meshes/hand_mesh.STL" scale="0.005500 0.005500 0.005500" />
+      </geometry>
+      <material name="body_color_L" />
+    </visual>
+  </link>
+  <link name="middle_head_virtual">
+    <inertial>
+      <mass value="0" />
+      <origin xyz="0.000000 0.000000 0.000000" rpy="0 0 0" />
+      <inertia ixx="0" ixy="0" ixz="0" iyy="0" iyz="0" izz="0" />
+    </inertial>
+  </link>
+  <link name="middle_head_virtual_2">
+    <inertial>
+      <mass value="0" />
+      <origin xyz="0.000000 0.000000 0.000000" rpy="0 0 0" />
+      <inertia ixx="0" ixy="0" ixz="0" iyy="0" iyz="0" izz="0" />
+    </inertial>
+  </link>
+  <link name="middle_head">
+    <inertial>
+      <mass value="3.35" />
+      <origin xyz="-0.013000 0.119000 0.000000" rpy="0 0 0" />
+      <inertia ixx="0.01486" ixy="-0.00125" ixz="-6e-05" iyy="0.00966" iyz="0.00014" izz="0.01684" />
+    </inertial>
+    <visual>
+      <origin xyz="0.000000 0.000000 0.000000" rpy="0.000000 -0.000000 0.000000" />
+      <geometry>
+        <mesh filename="package://rtcosmik_ros/meshes/head_mesh.STL" scale="0.005100 0.005100 0.005100" />
+      </geometry>
+      <material name="body_color" />
+    </visual>
+    <visual>
+      <origin xyz="0.000000 0.000000 0.000000" rpy="0.000000 -0.000000 0.000000" />
+      <geometry>
+        <mesh filename="package://rtcosmik_ros/meshes/neck_mesh.STL" scale="0.004500 0.004500 0.004500" />
+      </geometry>
+      <material name="body_color" />
+    </visual>
+  </link>
+  <link name="right_clavicle">
+    <inertial>
+      <mass value="0.156" />
+      <origin xyz="-0.011096 0.006370 0.054170" rpy="0 0 0" />
+      <inertia ixx="0.00024" ixy="-2e-05" ixz="-7e-05" iyy="0.00026" iyz="5e-05" izz="4e-05" />
+    </inertial>
+  </link>
+  <link name="right_upperarm_virtual">
+    <inertial>
+      <mass value="0" />
+      <origin xyz="0.000000 0.000000 0.000000" rpy="0 0 0" />
+      <inertia ixx="0" ixy="0" ixz="0" iyy="0" iyz="0" izz="0" />
+    </inertial>
+  </link>
+  <link name="right_upperarm_virtual_2">
+    <inertial>
+      <mass value="0" />
+      <origin xyz="0.000000 0.000000 0.000000" rpy="0 0 0" />
+      <inertia ixx="0" ixy="0" ixz="0" iyy="0" iyz="0" izz="0" />
+    </inertial>
+  </link>
+  <link name="right_upperarm">
+    <inertial>
+      <mass value="1.2" />
+      <origin xyz="0.004000 -0.113000 -0.007000" rpy="0 0 0" />
+      <inertia ixx="0.00727" ixy="0.00027" ixz="0.00019" iyy="0.00148" iyz="3e-05" izz="0.00775" />
+    </inertial>
+    <visual>
+      <origin xyz="0.000000 0.000000 0.000000" rpy="0.000000 -0.000000 0.000000" />
+      <geometry>
+        <mesh filename="package://rtcosmik_ros/meshes/shoulder_mesh.STL" scale="0.003600 0.003600 0.003600" />
+      </geometry>
+      <material name="body_color_R" />
+    </visual>
+    <visual>
+      <origin xyz="0.000000 0.045833 0.000000" rpy="0.000000 -0.000000 0.000000" />
+      <geometry>
+        <mesh filename="package://rtcosmik_ros/meshes/upperarm_mesh.STL" scale="0.005700 0.005500 0.006300" />
+      </geometry>
+      <material name="body_color_R" />
+    </visual>
+  </link>
+  <link name="right_lowerarm_virtual">
+    <inertial>
+      <mass value="0" />
+      <origin xyz="0.000000 0.000000 0.000000" rpy="0 0 0" />
+      <inertia ixx="0" ixy="0" ixz="0" iyy="0" iyz="0" izz="0" />
+    </inertial>
+  </link>
+  <link name="right_lowerarm">
+    <inertial>
+      <mass value="0.85" />
+      <origin xyz="0.003000 -0.109000 0.004000" rpy="0 0 0" />
+      <inertia ixx="0.00455" ixy="5e-05" ixz="2e-05" iyy="0.0007" iyz="-0.00037" izz="0.00423" />
+    </inertial>
+    <visual>
+      <origin xyz="0.000000 0.000000 0.000000" rpy="0.000000 -0.000000 0.000000" />
+      <geometry>
+        <mesh filename="package://rtcosmik_ros/meshes/lowerarm_mesh.STL" scale="0.005800 0.005800 0.005800" />
+      </geometry>
+      <material name="body_color_R" />
+    </visual>
+    <visual>
+      <origin xyz="0.000000 0.000000 0.000000" rpy="0.000000 -0.000000 0.000000" />
+      <geometry>
+        <mesh filename="package://rtcosmik_ros/meshes/elbow_mesh.STL" scale="0.005000 0.005000 0.005000" />
+      </geometry>
+      <material name="body_color_R" />
+    </visual>
+  </link>
+  <link name="right_hand_virtual">
+    <inertial>
+      <mass value="0" />
+      <origin xyz="0.000000 0.000000 0.000000" rpy="0 0 0" />
+      <inertia ixx="0" ixy="0" ixz="0" iyy="0" iyz="0" izz="0" />
+    </inertial>
+  </link>
+  <link name="right_hand">
+    <inertial>
+      <mass value="0.3" />
+      <origin xyz="0.014000 -0.140000 0.012000" rpy="0 0 0" />
+      <inertia ixx="0.00309" ixy="0.0004" ixz="0.00019" iyy="0.0012" iyz="-0.00033" izz="0.0026" />
+    </inertial>
+    <visual>
+      <origin xyz="0.000000 0.000000 0.000000" rpy="0.000000 -0.000000 0.000000" />
+      <geometry>
+        <mesh filename="package://rtcosmik_ros/meshes/hand_mesh.STL" scale="0.005500 0.005500 0.005500" />
+      </geometry>
+      <material name="body_color_R" />
+    </visual>
+  </link>
+  <link name="right_upperleg_virtual">
+    <inertial>
+      <mass value="0" />
+      <origin xyz="0.000000 0.000000 0.000000" rpy="0 0 0" />
+      <inertia ixx="0" ixy="0" ixz="0" iyy="0" iyz="0" izz="0" />
+    </inertial>
+  </link>
+  <link name="right_upperleg_virtual_2">
+    <inertial>
+      <mass value="0" />
+      <origin xyz="0.000000 0.000000 0.000000" rpy="0 0 0" />
+      <inertia ixx="0" ixy="0" ixz="0" iyy="0" iyz="0" izz="0" />
+    </inertial>
+  </link>
+  <link name="right_upperleg">
+    <inertial>
+      <mass value="6.15" />
+      <origin xyz="-0.016000 -0.172000 0.013000" rpy="0 0 0" />
+      <inertia ixx="0.08289" ixy="-0.00483" ixz="-0.00039" iyy="0.02218" iyz="-0.00483" izz="0.0887" />
+    </inertial>
+    <visual>
+      <origin xyz="0.000000 -0.045312 0.000000" rpy="0.000000 -0.000000 0.000000" />
+      <geometry>
+        <mesh filename="package://rtcosmik_ros/meshes/upperleg_mesh.STL" scale="0.005600 0.005800 0.006300" />
+      </geometry>
+      <material name="body_color_R" />
+    </visual>
+  </link>
+  <link name="right_lowerleg">
+    <inertial>
+      <mass value="2.4" />
+      <origin xyz="-0.019000 -0.164000 0.003000" rpy="0 0 0" />
+      <inertia ixx="0.03028" ixy="0.00062" ixz="0.00015" iyy="0.00386" iyz="0.00097" izz="0.03028" />
+    </inertial>
+    <visual>
+      <origin xyz="0.000000 0.000000 0.000000" rpy="0.000000 -0.000000 0.000000" />
+      <geometry>
+        <mesh filename="package://rtcosmik_ros/meshes/lowerleg_mesh.STL" scale="0.005700 0.006000 0.006400" />
+      </geometry>
+      <material name="body_color_R" />
+    </visual>
+    <visual>
+      <origin xyz="0.000000 0.000000 0.000000" rpy="0.000000 -0.000000 0.000000" />
+      <geometry>
+        <mesh filename="package://rtcosmik_ros/meshes/knee_mesh.STL" scale="0.005100 0.005100 0.005100" />
+      </geometry>
+      <material name="body_color_R" />
+    </visual>
+  </link>
+  <link name="right_foot_virtual">
+    <inertial>
+      <mass value="0" />
+      <origin xyz="0.000000 0.000000 0.000000" rpy="0 0 0" />
+      <inertia ixx="0" ixy="0" ixz="0" iyy="0" iyz="0" izz="0" />
+    </inertial>
+  </link>
+  <link name="right_foot">
+    <inertial>
+      <mass value="0.6" />
+      <origin xyz="0.094000 -0.037000 0.006000" rpy="0 0 0" />
+      <inertia ixx="0.00105" ixy="0.00061" ixz="-0.00023" iyy="0.00495" iyz="0" izz="0.00469" />
+    </inertial>
+    <visual>
+      <origin xyz="0.000000 0.000000 0.000000" rpy="0.000000 -0.000000 0.000000" />
+      <geometry>
+        <mesh filename="package://rtcosmik_ros/meshes/foot_mesh.STL" scale="0.006100 0.006100 0.006100" />
+      </geometry>
+      <material name="body_color_R" />
+    </visual>
+  </link>
+  <joint name="left_hip_Z" type="revolute">
+    <parent link="middle_pelvis" />
+    <child link="left_upperleg_virtual" />
+    <origin xyz="0.023965 -0.085296 -0.083085" rpy="0.000000 -0.000000 0.000000" />
+    <axis xyz="0.000000 0.000000 1.000000" />
+    <limit effort="185" velocity="12" lower="-1.04719667" upper="3.14159" />
+  </joint>
+  <joint name="left_hip_X" type="revolute">
+    <parent link="left_upperleg_virtual" />
+    <child link="left_upperleg_virtual_2" />
+    <origin xyz="0.000000 0.000000 0.000000" rpy="0.000000 -0.000000 0.000000" />
+    <axis xyz="1.000000 0.000000 0.000000" />
+    <limit effort="120" velocity="12" lower="-1.04719667" upper="1.570795" />
+  </joint>
+  <joint name="left_hip_Y" type="revolute">
+    <parent link="left_upperleg_virtual_2" />
+    <child link="left_upperleg" />
+    <origin xyz="0.000000 0.000000 0.000000" rpy="0.000000 -0.000000 0.000000" />
+    <axis xyz="0.000000 -1.000000 0.000000" />
+    <limit effort="60" velocity="12" lower="-1.570795" upper="1.04719667" />
+  </joint>
+  <joint name="left_knee_Z" type="revolute">
+    <parent link="left_upperleg" />
+    <child link="left_lowerleg" />
+    <origin xyz="0.000000 -0.362862 0.000000" rpy="0.000000 -0.000000 0.000000" />
+    <axis xyz="0.000000 0.000000 -1.000000" />
+    <limit effort="130" velocity="18.6" lower="0" upper="3.14159" />
+  </joint>
+  <joint name="left_ankle_Z" type="revolute">
+    <parent link="left_lowerleg" />
+    <child link="left_foot_virtual" />
+    <origin xyz="0.000000 -0.410164 0.000000" rpy="0.000000 -0.000000 0.000000" />
+    <axis xyz="0.000000 0.000000 1.000000" />
+    <limit effort="126" velocity="12.7" lower="-1.570795" upper="0.7853975" />
+  </joint>
+  <joint name="left_ankle_X" type="revolute">
+    <parent link="left_foot_virtual" />
+    <child link="left_foot" />
+    <origin xyz="0.000000 0.000000 0.000000" rpy="0.000000 -0.000000 0.000000" />
+    <axis xyz="-1.000000 0.000000 0.000000" />
+    <limit effort="20" velocity="2" lower="-0.523598333" upper="0.785398" />
+  </joint>
+  <joint name="middle_lumbar_Z" type="revolute">
+    <parent link="middle_pelvis" />
+    <child link="middle_abdomen_virtual" />
+    <origin xyz="0.000000 0.000000 0.000000" rpy="0.000000 -0.000000 0.000000" />
+    <axis xyz="0.000000 0.000000 -1.000000" />
+    <limit effort="190" velocity="5.2" lower="-0.785398" upper="3.14159" />
+  </joint>
+  <joint name="middle_lumbar_X" type="revolute">
+    <parent link="middle_abdomen_virtual" />
+    <child link="middle_abdomen" />
+    <origin xyz="0.000000 0.000000 0.000000" rpy="0.000000 -0.000000 0.000000" />
+    <axis xyz="1.000000 0.000000 0.000000" />
+    <limit effort="160" velocity="5.2" lower="-0.785398" upper="0.785398" />
+  </joint>
+  <joint name="middle_thoracic_Z" type="revolute">
+    <parent link="middle_abdomen" />
+    <child link="middle_thorax_virtual" />
+    <origin xyz="0.000000 0.135670 0.000000" rpy="0.000000 -0.000000 0.000000" />
+    <axis xyz="0.000000 0.000000 -1.000000" />
+    <limit effort="190" velocity="5.2" lower="-0.392699" upper="1.0472" />
+  </joint>
+  <joint name="middle_thoracic_X" type="revolute">
+    <parent link="middle_thorax_virtual" />
+    <child link="middle_thorax_virtual_2" />
+    <origin xyz="0.000000 0.000000 0.000000" rpy="0.000000 -0.000000 0.000000" />
+    <axis xyz="1.000000 0.000000 0.000000" />
+    <limit effort="190" velocity="5.2" lower="-1.0472" upper="1.0472" />
+  </joint>
+  <joint name="middle_thoracic_Y" type="revolute">
+    <parent link="middle_thorax_virtual_2" />
+    <child link="middle_thorax" />
+    <origin xyz="0.000000 0.000000 0.000000" rpy="0.000000 -0.000000 0.000000" />
+    <axis xyz="0.000000 1.000000 0.000000" />
+    <limit effort="185" velocity="2" lower="-1.0472" upper="1.0472" />
+  </joint>
+  <joint name="left_clavicle_joint_X" type="revolute">
+    <parent link="middle_thorax" />
+    <child link="left_clavicle" />
+    <origin xyz="0.000000 0.274077 0.000000" rpy="0.000000 -0.000000 0.000000" />
+    <axis xyz="1.000000 0.000000 0.000000" />
+    <limit effort="100" velocity="14" lower="-0.349066" upper="1.0472" />
+  </joint>
+  <joint name="left_shoulder_Z" type="revolute">
+    <parent link="left_clavicle" />
+    <child link="left_upperarm_virtual" />
+    <origin xyz="-0.001978 -0.045488 -0.143604" rpy="0.000000 -0.000000 0.000000" />
+    <axis xyz="0.000000 0.000000 1.000000" />
+    <limit effort="92" velocity="17.6" lower="-3.14159" upper="3.14159" />
+  </joint>
+  <joint name="left_shoulder_X" type="revolute">
+    <parent link="left_upperarm_virtual" />
+    <child link="left_upperarm_virtual_2" />
+    <origin xyz="0.000000 0.000000 0.000000" rpy="0.000000 -0.000000 0.000000" />
+    <axis xyz="1.000000 0.000000 0.000000" />
+    <limit effort="71" velocity="6" lower="-1.0472" upper="3.14159" />
+  </joint>
+  <joint name="left_shoulder_Y" type="revolute">
+    <parent link="left_upperarm_virtual_2" />
+    <child link="left_upperarm" />
+    <origin xyz="0.000000 0.000000 0.000000" rpy="0.000000 -0.000000 0.000000" />
+    <axis xyz="0.000000 -1.000000 0.000000" />
+    <limit effort="52" velocity="6" lower="-1.5708" upper="3.14159" />
+  </joint>
+  <joint name="left_elbow_Z" type="revolute">
+    <parent link="left_upperarm" />
+    <child link="left_lowerarm_virtual" />
+    <origin xyz="0.000000 -0.264839 0.000000" rpy="0.000000 -0.000000 0.000000" />
+    <axis xyz="0.000000 0.000000 1.000000" />
+    <limit effort="77" velocity="19.9" lower="0" upper="2.61799167" />
+  </joint>
+  <joint name="left_elbow_Y" type="revolute">
+    <parent link="left_lowerarm_virtual" />
+    <child link="left_lowerarm" />
+    <origin xyz="0.000000 0.000000 0.000000" rpy="0.000000 -0.000000 0.000000" />
+    <axis xyz="0.000000 -1.000000 0.000000" />
+    <limit effort="15" velocity="6" lower="-0.349066" upper="3.14159" />
+  </joint>
+  <joint name="left_wrist_Z" type="revolute">
+    <parent link="left_lowerarm" />
+    <child link="left_hand_virtual" />
+    <origin xyz="0.000000 -0.232336 0.000000" rpy="0.000000 -0.000000 0.000000" />
+    <axis xyz="0.000000 0.000000 1.000000" />
+    <limit effort="185" velocity="25" lower="-1.5708" upper="1.5708" />
+  </joint>
+  <joint name="left_wrist_X" type="revolute">
+    <parent link="left_hand_virtual" />
+    <child link="left_hand" />
+    <origin xyz="0.000000 0.000000 0.000000" rpy="0.000000 -0.000000 0.000000" />
+    <axis xyz="1.000000 0.000000 0.000000" />
+    <limit effort="100" velocity="6" lower="-0.785398" upper="0.785398" />
+  </joint>
+  <joint name="middle_cervical_Z" type="revolute">
+    <parent link="middle_thorax" />
+    <child link="middle_head_virtual" />
+    <origin xyz="0.000000 0.294985 0.000000" rpy="0.000000 -0.000000 0.000000" />
+    <axis xyz="0.000000 0.000000 -1.000000" />
+    <limit effort="100" velocity="8.7" lower="-1.5708" upper="1.5708" />
+  </joint>
+  <joint name="middle_cervical_X" type="revolute">
+    <parent link="middle_head_virtual" />
+    <child link="middle_head_virtual_2" />
+    <origin xyz="0.000000 0.000000 0.000000" rpy="0.000000 -0.000000 0.000000" />
+    <axis xyz="1.000000 0.000000 0.000000" />
+    <limit effort="100" velocity="8.7" lower="-1.5708" upper="1.5708" />
+  </joint>
+  <joint name="middle_cervical_Y" type="revolute">
+    <parent link="middle_head_virtual_2" />
+    <child link="middle_head" />
+    <origin xyz="0.000000 0.000000 0.000000" rpy="0.000000 -0.000000 0.000000" />
+    <axis xyz="0.000000 1.000000 0.000000" />
+    <limit effort="100" velocity="8.7" lower="-1.5708" upper="1.5708" />
+  </joint>
+  <joint name="right_clavicle_joint_X" type="revolute">
+    <parent link="middle_thorax" />
+    <child link="right_clavicle" />
+    <origin xyz="0.000000 0.274077 0.000000" rpy="0.000000 -0.000000 0.000000" />
+    <axis xyz="-1.000000 0.000000 0.000000" />
+    <limit effort="100" velocity="14" lower="-0.349066" upper="1.0472" />
+  </joint>
+  <joint name="right_shoulder_Z" type="revolute">
+    <parent link="right_clavicle" />
+    <child link="right_upperarm_virtual" />
+    <origin xyz="0.001978 -0.052199 0.143604" rpy="0.000000 -0.000000 0.000000" />
+    <axis xyz="0.000000 0.000000 1.000000" />
+    <limit effort="92" velocity="17.6" lower="-3.14159" upper="3.14159" />
+  </joint>
+  <joint name="right_shoulder_X" type="revolute">
+    <parent link="right_upperarm_virtual" />
+    <child link="right_upperarm_virtual_2" />
+    <origin xyz="0.000000 0.000000 0.000000" rpy="0.000000 -0.000000 0.000000" />
+    <axis xyz="-1.000000 0.000000 0.000000" />
+    <limit effort="71" velocity="6" lower="-1.0472" upper="3.14159" />
+  </joint>
+  <joint name="right_shoulder_Y" type="revolute">
+    <parent link="right_upperarm_virtual_2" />
+    <child link="right_upperarm" />
+    <origin xyz="0.000000 0.000000 0.000000" rpy="0.000000 -0.000000 0.000000" />
+    <axis xyz="0.000000 1.000000 0.000000" />
+    <limit effort="52" velocity="6" lower="-1.5708" upper="3.14159" />
+  </joint>
+  <joint name="right_elbow_Z" type="revolute">
+    <parent link="right_upperarm" />
+    <child link="right_lowerarm_virtual" />
+    <origin xyz="0.000000 -0.258374 0.000000" rpy="0.000000 -0.000000 0.000000" />
+    <axis xyz="0.000000 0.000000 1.000000" />
+    <limit effort="77" velocity="19.9" lower="0" upper="2.61799167" />
+  </joint>
+  <joint name="right_elbow_Y" type="revolute">
+    <parent link="right_lowerarm_virtual" />
+    <child link="right_lowerarm" />
+    <origin xyz="0.000000 0.000000 0.000000" rpy="0.000000 -0.000000 0.000000" />
+    <axis xyz="0.000000 1.000000 0.000000" />
+    <limit effort="15" velocity="6" lower="-0.349066" upper="3.14159" />
+  </joint>
+  <joint name="right_wrist_Z" type="revolute">
+    <parent link="right_lowerarm" />
+    <child link="right_hand_virtual" />
+    <origin xyz="0.000000 -0.236234 0.000000" rpy="0.000000 -0.000000 0.000000" />
+    <axis xyz="0.000000 0.000000 1.000000" />
+    <limit effort="100" velocity="25" lower="-1.5708" upper="1.5708" />
+  </joint>
+  <joint name="right_wrist_X" type="revolute">
+    <parent link="right_hand_virtual" />
+    <child link="right_hand" />
+    <origin xyz="0.000000 0.000000 0.000000" rpy="0.000000 -0.000000 0.000000" />
+    <axis xyz="-1.000000 0.000000 0.000000" />
+    <limit effort="100" velocity="6" lower="-0.785398" upper="0.785398" />
+  </joint>
+  <joint name="right_hip_Z" type="revolute">
+    <parent link="middle_pelvis" />
+    <child link="right_upperleg_virtual" />
+    <origin xyz="0.023965 -0.085160 0.083224" rpy="0.000000 -0.000000 0.000000" />
+    <axis xyz="0.000000 0.000000 1.000000" />
+    <limit effort="185" velocity="12" lower="-1.04719667" upper="3.14159" />
+  </joint>
+  <joint name="right_hip_X" type="revolute">
+    <parent link="right_upperleg_virtual" />
+    <child link="right_upperleg_virtual_2" />
+    <origin xyz="0.000000 0.000000 0.000000" rpy="0.000000 -0.000000 0.000000" />
+    <axis xyz="-1.000000 0.000000 0.000000" />
+    <limit effort="120" velocity="6" lower="-1.04719667" upper="1.570795" />
+  </joint>
+  <joint name="right_hip_Y" type="revolute">
+    <parent link="right_upperleg_virtual_2" />
+    <child link="right_upperleg" />
+    <origin xyz="0.000000 0.000000 0.000000" rpy="0.000000 -0.000000 0.000000" />
+    <axis xyz="0.000000 1.000000 0.000000" />
+    <limit effort="60" velocity="6" lower="-1.570795" upper="1.04719667" />
+  </joint>
+  <joint name="right_knee_Z" type="revolute">
+    <parent link="right_upperleg" />
+    <child link="right_lowerleg" />
+    <origin xyz="0.000000 -0.365901 0.000000" rpy="0.000000 -0.000000 0.000000" />
+    <axis xyz="0.000000 0.000000 -1.000000" />
+    <limit effort="130" velocity="18.6" lower="0" upper="3.14159" />
+  </joint>
+  <joint name="right_ankle_Z" type="revolute">
+    <parent link="right_lowerleg" />
+    <child link="right_foot_virtual" />
+    <origin xyz="0.000000 -0.405139 0.000000" rpy="0.000000 -0.000000 0.000000" />
+    <axis xyz="0.000000 0.000000 1.000000" />
+    <limit effort="126" velocity="12.7" lower="-1.570795" upper="0.7853975" />
+  </joint>
+  <joint name="right_ankle_X" type="revolute">
+    <parent link="right_foot_virtual" />
+    <child link="right_foot" />
+    <origin xyz="0.000000 0.000000 0.000000" rpy="0.000000 -0.000000 0.000000" />
+    <axis xyz="1.000000 0.000000 0.000000" />
+    <limit effort="20" velocity="6" lower="-0.523598333" upper="0.785398" />
+  </joint>
+  <link name="Nose">
+    <visual>
+      <origin xyz="0 0 0" rpy="0 0 0" />
+      <geometry>
+        <sphere radius="0.01" />
+      </geometry>
+      <material name="marker_color" />
+    </visual>
+  </link>
+  <joint name="joint_Nose" type="fixed">
+    <parent link="middle_head" />
+    <child link="Nose" />
+    <origin xyz="0.109879 0.121166 -0.002977" rpy="0.000000 -0.000000 0.000000" />
+  </joint>
+  <link name="Head">
+    <visual>
+      <origin xyz="0 0 0" rpy="0 0 0" />
+      <geometry>
+        <sphere radius="0.01" />
+      </geometry>
+      <material name="marker_color" />
+    </visual>
+  </link>
+  <joint name="joint_Head" type="fixed">
+    <parent link="middle_head" />
+    <child link="Head" />
+    <origin xyz="-0.035738 0.259984 0.004340" rpy="0.000000 -0.000000 0.000000" />
+  </joint>
+  <link name="REar">
+    <visual>
+      <origin xyz="0 0 0" rpy="0 0 0" />
+      <geometry>
+        <sphere radius="0.01" />
+      </geometry>
+      <material name="marker_color" />
+    </visual>
+  </link>
+  <joint name="joint_REar" type="fixed">
+    <parent link="middle_head" />
+    <child link="REar" />
+    <origin xyz="-0.009536 0.126169 0.071741" rpy="0.000000 -0.000000 0.000000" />
+  </joint>
+  <link name="LEar">
+    <visual>
+      <origin xyz="0 0 0" rpy="0 0 0" />
+      <geometry>
+        <sphere radius="0.01" />
+      </geometry>
+      <material name="marker_color" />
+    </visual>
+  </link>
+  <joint name="joint_LEar" type="fixed">
+    <parent link="middle_head" />
+    <child link="LEar" />
+    <origin xyz="-0.009180 0.132749 -0.067623" rpy="0.000000 -0.000000 0.000000" />
+  </joint>
+  <link name="REye">
+    <visual>
+      <origin xyz="0 0 0" rpy="0 0 0" />
+      <geometry>
+        <sphere radius="0.01" />
+      </geometry>
+      <material name="marker_color" />
+    </visual>
+  </link>
+  <joint name="joint_REye" type="fixed">
+    <parent link="middle_head" />
+    <child link="REye" />
+    <origin xyz="0.073543 0.155711 0.030654" rpy="0.000000 -0.000000 0.000000" />
+  </joint>
+  <link name="LEye">
+    <visual>
+      <origin xyz="0 0 0" rpy="0 0 0" />
+      <geometry>
+        <sphere radius="0.01" />
+      </geometry>
+      <material name="marker_color" />
+    </visual>
+  </link>
+  <joint name="joint_LEye" type="fixed">
+    <parent link="middle_head" />
+    <child link="LEye" />
+    <origin xyz="0.071754 0.158247 -0.031755" rpy="0.000000 -0.000000 0.000000" />
+  </joint>
+  <link name="RPSI">
+    <visual>
+      <origin xyz="0 0 0" rpy="0 0 0" />
+      <geometry>
+        <sphere radius="0.01" />
+      </geometry>
+      <material name="marker_color" />
+    </visual>
+  </link>
+  <joint name="joint_RPSI" type="fixed">
+    <parent link="middle_pelvis" />
+    <child link="RPSI" />
+    <origin xyz="-0.092211 0.000311 0.056450" rpy="0.000000 -0.000000 0.000000" />
+  </joint>
+  <link name="LPSI">
+    <visual>
+      <origin xyz="0 0 0" rpy="0 0 0" />
+      <geometry>
+        <sphere radius="0.01" />
+      </geometry>
+      <material name="marker_color" />
+    </visual>
+  </link>
+  <joint name="joint_LPSI" type="fixed">
+    <parent link="middle_pelvis" />
+    <child link="LPSI" />
+    <origin xyz="-0.095174 0.000664 -0.056749" rpy="0.000000 -0.000000 0.000000" />
+  </joint>
+  <link name="RASI">
+    <visual>
+      <origin xyz="0 0 0" rpy="0 0 0" />
+      <geometry>
+        <sphere radius="0.01" />
+      </geometry>
+      <material name="marker_color" />
+    </visual>
+  </link>
+  <joint name="joint_RASI" type="fixed">
+    <parent link="middle_pelvis" />
+    <child link="RASI" />
+    <origin xyz="0.091097 -0.002495 0.113532" rpy="0.000000 -0.000000 0.000000" />
+  </joint>
+  <link name="LASI">
+    <visual>
+      <origin xyz="0 0 0" rpy="0 0 0" />
+      <geometry>
+        <sphere radius="0.01" />
+      </geometry>
+      <material name="marker_color" />
+    </visual>
+  </link>
+  <joint name="joint_LASI" type="fixed">
+    <parent link="middle_pelvis" />
+    <child link="LASI" />
+    <origin xyz="0.093734 -0.002485 -0.116798" rpy="0.000000 -0.000000 0.000000" />
+  </joint>
+  <link name="T11">
+    <visual>
+      <origin xyz="0 0 0" rpy="0 0 0" />
+      <geometry>
+        <sphere radius="0.01" />
+      </geometry>
+      <material name="marker_color" />
+    </visual>
+  </link>
+  <joint name="joint_T11" type="fixed">
+    <parent link="middle_abdomen" />
+    <child link="T11" />
+    <origin xyz="-0.102714 0.186944 -0.006549" rpy="0.000000 -0.000000 0.000000" />
+  </joint>
+  <link name="RSHO">
+    <visual>
+      <origin xyz="0 0 0" rpy="0 0 0" />
+      <geometry>
+        <sphere radius="0.01" />
+      </geometry>
+      <material name="marker_color" />
+    </visual>
+  </link>
+  <joint name="joint_RSHO" type="fixed">
+    <parent link="right_clavicle" />
+    <child link="RSHO" />
+    <origin xyz="-0.009193 -0.005186 0.144428" rpy="0.000000 -0.000000 0.000000" />
+  </joint>
+  <link name="LSHO">
+    <visual>
+      <origin xyz="0 0 0" rpy="0 0 0" />
+      <geometry>
+        <sphere radius="0.01" />
+      </geometry>
+      <material name="marker_color" />
+    </visual>
+  </link>
+  <joint name="joint_LSHO" type="fixed">
+    <parent link="left_clavicle" />
+    <child link="LSHO" />
+    <origin xyz="-0.008268 0.002031 -0.142794" rpy="0.000000 -0.000000 0.000000" />
+  </joint>
+  <link name="C7">
+    <visual>
+      <origin xyz="0 0 0" rpy="0 0 0" />
+      <geometry>
+        <sphere radius="0.01" />
+      </geometry>
+      <material name="marker_color" />
+    </visual>
+  </link>
+  <joint name="joint_C7" type="fixed">
+    <parent link="middle_thorax" />
+    <child link="C7" />
+    <origin xyz="-0.078358 0.288973 -0.000239" rpy="0.000000 -0.000000 0.000000" />
+  </joint>
+  <link name="T6">
+    <visual>
+      <origin xyz="0 0 0" rpy="0 0 0" />
+      <geometry>
+        <sphere radius="0.01" />
+      </geometry>
+      <material name="marker_color" />
+    </visual>
+  </link>
+  <joint name="joint_T6" type="fixed">
+    <parent link="middle_thorax" />
+    <child link="T6" />
+    <origin xyz="-0.105953 0.162893 -0.007823" rpy="0.000000 -0.000000 0.000000" />
+  </joint>
+  <link name="RMELB">
+    <visual>
+      <origin xyz="0 0 0" rpy="0 0 0" />
+      <geometry>
+        <sphere radius="0.01" />
+      </geometry>
+      <material name="marker_color" />
+    </visual>
+  </link>
+  <joint name="joint_RMELB" type="fixed">
+    <parent link="right_upperarm" />
+    <child link="RMELB" />
+    <origin xyz="-0.008915 -0.268327 -0.052669" rpy="0.000000 -0.000000 0.000000" />
+  </joint>
+  <link name="RELB">
+    <visual>
+      <origin xyz="0 0 0" rpy="0 0 0" />
+      <geometry>
+        <sphere radius="0.01" />
+      </geometry>
+      <material name="marker_color" />
+    </visual>
+  </link>
+  <joint name="joint_RELB" type="fixed">
+    <parent link="right_upperarm" />
+    <child link="RELB" />
+    <origin xyz="0.010556 -0.249826 0.019504" rpy="0.000000 -0.000000 0.000000" />
+  </joint>
+  <link name="RMWRI">
+    <visual>
+      <origin xyz="0 0 0" rpy="0 0 0" />
+      <geometry>
+        <sphere radius="0.01" />
+      </geometry>
+      <material name="marker_color" />
+    </visual>
+  </link>
+  <joint name="joint_RMWRI" type="fixed">
+    <parent link="right_lowerarm" />
+    <child link="RMWRI" />
+    <origin xyz="-0.013949 -0.239425 -0.009304" rpy="0.000000 -0.000000 0.000000" />
+  </joint>
+  <link name="RWRI">
+    <visual>
+      <origin xyz="0 0 0" rpy="0 0 0" />
+      <geometry>
+        <sphere radius="0.01" />
+      </geometry>
+      <material name="marker_color" />
+    </visual>
+  </link>
+  <joint name="joint_RWRI" type="fixed">
+    <parent link="right_lowerarm" />
+    <child link="RWRI" />
+    <origin xyz="-0.003602 -0.231802 0.019976" rpy="0.000000 -0.000000 0.000000" />
+  </joint>
+  <link name="RTHU">
+    <visual>
+      <origin xyz="0 0 0" rpy="0 0 0" />
+      <geometry>
+        <sphere radius="0.01" />
+      </geometry>
+      <material name="marker_color" />
+    </visual>
+  </link>
+  <joint name="joint_RTHU" type="fixed">
+    <parent link="right_hand" />
+    <child link="RTHU" />
+    <origin xyz="0.017719 -0.090181 0.032178" rpy="0.000000 -0.000000 0.000000" />
+  </joint>
+  <link name="RMID">
+    <visual>
+      <origin xyz="0 0 0" rpy="0 0 0" />
+      <geometry>
+        <sphere radius="0.01" />
+      </geometry>
+      <material name="marker_color" />
+    </visual>
+  </link>
+  <joint name="joint_RMID" type="fixed">
+    <parent link="right_hand" />
+    <child link="RMID" />
+    <origin xyz="0.001444 -0.111730 0.002234" rpy="0.000000 -0.000000 0.000000" />
+  </joint>
+  <link name="RPIN">
+    <visual>
+      <origin xyz="0 0 0" rpy="0 0 0" />
+      <geometry>
+        <sphere radius="0.01" />
+      </geometry>
+      <material name="marker_color" />
+    </visual>
+  </link>
+  <joint name="joint_RPIN" type="fixed">
+    <parent link="right_hand" />
+    <child link="RPIN" />
+    <origin xyz="0.004378 -0.141062 -0.035555" rpy="0.000000 -0.000000 0.000000" />
+  </joint>
+  <link name="LMELB">
+    <visual>
+      <origin xyz="0 0 0" rpy="0 0 0" />
+      <geometry>
+        <sphere radius="0.01" />
+      </geometry>
+      <material name="marker_color" />
+    </visual>
+  </link>
+  <joint name="joint_LMELB" type="fixed">
+    <parent link="left_upperarm" />
+    <child link="LMELB" />
+    <origin xyz="-0.006802 -0.272777 0.043744" rpy="0.000000 -0.000000 0.000000" />
+  </joint>
+  <link name="LELB">
+    <visual>
+      <origin xyz="0 0 0" rpy="0 0 0" />
+      <geometry>
+        <sphere radius="0.01" />
+      </geometry>
+      <material name="marker_color" />
+    </visual>
+  </link>
+  <joint name="joint_LELB" type="fixed">
+    <parent link="left_upperarm" />
+    <child link="LELB" />
+    <origin xyz="0.006774 -0.258750 -0.022203" rpy="0.000000 -0.000000 0.000000" />
+  </joint>
+  <link name="LMWRI">
+    <visual>
+      <origin xyz="0 0 0" rpy="0 0 0" />
+      <geometry>
+        <sphere radius="0.01" />
+      </geometry>
+      <material name="marker_color" />
+    </visual>
+  </link>
+  <joint name="joint_LMWRI" type="fixed">
+    <parent link="left_lowerarm" />
+    <child link="LMWRI" />
+    <origin xyz="-0.012540 -0.236898 0.013217" rpy="0.000000 -0.000000 0.000000" />
+  </joint>
+  <link name="LWRI">
+    <visual>
+      <origin xyz="0 0 0" rpy="0 0 0" />
+      <geometry>
+        <sphere radius="0.01" />
+      </geometry>
+      <material name="marker_color" />
+    </visual>
+  </link>
+  <joint name="joint_LWRI" type="fixed">
+    <parent link="left_lowerarm" />
+    <child link="LWRI" />
+    <origin xyz="-0.000848 -0.228065 -0.019986" rpy="0.000000 -0.000000 0.000000" />
+  </joint>
+  <link name="LTHU">
+    <visual>
+      <origin xyz="0 0 0" rpy="0 0 0" />
+      <geometry>
+        <sphere radius="0.01" />
+      </geometry>
+      <material name="marker_color" />
+    </visual>
+  </link>
+  <joint name="joint_LTHU" type="fixed">
+    <parent link="left_hand" />
+    <child link="LTHU" />
+    <origin xyz="0.015813 -0.095688 -0.038832" rpy="0.000000 -0.000000 0.000000" />
+  </joint>
+  <link name="LMID">
+    <visual>
+      <origin xyz="0 0 0" rpy="0 0 0" />
+      <geometry>
+        <sphere radius="0.01" />
+      </geometry>
+      <material name="marker_color" />
+    </visual>
+  </link>
+  <joint name="joint_LMID" type="fixed">
+    <parent link="left_hand" />
+    <child link="LMID" />
+    <origin xyz="-0.000050 -0.113695 -0.002826" rpy="0.000000 -0.000000 0.000000" />
+  </joint>
+  <link name="LPIN">
+    <visual>
+      <origin xyz="0 0 0" rpy="0 0 0" />
+      <geometry>
+        <sphere radius="0.01" />
+      </geometry>
+      <material name="marker_color" />
+    </visual>
+  </link>
+  <joint name="joint_LPIN" type="fixed">
+    <parent link="left_hand" />
+    <child link="LPIN" />
+    <origin xyz="0.009820 -0.140516 0.028578" rpy="0.000000 -0.000000 0.000000" />
+  </joint>
+  <link name="RKNE">
+    <visual>
+      <origin xyz="0 0 0" rpy="0 0 0" />
+      <geometry>
+        <sphere radius="0.01" />
+      </geometry>
+      <material name="marker_color" />
+    </visual>
+  </link>
+  <joint name="joint_RKNE" type="fixed">
+    <parent link="right_upperleg" />
+    <child link="RKNE" />
+    <origin xyz="0.008942 -0.367729 0.048517" rpy="0.000000 -0.000000 0.000000" />
+  </joint>
+  <link name="RMKNE">
+    <visual>
+      <origin xyz="0 0 0" rpy="0 0 0" />
+      <geometry>
+        <sphere radius="0.01" />
+      </geometry>
+      <material name="marker_color" />
+    </visual>
+  </link>
+  <joint name="joint_RMKNE" type="fixed">
+    <parent link="right_upperleg" />
+    <child link="RMKNE" />
+    <origin xyz="-0.007240 -0.366283 -0.063518" rpy="0.000000 -0.000000 0.000000" />
+  </joint>
+  <link name="RMANK">
+    <visual>
+      <origin xyz="0 0 0" rpy="0 0 0" />
+      <geometry>
+        <sphere radius="0.01" />
+      </geometry>
+      <material name="marker_color" />
+    </visual>
+  </link>
+  <joint name="joint_RMANK" type="fixed">
+    <parent link="right_lowerleg" />
+    <child link="RMANK" />
+    <origin xyz="0.002881 -0.406995 -0.031808" rpy="0.000000 -0.000000 0.000000" />
+  </joint>
+  <link name="RANK">
+    <visual>
+      <origin xyz="0 0 0" rpy="0 0 0" />
+      <geometry>
+        <sphere radius="0.01" />
+      </geometry>
+      <material name="marker_color" />
+    </visual>
+  </link>
+  <joint name="joint_RANK" type="fixed">
+    <parent link="right_lowerleg" />
+    <child link="RANK" />
+    <origin xyz="-0.003256 -0.405026 0.033622" rpy="0.000000 -0.000000 0.000000" />
+  </joint>
+  <link name="RTOE">
+    <visual>
+      <origin xyz="0 0 0" rpy="0 0 0" />
+      <geometry>
+        <sphere radius="0.01" />
+      </geometry>
+      <material name="marker_color" />
+    </visual>
+  </link>
+  <joint name="joint_RTOE" type="fixed">
+    <parent link="right_foot" />
+    <child link="RTOE" />
+    <origin xyz="0.191634 -0.036677 -0.033431" rpy="0.000000 -0.000000 0.000000" />
+  </joint>
+  <link name="R5MHD">
+    <visual>
+      <origin xyz="0 0 0" rpy="0 0 0" />
+      <geometry>
+        <sphere radius="0.01" />
+      </geometry>
+      <material name="marker_color" />
+    </visual>
+  </link>
+  <joint name="joint_R5MHD" type="fixed">
+    <parent link="right_foot" />
+    <child link="R5MHD" />
+    <origin xyz="0.136080 -0.054527 0.034125" rpy="0.000000 -0.000000 0.000000" />
+  </joint>
+  <link name="RHEE">
+    <visual>
+      <origin xyz="0 0 0" rpy="0 0 0" />
+      <geometry>
+        <sphere radius="0.01" />
+      </geometry>
+      <material name="marker_color" />
+    </visual>
+  </link>
+  <joint name="joint_RHEE" type="fixed">
+    <parent link="right_foot" />
+    <child link="RHEE" />
+    <origin xyz="-0.062208 -0.045704 -0.007657" rpy="0.000000 -0.000000 0.000000" />
+  </joint>
+  <link name="LKNE">
+    <visual>
+      <origin xyz="0 0 0" rpy="0 0 0" />
+      <geometry>
+        <sphere radius="0.01" />
+      </geometry>
+      <material name="marker_color" />
+    </visual>
+  </link>
+  <joint name="joint_LKNE" type="fixed">
+    <parent link="left_upperleg" />
+    <child link="LKNE" />
+    <origin xyz="0.009525 -0.365019 -0.047785" rpy="0.000000 -0.000000 0.000000" />
+  </joint>
+  <link name="LMKNE">
+    <visual>
+      <origin xyz="0 0 0" rpy="0 0 0" />
+      <geometry>
+        <sphere radius="0.01" />
+      </geometry>
+      <material name="marker_color" />
+    </visual>
+  </link>
+  <joint name="joint_LMKNE" type="fixed">
+    <parent link="left_upperleg" />
+    <child link="LMKNE" />
+    <origin xyz="-0.008136 -0.362272 0.066465" rpy="0.000000 -0.000000 0.000000" />
+  </joint>
+  <link name="LMANK">
+    <visual>
+      <origin xyz="0 0 0" rpy="0 0 0" />
+      <geometry>
+        <sphere radius="0.01" />
+      </geometry>
+      <material name="marker_color" />
+    </visual>
+  </link>
+  <joint name="joint_LMANK" type="fixed">
+    <parent link="left_lowerleg" />
+    <child link="LMANK" />
+    <origin xyz="0.006049 -0.408895 0.031691" rpy="0.000000 -0.000000 0.000000" />
+  </joint>
+  <link name="LANK">
+    <visual>
+      <origin xyz="0 0 0" rpy="0 0 0" />
+      <geometry>
+        <sphere radius="0.01" />
+      </geometry>
+      <material name="marker_color" />
+    </visual>
+  </link>
+  <joint name="joint_LANK" type="fixed">
+    <parent link="left_lowerleg" />
+    <child link="LANK" />
+    <origin xyz="-0.006134 -0.412509 -0.033854" rpy="0.000000 -0.000000 0.000000" />
+  </joint>
+  <link name="LTOE">
+    <visual>
+      <origin xyz="0 0 0" rpy="0 0 0" />
+      <geometry>
+        <sphere radius="0.01" />
+      </geometry>
+      <material name="marker_color" />
+    </visual>
+  </link>
+  <joint name="joint_LTOE" type="fixed">
+    <parent link="left_foot" />
+    <child link="LTOE" />
+    <origin xyz="0.196040 -0.022068 0.024516" rpy="0.000000 -0.000000 0.000000" />
+  </joint>
+  <link name="L5MHD">
+    <visual>
+      <origin xyz="0 0 0" rpy="0 0 0" />
+      <geometry>
+        <sphere radius="0.01" />
+      </geometry>
+      <material name="marker_color" />
+    </visual>
+  </link>
+  <joint name="joint_L5MHD" type="fixed">
+    <parent link="left_foot" />
+    <child link="L5MHD" />
+    <origin xyz="0.150688 -0.037942 -0.036893" rpy="0.000000 -0.000000 0.000000" />
+  </joint>
+  <link name="LHEE">
+    <visual>
+      <origin xyz="0 0 0" rpy="0 0 0" />
+      <geometry>
+        <sphere radius="0.01" />
+      </geometry>
+      <material name="marker_color" />
+    </visual>
+  </link>
+  <joint name="joint_LHEE" type="fixed">
+    <parent link="left_foot" />
+    <child link="LHEE" />
+    <origin xyz="-0.063737 -0.030079 0.002174" rpy="0.000000 -0.000000 0.000000" />
+  </joint>
+</robot>
