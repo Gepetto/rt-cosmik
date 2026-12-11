@@ -51,6 +51,9 @@ Offline runs of a dataset read the person from the dataset's metadata instead
 
 ## Pose estimation
 
+What the NLF backend, the detection mode and the detection trigger cost and
+save per frame: [Throughput](throughput.md).
+
 | Setting | Default | Meaning |
 |---|---|---|
 | `yolo_model` | `"yolov10n"` | Person detector. Run `fetch_models.sh` again after changing it. |

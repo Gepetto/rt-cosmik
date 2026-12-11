@@ -12,6 +12,7 @@
 
 - [Overview](overview.md)
 - [Configuration](configuration.md)
+- [Throughput](throughput.md)
 - [Outputs and the human model](outputs.md)
 - [Data format and camera conventions](data-format.md)
 - [Recorded data and evaluation](offline.md)

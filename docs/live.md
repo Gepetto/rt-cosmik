@@ -193,8 +193,9 @@ The pipeline prints a line every couple of seconds while it runs:
 and a per-stage summary on exit. `wait` is time blocked waiting for every camera
 to publish a new frame, so a late camera shows up there rather than in `pose`.
 
-`kept %` is how many camera frames were processed. To see *where* frames were
-lost — a warm-up cost, or a recurring stall:
+`kept %` is how many camera frames were processed; [Throughput](throughput.md)
+gives it for each front-end configuration. To see *where* frames were lost — a
+warm-up cost, or a recurring stall:
 
 ```bash
 python3 scripts/python/eval/frame_drops.py output/<run>/markers.csv

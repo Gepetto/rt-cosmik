@@ -1,0 +1,64 @@
+# Throughput
+
+How fast the pipeline runs with each front-end configuration, what each setting
+costs in accuracy, and which to choose for your machine. To read the timings of
+your own session, and to replay the sample as if it were live, see
+[Live capture](live.md#reading-the-timings).
+
+The figure that matters is the share of camera frames processed: at 100 %, the
+pipeline keeps up with the cameras. `turns/s` is how many frame sets it could
+process per second; above the camera rate, the rest of the time it waits for
+the cameras.
+
+## Measured
+
+Four 1280 x 720 views at 40 fps (the sample, replayed live), an NVIDIA RTX
+4500 Ada with 32 CPU cores, nothing else running; medians.
+
+| NLF (`nlf_backend`) | Detection (`detection_mode`) | Detector runs (`detection_trigger`) | Turns/s | Camera frames processed | Pose ms (detector, NLF) |
+|---|---|---|---|---|---|
+| TensorRT | tiled | every frame (the defaults) | 60 | 100 % | 9.1 (3.8, 3.0) |
+| TensorRT | per view | every frame | 52 | 100 % | 11.6 (6.7, 2.8)\* |
+| TensorRT | tiled or per view | when lost | 76-78 | 100 % | 5.3 (0.2, 3.8) |
+| TorchScript | tiled | every frame | 43 | 93-100 % | 14.9 (3.9, 8.9)\* |
+| TorchScript | per view | every frame | 36-37 | 80-98 % | 19.5-19.9 (7.0, 9.3-10.5) |
+| TorchScript | tiled or per view | when lost | 52 | 99-100 % | 11.2 (0.2, 9.7) |
+
+\* Measured before the crop of a partly hidden person was added, which costs
+about 0.5 ms more per frame with the detector on every frame.
+
+The rest of a turn is the same in every configuration: the inverse kinematics,
+5.5 to 6 ms per frame on the CPU (36 joints' degrees of freedom, a horizon of
+10 frames), and about 2 ms for fusion, recording and the rest. At startup, the
+front end is ready in 0.4 s with the TensorRT engines, about 10 s with the
+TorchScript model.
+
+## What each setting costs in accuracy
+
+Against COMFI's motion capture:
+
+- **TensorRT and tiled detection** (`nlf_backend`, `detection_mode`): the same
+  accuracy as the TorchScript model with per-view detection. Over 36 trials of
+  6 participants, joint angles 10.70 against 10.71 deg on average, no trial
+  worse by more than 0.13 deg, and marker positions within 0.1 mm on average.
+- **The detector only when a view loses the person** (`detection_trigger =
+  "when_lost"`): the same joint angles; marker positions slightly worse on long
+  trials (up to 1.6 mm at the pelvis and 3.3 mm over the markers, on a 77 s
+  trial), each view's box being sized from the person's keypoints instead of by
+  the detector. A partly hidden person is cropped whole with either trigger
+  (see the [Overview](overview.md#1-landmarks-in-each-view)).
+
+## Choosing
+
+- **A workstation GPU:** the defaults, which keep up with four 40 fps cameras
+  with room to spare.
+- **A GPU that does not keep up** (camera frames processed below 100 %):
+  `detection_trigger = "when_lost"`, which takes the detector off most frames.
+- **Without the NLF TensorRT engine** (more than 8 cameras, which the engine
+  does not take, or no engine built for the GPU): `nlf_backend = "torchscript"`;
+  with four cameras, add `detection_trigger = "when_lost"` to keep up on a GPU
+  like the one above.
+- **Fewer cameras** mean less work per frame: each view is detected and cropped.
+
+The TensorRT engines are built for the GPU they run on, by
+`scripts/bash/fetch_models.sh` (see [Installation](installation.md#models)).
