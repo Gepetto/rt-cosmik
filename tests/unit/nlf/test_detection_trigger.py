@@ -332,7 +332,7 @@ def test_an_unknown_trigger_stops_the_estimator_at_once():
 def test_the_estimator_arguments_carry_the_trigger(monkeypatch):
     import rtcosmik.model_weights as model_weights
     from rtcosmik.config_loader import settings
-    monkeypatch.setattr(model_weights, "resolve_detector_engine", lambda base, cameras: base)
+    monkeypatch.setattr(model_weights, "detector_engine", lambda settings, cameras: "detector.engine")
     chosen = copy.copy(settings)
     chosen.detection_trigger = "when_lost"
     assert model_weights.estimator_arguments(chosen, 4)["trigger"] == "when_lost"
@@ -363,6 +363,7 @@ def test_detecting_when_lost_tracks_the_sample_like_detection_on_every_frame(gpu
     for trigger in ("every_frame", "when_lost"):
         chosen = copy.copy(settings)
         chosen.detection_trigger = trigger
+        chosen.nlf_backend, chosen.detection_mode = "torchscript", "per_view"   # as measured
         front_end, views = NLFFrontEnd(chosen, calibration, image_size=(W, H)), []
 
         def recorded(frame_set, front_end=front_end, views=views):

@@ -188,7 +188,8 @@ count from 1 to 6, and one more for tiled detection (`detection_mode`), at
 be chosen later without building anything. Engines are built non-dynamic, so the
 batch size is fixed at export time and the pipeline picks the engine matching
 the cameras in use. Build a subset with `BATCHES="2 4"`, and engines of other
-detectors with `YOLO_EXPORT_MODELS="yolo11n yolo26n"`.
+detectors with `YOLO_EXPORT_MODELS="yolo11n yolo26n"`. Last, it builds the NLF
+engine (below).
 
 An engine only works on the GPU model and with the TensorRT version that built
 it. After changing either, delete `weights/yolo/*.engine` and run the script
@@ -196,22 +197,24 @@ again.
 
 ### NLF engine
 
-With `nlf_backend = "tensorrt"` in `settings.py`, NLF runs as a TensorRT engine
-of its crop network instead of the TorchScript model. Build it once the weights
-are in `weights/`:
+NLF runs as a TensorRT engine of its crop network (`nlf_backend = "tensorrt"`,
+the default); `nlf_backend = "torchscript"` runs the released model instead,
+without an engine. `fetch_models.sh` builds the engine last, with:
 
 ```bash
-python3 scripts/python/core/export_nlf_engine.py
+python3 scripts/python/core/export_nlf_engine.py --if-needed
 ```
 
 This writes `weights/nlf/nlf_s_multi_0.2.2.engine` (`nlf_engine_path`), for the
 landmarks of `nlf_indices`, and next to it a `.json` naming what it was built
-from. It takes a few minutes and needs the `onnx` package. Without the engine,
-the TensorRT backend stops at startup and names this command.
+from. It takes about a minute on an idle workstation GPU and needs the `onnx` package.
+With `--if-needed` an engine that still matches is kept; without it, the engine
+is always rebuilt.
 
-The engine is refused at startup, with the same command, when it no longer
-matches: rebuild it after changing `nlf_indices` or the NLF weights, after
-upgrading TensorRT, and on another GPU model.
+The engine is refused at startup, naming this command, when it is missing or no
+longer matches: rebuild it after changing `nlf_indices` or the NLF weights,
+after upgrading TensorRT, and on another GPU model (running `fetch_models.sh`
+again does it).
 
 ## Inverse kinematics solver
 

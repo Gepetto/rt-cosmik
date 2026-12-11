@@ -518,6 +518,7 @@ def test_default_front_end_uses_the_given_image_size(monkeypatch):
     from rtcosmik.pipeline.frame_pipeline import NLFFrontEnd
     built = {}
     monkeypatch.setattr(nlf, "NLFEstimator", lambda **kwargs: built.update(kwargs))
+    monkeypatch.setattr("rtcosmik.model_weights.detector_engine", lambda settings, cameras: "detector.engine")
 
     NLFFrontEnd(settings, _calibration(), image_size=(640, 480))
     assert built["image_size"] == (640, 480)
@@ -541,6 +542,7 @@ def test_the_default_front_end_passes_the_held_views_on(monkeypatch):
 
     passed = {}
     monkeypatch.setattr(nlf, "NLFEstimator", StubEstimator)
+    monkeypatch.setattr("rtcosmik.model_weights.detector_engine", lambda settings, cameras: "detector.engine")
     monkeypatch.setattr(nlf, "extract_views",
                         lambda out, cameras, held=(): passed.update(held=held))
     NLFFrontEnd(settings, _calibration())(None)

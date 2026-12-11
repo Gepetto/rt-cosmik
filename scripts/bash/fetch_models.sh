@@ -190,3 +190,11 @@ fi
 done
 
 echo "[OK] All engines ready in ${YOLO_DIR}"
+
+# -------- NLF engine --------
+# The TensorRT engine of NLF's crop network (settings.nlf_backend = "tensorrt",
+# the default), for the landmarks of settings.nlf_indices on this GPU, at
+# settings.nlf_engine_path; kept when it still matches the NLF weights, the
+# landmarks, TensorRT and the GPU.
+echo "[INFO] NLF engine for the landmarks of settings.nlf_indices"
+python3 "${ROOT_DIR}/scripts/python/core/export_nlf_engine.py" --if-needed

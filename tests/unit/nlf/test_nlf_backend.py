@@ -34,25 +34,25 @@ K = np.array([[1000.0, 0.0, 640.0], [0.0, 1000.0, 360.0], [0.0, 0.0, 1.0]])
 
 def test_every_entry_point_gets_the_backend_from_the_settings(monkeypatch):
     import rtcosmik.model_weights as model_weights
-    monkeypatch.setattr(model_weights, "resolve_detector_engine",
-                        lambda base, cameras: f"{base} for {cameras}")
+    monkeypatch.setattr(model_weights, "tiled_detector_engine",
+                        lambda base, imgsz: f"{base} tiled at {imgsz[0]}x{imgsz[1]}")
     chosen = copy.copy(settings)
-    chosen.nlf_backend = "tensorrt"
+    chosen.nlf_backend = "torchscript"      # not the default: read from the settings
 
     args = model_weights.estimator_arguments(chosen, 4)
 
-    assert args == {"yolo_path": f"{settings.yolo_path} for 4", "detection": "per_view",
+    assert args == {"yolo_path": f"{settings.yolo_path} tiled at 736x1280", "detection": "tiled",
                     "tiled_imgsz": (736, 1280), "trigger": "every_frame",
                     "nlf_path": settings.nlf_path,
                     "cano_path": settings.cano_path, "indices": settings.nlf_indices,
                     "conf": settings.yolo_conf, "imgsz": settings.yolo_imgsz,
-                    "device": settings.device, "backend": "tensorrt",
+                    "device": settings.device, "backend": "torchscript",
                     "engine_path": settings.nlf_engine_path}
 
 
 def test_the_engine_is_looked_for_beside_the_nlf_weights():
     for loaded in (settings, DefaultSettings()):
-        assert loaded.nlf_backend == "torchscript"
+        assert loaded.nlf_backend == "tensorrt"
         assert loaded.nlf_engine_path == str(Path(loaded.nlf_path).with_suffix(".engine"))
 
 
@@ -222,6 +222,7 @@ def test_the_backends_give_the_same_landmarks_and_joint_angles_on_the_sample(nlf
     for backend, engine_path in (("torchscript", None), ("tensorrt", nlf_engine)):
         chosen = copy.copy(settings)
         chosen.nlf_backend, chosen.nlf_engine_path = backend, str(engine_path)
+        chosen.detection_mode = "per_view"      # the backends compared on the same boxes
         front_end, views = NLFFrontEnd(chosen, calibration, image_size=(W, H)), []
 
         def recorded(frame_set, front_end=front_end, views=views):

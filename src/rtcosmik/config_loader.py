@@ -171,14 +171,14 @@ class DefaultSettings:
     # MODELS
     cano_path: str = field(init=False)
     nlf_path: str = field(init=False)
-    nlf_backend: str = "torchscript"  # or "tensorrt": the engine at nlf_engine_path
+    nlf_backend: str = "tensorrt"  # the engine at nlf_engine_path; or "torchscript"
     nlf_engine_path: str = field(init=False)
     fusion: str = "invvar"  # "invvar", "mean" or "median"
     yolo_model: str = "yolov10n"
     yolo_path: str = field(init=False)
     yolo_conf: float = 0.2
     yolo_imgsz: int = 640
-    detection_mode: str = "per_view"  # or "tiled": 2 to 4 views in one detector image
+    detection_mode: str = "tiled"  # 2 to 4 views in one detector image; or "per_view"
     yolo_tiled_imgsz: tuple = (736, 1280)  # (height, width) of that image
     detection_trigger: str = "every_frame"  # or "when_lost": keypoint boxes between detections
 

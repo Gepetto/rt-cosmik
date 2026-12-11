@@ -14,9 +14,9 @@ camera rate, 40 Hz with four 720p webcams on one workstation.
 ### 1. Landmarks in each view
 
 A person detector (YOLO, as a TensorRT engine) finds the operator in every image,
-in one batch over all cameras (or, with `detection_mode = "tiled"`, in one image
-holding all of them), and keeps tracking the same person in each view from frame
-to frame. With `detection_trigger = "when_lost"` it runs only on the first frame
+in one image holding all the views shrunk, with 2 to 4 cameras, or else in one
+batch over all cameras (`detection_mode`), and keeps tracking the same person in
+each view from frame to frame. With `detection_trigger = "when_lost"` it runs only on the first frame
 and when a view loses the person (NLF's uncertainty then says the box holds
 nobody); in between, each view's box follows the person's keypoints, and most
 frames skip the detector. When it misses that person in a view, the view's last
@@ -30,8 +30,9 @@ only background. When part of the person is hidden, say their legs behind a
 bench, the detector boxes only what it sees; NLF is then given the box of their
 whole body instead, from their keypoints in the previous frame: given only the
 visible part, it estimates the whole body much worse.
-[NLF](https://github.com/isarandi/nlf) (Neural Localizer Fields) then regresses,
-for each view, the 3D position of 43 landmarks: points of the SMPL-X body
+[NLF](https://github.com/isarandi/nlf) (Neural Localizer Fields), run as a
+TensorRT engine of its crop network (or as the released TorchScript model,
+`nlf_backend`), then regresses, for each view, the 3D position of 43 landmarks: points of the SMPL-X body
 template placed where anatomical markers sit, on the pelvis,
 the spine, the limbs, the hands, the feet and the head. Positions are metric,
 in metres, in that camera's own frame, and each comes with an uncertainty. The

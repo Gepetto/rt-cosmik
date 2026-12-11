@@ -85,10 +85,10 @@ class Settings:
     ### NLF ###
     cano_path: str = field(init=False)
     nlf_path: str = field(init=False)
-    # "torchscript" runs the released NLF model; "tensorrt" runs its crop network
-    # as a TensorRT engine, at nlf_engine_path, which
-    # scripts/python/core/export_nlf_engine.py builds (docs/installation.md).
-    nlf_backend: str = "torchscript"
+    # "tensorrt" runs NLF's crop network as a TensorRT engine, at nlf_engine_path,
+    # which scripts/bash/fetch_models.sh builds for this GPU (docs/installation.md);
+    # "torchscript" runs the released NLF model, the reference.
+    nlf_backend: str = "tensorrt"
     nlf_engine_path: str = field(init=False)
     nlf_indices = [             # For SMPLX model
         8421, 5727, 8371, 5677, # pelvis: RASI, LASI, RPSI, LPSI 
@@ -125,11 +125,12 @@ class Settings:
     # (height, width, multiples of 32), in one call. Tiled detection applies to
     # 2 to 4 cameras; 1, 5 or 6 are detected per view. fetch_models.sh builds
     # the engines of both.
-    detection_mode: str = "per_view"
+    detection_mode: str = "tiled"
     yolo_tiled_imgsz = (736, 1280)
     # When the detector runs: "every_frame"; or "when_lost", on the first frame
     # and when a view loses the person, each view's box following NLF's
-    # keypoints of the previous frame in between (most frames skip the detector).
+    # keypoints of the previous frame in between (most frames skip the detector:
+    # for a GPU that cannot keep up with the cameras otherwise).
     detection_trigger: str = "every_frame"
 
     #### IK AND DATA HANDLING ###

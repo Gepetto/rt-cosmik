@@ -34,9 +34,9 @@ scripts/bash/fetch_models.sh
 python3 scripts/python/core/run_ocp_codegen.py --backend acados --profile realtime
 ```
 
-The first downloads the network weights and builds a TensorRT engine of the
-detector for each camera count. The second generates and compiles the solver,
-in about a minute.
+The first downloads the network weights and builds the TensorRT engines for
+this GPU: the detector's, for each camera count and for tiled detection, and
+NLF's. The second generates and compiles the solver, in about a minute.
 
 ## 3. Run the sample
 
