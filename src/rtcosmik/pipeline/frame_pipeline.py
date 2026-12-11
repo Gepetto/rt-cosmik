@@ -136,6 +136,8 @@ class FrameResult:
             frame with one is DEGRADED, or LOST if every view was held.
         offline_views: the cameras that gave no image for this frame, which
             were left out (see :meth:`FramePipeline.process`).
+        person_changed: on the frame that warned that the tracked person may
+            have changed, why (see :meth:`FramePipeline.process`); else None.
     """
     status: FrameStatus
     fused: Optional[np.ndarray] = None
@@ -149,6 +151,7 @@ class FrameResult:
     restarted: bool = False
     held_views: tuple = ()
     offline_views: tuple = ()
+    person_changed: Optional[str] = None
 
 
 class NLFFrontEnd:
@@ -211,6 +214,7 @@ class FramePipeline:
                                   logger=logger)
         self._calibrated = False
         self._lost = 0   # consecutive LOST frames up to the last one processed
+        self._change = None   # why this frame warned of a change of person
         self._logger = logger or LOGGER
         # Frames processed, LOST ones included, and the one of the last restart.
         self._frame = -1
@@ -364,12 +368,13 @@ class FramePipeline:
         timings["ik"] = (time.perf_counter() - t_ik) * 1e3
         if self._watch_proportions:
             self._check_proportions(mks_dict)
+        changed, self._change = self._change, None
         # A copy: the solver may return a view of a state it overwrites next frame.
         return FrameResult(status, fused=p3d, markers=markers, q=np.array(q, copy=True),
                            timings_ms=timings, valid_views=valid_views,
                            fused_views=fused_views, missing=missing,
                            restarted=restarted, held_views=held,
-                           offline_views=offline)
+                           offline_views=offline, person_changed=changed)
 
     def _check_proportions(self, mks_dict):
         """Warn when the body proportions are off the calibrated ones (see
@@ -392,6 +397,7 @@ class FramePipeline:
                           f"{'larger' if scale > 1 else 'smaller'} than calibrated")
 
     def _warn_change(self, why):
+        self._change = why
         self._logger.warning("[IK] the tracked person may have changed (%s): recalibrate "
                              "the model while they stand still ('c' in a live session)", why)
 

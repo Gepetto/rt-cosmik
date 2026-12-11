@@ -613,6 +613,16 @@ def test_a_person_seen_again_after_3_s_with_nobody_tracked_is_warned_about(
         assert any("nobody tracked for 3.0 s" in r.getMessage() for r in caplog.records)
 
 
+
+def test_the_warning_of_a_change_is_on_its_frame(stub_solver):
+    """For a consumer without the log, such as the ROS 2 bridge's status."""
+    pipeline = _pipeline([_person()] * FS + [_unseen()] * (3 * FS) + [_person()] * 3)
+
+    changed = [pipeline.process(None).person_changed for _ in range(4 * FS + 3)]
+
+    assert changed[4 * FS] == "nobody tracked for 3.0 s"
+    assert changed[:4 * FS] + changed[4 * FS + 1:] == [None] * (4 * FS + 2)
+
 def test_nobody_in_view_before_the_first_calibration_is_no_change(stub_solver, caplog):
     pipeline = _pipeline([_unseen()] * (5 * FS) + [_person()] * 2)
 

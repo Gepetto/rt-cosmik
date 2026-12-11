@@ -97,6 +97,11 @@ were set: `docs/howto/ros2.md`, "The collision body".
 `/rtcosmik/status` tells a person lost (a `lost` status) from a pipeline that
 stopped (no status for more than about 2 s): `docs/howto/ros2.md`, "The status".
 
+A camera that stops leaves the bridge running on the others. When the tracked
+person may have changed, the status says so (`person_changed`); the service
+`/rtcosmik/recalibrate` (`std_srvs/srv/Trigger`) calibrates the model on the new
+person: `docs/howto/ros2.md`, "Cameras and a change of person".
+
 ## Testing without a rig
 
 Recordings can be replayed through the live path, paced at their own frame rate:

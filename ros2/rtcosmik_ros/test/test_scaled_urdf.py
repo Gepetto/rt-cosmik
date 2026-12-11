@@ -1,6 +1,7 @@
 """The calibrated model's URDF is written under ROS's home, where the user can
 write, and robot_state_publisher publishes that file: nothing is written into
-the installed package or a source tree.
+the installed package or a source tree. A recalibration (/rtcosmik/recalibrate)
+writes the new person's URDF and hands it to robot_state_publisher.
 
 Opt-in, RTCOSMIK_ROS_TESTS=1: it needs ROS 2 sourced, the GPU, the models and
 the sample (scripts/bash/fetch_sample.sh).
@@ -28,6 +29,7 @@ if not VIDEOS.is_dir():
 
 from rclpy.qos import DurabilityPolicy, QoSProfile, ReliabilityPolicy  # noqa: E402
 from std_msgs.msg import String  # noqa: E402
+from std_srvs.srv import Trigger  # noqa: E402
 
 SETTINGS = """from runpy import run_path
 Base = run_path({settings!r})["Settings"]
@@ -43,7 +45,7 @@ class Settings(Base):
 """
 
 
-def test_the_scaled_urdf_is_written_under_ros_home_and_published(tmp_path):
+def test_the_scaled_urdf_is_written_under_ros_home_and_published_again_on_recalibration(tmp_path):
     workspace = tmp_path / "ws"
     workspace.mkdir()
     subprocess.run(["colcon", "build", "--base-paths", str(REPO / "ros2")], cwd=workspace, check=True,
@@ -51,6 +53,7 @@ def test_the_scaled_urdf_is_written_under_ros_home_and_published(tmp_path):
     settings = tmp_path / "settings.py"
     settings.write_text(SETTINGS.format(settings=str(REPO / "settings.py")))
     ros_home = tmp_path / "ros_home"
+    written = ros_home / "rtcosmik_ros" / "human_scaled.urdf"
     domain = random.randint(20, 200)
     env = {**os.environ, "ROS_DOMAIN_ID": str(domain), "ROS_HOME": str(ros_home),
            "RTCOSMIK_SETTINGS_PATH": str(settings),
@@ -77,6 +80,16 @@ def test_the_scaled_urdf_is_written_under_ros_home_and_published(tmp_path):
         end = time.monotonic() + 20
         while not published and time.monotonic() < end:
             rclpy.spin_once(node, timeout_sec=0.2)
+        assert published, log.read_text()[-3000:]
+        first_written = written.read_text()
+
+        client = node.create_client(Trigger, "/rtcosmik/recalibrate")
+        assert client.wait_for_service(timeout_sec=10)
+        answer = client.call_async(Trigger.Request())
+        rclpy.spin_until_future_complete(node, answer, timeout_sec=10)
+        end = time.monotonic() + 60
+        while len(published) < 2 and time.monotonic() < end:
+            rclpy.spin_once(node, timeout_sec=0.2)
         node.destroy_node()
         rclpy.shutdown()
     finally:
@@ -96,10 +109,12 @@ def test_the_scaled_urdf_is_written_under_ros_home_and_published(tmp_path):
                 continue
             break
 
-    written = ros_home / "rtcosmik_ros" / "human_scaled.urdf"
-    assert written.is_file()
-    assert published and published[0].data == written.read_text()
+    assert published[0].data == first_written
     assert "human_scaled" in published[0].data
+    assert answer.result().success
+    # Calibrated on another frame: other segment lengths, published again.
+    assert len(published) == 2, log.read_text()[-3000:]
+    assert published[1].data == written.read_text() != published[0].data
     share = workspace / "install" / "rtcosmik_ros" / "share" / "rtcosmik_ros" / "urdf"
     assert not (share / "human_scaled.urdf").exists()
     assert not (PACKAGE / "urdf" / "human_scaled.urdf").exists()

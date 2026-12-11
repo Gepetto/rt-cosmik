@@ -51,16 +51,40 @@ message holds one `DiagnosticStatus`, named `rtcosmik: person tracking`:
 - `message`: the frame's status, `calibrating`, `tracking`, `degraded` or
   `lost`, as the recordings' `status` column ([Frame status](../outputs.md#frame-status)).
 - `level`: `OK` for calibrating and tracking, `WARN` for degraded, `ERROR` for
-  lost, for monitoring tools such as `rqt_runtime_monitor`.
+  lost, for monitoring tools such as `rqt_runtime_monitor`. Tracking is `WARN`
+  too while `person_changed` is set.
 - `values`: the recordings' status columns, by name, as text: `valid_views`,
   `consecutive_lost`, `restarted`, `missing`, each camera's `view_<i>`
-  (`fresh`, `held`, `none` or `offline`), the timings and capture times.
+  (`fresh`, `held`, `none` or `offline`), the timings and capture times. Then
+  `person_changed`: empty, or why the tracked person may have changed since the
+  model was calibrated (below).
 
 A person lost is a `lost` status. A pipeline that stalled, stopped or crashed
 publishes no status at all: while tracking, one arrives every 17-40 ms (on the
 sample, 24 ms median, 39 ms at the 99th percentile), and the frame the model is
 calibrated on takes about 1 s. So no status for more than about 2 s means the
 pipeline is not running; diagnostics tools call that STALE.
+
+## Cameras and a change of person
+
+The bridge runs live as [Live capture](../live.md) does:
+
+- **A camera that stops** (unplugged, frozen, or its recording ended) is
+  offline once the others have gone on for 0.5 s: the frames are processed
+  without it, `degraded`, its `view_<i>` `offline`, and it rejoins when it
+  sends again ([When a camera stops](../live.md#when-a-camera-stops)).
+- **A change of person** is warned about, in the log and as the status's
+  `person_changed`, when someone is tracked after 3 s with nobody, or when the
+  body proportions drift from the calibrated ones
+  ([When the person changes](../live.md#when-the-person-changes)). To calibrate
+  the model on the new person, while they stand still in full view:
+
+  ```bash
+  ros2 service call /rtcosmik/recalibrate std_srvs/srv/Trigger
+  ```
+
+  The next frame they are tracked in is `calibrating` again; the bridge writes
+  their URDF and hands it to `robot_state_publisher`, which publishes it again.
 
 ## The collision body
 

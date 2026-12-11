@@ -2,6 +2,7 @@
 import os
 import threading
 import time
+from typing import NamedTuple, Optional
 
 import cv2
 
@@ -47,6 +48,81 @@ class CameraWatch:
         return tuple(i for i, moved in enumerate(self._moved)
                      if moved is not None and newest - moved > self.timeout)
 
+
+
+class FrameSet(NamedTuple):
+    """One set of a live rig's newest frames (:class:`NewestFrames`), one entry
+    per camera."""
+    frames: list      # the image, or None for an offline camera
+    stamps: list      # when it was grabbed, s since 1970-01-01 UTC; NaN offline
+    counters: list    # the camera's frame counter; NaN offline
+    advance: Optional[int]  # how many frames the first camera of the set moved
+                            # on since the last set: 1 keeps up; None at first
+
+
+class NewestFrames:
+    """The newest image of every camera of a live rig, read from the shared
+    memory its camera processes publish to.
+
+    :meth:`read` gives a :class:`FrameSet` once every camera has sent a new
+    image since the last set, except those offline (:class:`CameraWatch`):
+    their entries are None and NaN, and the set goes on without them. Images
+    that arrived meanwhile are skipped, so the delay never grows. A camera
+    going offline or coming back is logged. The standalone live process and
+    the ROS 2 bridge both read their frames here.
+
+    Args:
+        frame_counters, camera_buffers, camera_locks, timestamp_buffers: the
+            camera processes' shared memory, one entry per camera (see
+            :func:`~rtcosmik.utils.mp_utils.create_camera_shared_ressources`).
+        frame_shape: ``(height, width, 3)`` of the images.
+        logger: optional logger.
+        clock: seconds, for the offline timeout; ``time.perf_counter``.
+    """
+
+    def __init__(self, frame_counters, camera_buffers, camera_locks, timestamp_buffers,
+                 frame_shape, logger=None, clock=time.perf_counter):
+        self._shared = list(zip(camera_locks, camera_buffers, timestamp_buffers, frame_counters))
+        self._shape = frame_shape
+        self._logger = logger or LOGGER
+        self._clock = clock
+        self._watch = CameraWatch(len(self._shared))
+        self._last = [0] * len(self._shared)   # each camera's counter in the last set
+        self.offline = ()
+
+    def read(self):
+        """The newest frames, or None while a camera that is not offline has
+        sent none since the last set."""
+        n = len(self._shared)
+        frames, stamps, counters = [None] * n, [float("nan")] * n, [float("nan")] * n
+        seen = []
+        for i, (lock, buffer, timestamp_buffer, counter) in enumerate(self._shared):
+            with lock:
+                seen.append(counter.value)
+                if counter.value > self._last[i]:
+                    timestamp = bytes(timestamp_buffer[:]).decode().strip("\x00")
+                    if timestamp == "":   # nothing written yet
+                        continue
+                    frames[i] = np.frombuffer(buffer, dtype=np.uint8).reshape(self._shape).copy()
+                    stamps[i] = datetime.fromisoformat(timestamp).timestamp()
+                    counters[i] = counter.value
+
+        offline = self._watch.update(seen, self._clock())
+        for i in sorted(set(offline) - set(self.offline)):
+            self._logger.warning("[CAP] view_%d: no new frame for %.1f s while the others "
+                                 "sent theirs; processing without it", i, self._watch.timeout)
+        for i in sorted(set(self.offline) - set(offline)):
+            self._logger.warning("[CAP] view_%d is back", i)
+        self.offline = offline
+
+        fresh = [i for i, frame in enumerate(frames) if frame is not None]
+        if not fresh or len(fresh) + len(offline) < n:
+            return None
+        first = fresh[0]
+        advance = counters[first] - self._last[first] if self._last[first] else None
+        for i in fresh:
+            self._last[i] = counters[i]
+        return FrameSet(frames, stamps, counters, advance)
 
 class Camera(Process):
     """Grab one camera's images in step with the others, into shared memory.

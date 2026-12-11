@@ -1,7 +1,6 @@
 #!/usr/bin/env python3
 """ROS 2 bridge: publish RT-COSMIK outputs for visualization and control."""
 
-from datetime import datetime
 from multiprocessing import Event as MPEvent
 import os
 import signal
@@ -18,6 +17,9 @@ import rclpy
 from rclpy.node import Node
 from rclpy.qos import QoSProfile, ReliabilityPolicy, DurabilityPolicy
 from rclpy.signals import SignalHandlerOptions
+from rcl_interfaces.msg import Parameter, ParameterType, ParameterValue
+from rcl_interfaces.srv import SetParameters
+from std_srvs.srv import Trigger
 
 from diagnostic_msgs.msg import DiagnosticArray, DiagnosticStatus, KeyValue
 from geometry_msgs.msg import Pose, PoseArray, TransformStamped
@@ -29,7 +31,7 @@ from builtin_interfaces.msg import Time as TimeMsg
 
 from ament_index_python.packages import get_package_share_directory
 
-from rtcosmik.camera.camera import Camera
+from rtcosmik.camera.camera import Camera, NewestFrames
 from rtcosmik.camera.cam_utils import (
     anchor_first,
     load_camera_parameters,
@@ -47,6 +49,32 @@ from rtcosmik_ros.runtime_paths import default_scaled_urdf_path
 from rtcosmik_ros.urdf_export import save_scaled_urdf
 
 INIT_DONE_TOKEN = "RTCOSMIK_INIT_DONE"
+# The launch file's robot_state_publisher, handed the new person's URDF after a
+# recalibration: it reads its robot_description once, at start.
+ROBOT_STATE_PUBLISHER = 'rtcosmik_robot_state_publisher'
+
+
+class CoreLogger:
+    """The node's logger for the toolbox's code, which logs as the logging
+    module does (``message % args``), where rclpy's takes one string."""
+
+    def __init__(self, logger):
+        self._logger = logger
+
+    def debug(self, message, *args):
+        self._logger.debug(message % args if args else message)
+
+    def info(self, message, *args):
+        self._logger.info(message % args if args else message)
+
+    def warning(self, message, *args):
+        self._logger.warning(message % args if args else message)
+
+    def error(self, message, *args):
+        self._logger.error(message % args if args else message)
+
+    def exception(self, message, *args):
+        self.error((message % args if args else message) + '\n' + traceback.format_exc())
 
 
 # The status topic's levels: a lost person is an error for whoever relies on
@@ -104,6 +132,15 @@ class RTCosmikMarkerBridge(Node):
         # frame processed (docs/howto/ros2.md, "The status").
         self.status_publisher_ = self.create_publisher(
             DiagnosticArray, '/rtcosmik/status', self._reliable_qos)
+        # Why the tracked person may have changed, since the last calibration.
+        self._person_changed = ''
+        # Calibrates the model anew, for a new person, on the next frame they
+        # are tracked in (FramePipeline.recalibrate), as 'c' in a live session.
+        self._recalibrate = threading.Event()
+        self.create_service(Trigger, '/rtcosmik/recalibrate', self._on_recalibrate)
+        self._description_client = self.create_client(
+            SetParameters, f'/{ROBOT_STATE_PUBLISHER}/set_parameters')
+        self._core_logger = CoreLogger(self.get_logger())
         self.tf_broadcaster_ = TransformBroadcaster(self) if self.publish_base_tf else None
 
         self.stop_event = None
@@ -119,7 +156,6 @@ class RTCosmikMarkerBridge(Node):
         self._camera_timestamps = []
         self._camera_locks = []
         self._frame_counters = []
-        self._last_frame_counters = []
         self._mtxs = None
         self._dists = None
         self._projections = None
@@ -302,7 +338,6 @@ class RTCosmikMarkerBridge(Node):
             for i in range(self._num_cameras)
         ]
 
-        self._last_frame_counters = [0] * self._num_cameras
         self.processes = camera_processes
         for process in self.processes:
             process.start()
@@ -318,55 +353,14 @@ class RTCosmikMarkerBridge(Node):
                 self.stop_event.set()
             raise RuntimeError(f'Camera process failure detected: {dead}')
 
-    def _build_bundle_stamp(self, timestamps):
-        parsed = []
-        for ts in timestamps:
-            try:
-                parsed.append(datetime.strptime(ts, "%Y-%m-%d %H:%M:%S.%f"))
-            except Exception:
-                continue
-
-        if not parsed:
+    def _bundle_stamp(self, stamps):
+        """A frame set's stamp: its cameras' mean capture time (offline ones
+        left out), or now when none has one."""
+        known = [stamp for stamp in stamps if np.isfinite(stamp)]
+        if not known:
             return self.get_clock().now().to_msg()
-
-        avg_epoch_s = sum(dt.timestamp() for dt in parsed) / len(parsed)
-        sec = int(avg_epoch_s)
-        nanosec = int((avg_epoch_s - sec) * 1e9)
-        return TimeMsg(sec=sec, nanosec=nanosec)
-
-    def _read_synchronized_frames(self):
-        frames = [None] * self._num_cameras
-        new_counters = self._last_frame_counters.copy()
-        timestamps = [None] * self._num_cameras
-        for i, (lock, buffer, cam_ts, frame_counter) in enumerate(
-            zip(
-                self._camera_locks,
-                self._camera_buffers,
-                self._camera_timestamps,
-                self._frame_counters,
-            )
-        ):
-            with lock:
-                if frame_counter.value <= self._last_frame_counters[i]:
-                    continue
-
-                timestamp = bytes(cam_ts[:]).decode().strip('\x00')
-                if timestamp == '':
-                    continue
-
-                arr = np.frombuffer(buffer, dtype=np.uint8)
-                frame = arr.reshape(self._frame_shape).copy()
-                frames[i] = frame
-                new_counters[i] = frame_counter.value
-                timestamps[i] = timestamp
-
-        if any(frame is None for frame in frames):
-            return None
-
-        self._last_frame_counters = new_counters
-        # Each camera's capture time in seconds since the epoch, as recorded.
-        seconds = [datetime.strptime(ts, "%Y-%m-%d %H:%M:%S.%f").timestamp() for ts in timestamps]
-        return frames, self._build_bundle_stamp(timestamps), new_counters, seconds
+        mean = sum(known) / len(known)
+        return TimeMsg(sec=int(mean), nanosec=int((mean - int(mean)) * 1e9))
 
     def _write_scaled_urdf_from_pin_model(
         self,
@@ -503,13 +497,23 @@ class RTCosmikMarkerBridge(Node):
         every frame of the recordings in order, then the end; otherwise the newest
         frames of the camera processes."""
         if not self._replay_every_frame:
+            # As the standalone live process: a camera the others went on
+            # without is offline, and the frames are processed without it.
+            reader = NewestFrames(self._frame_counters, self._camera_buffers, self._camera_locks,
+                                  self._camera_timestamps, self._frame_shape,
+                                  logger=self._core_logger)
             last_health_check_t = 0.0
             while self.stop_event is not None and not self.stop_event.is_set():
                 now_t = time.monotonic()
                 if now_t - last_health_check_t > 1.0:
                     self._assert_camera_processes_alive()
                     last_health_check_t = now_t
-                yield self._read_synchronized_frames()
+                frame_set = reader.read()
+                if frame_set is None:
+                    yield None
+                    continue
+                yield (frame_set.frames, self._bundle_stamp(frame_set.stamps), frame_set.counters,
+                       frame_set.stamps)
             return
         width, height = self._frame_shape[1], self._frame_shape[0]
         source = OfflineVideoSource(paths=self._replay_sources, size_wh=(width, height), loop=False)
@@ -530,7 +534,7 @@ class RTCosmikMarkerBridge(Node):
         # This thread owns the recorder: it records every frame, and closes it
         # once it stops processing (destroy_node waits for that).
         recorder = Recorder(settings, self._num_cameras,
-                            logger=self.get_logger()).start()
+                            logger=self._core_logger).start()
         human_model = None
         human_data = None
 
@@ -544,7 +548,7 @@ class RTCosmikMarkerBridge(Node):
                 settings, calibration,
                 front_end=NLFFrontEnd(settings, calibration,
                                       image_size=(self._frame_shape[1], self._frame_shape[0])),
-                logger=self.get_logger())
+                logger=self._core_logger)
 
             for frame_bundle in self._frames():
                 if frame_bundle is None:
@@ -552,7 +556,14 @@ class RTCosmikMarkerBridge(Node):
                     continue
                 frames, frame_stamp, counters, capture_times = frame_bundle
 
+                if self._recalibrate.is_set():
+                    self._recalibrate.clear()
+                    pipeline.recalibrate()
                 result = pipeline.process(frames)
+                if result.person_changed:
+                    self._person_changed = result.person_changed
+                elif result.status is FrameStatus.CALIBRATING:
+                    self._person_changed = ''
                 # Every processed frame is recorded and its status published, lost ones too.
                 recorder.record(counters, capture_times, result)
                 self._publish_status(result, frame_stamp, capture_times)
@@ -569,6 +580,8 @@ class RTCosmikMarkerBridge(Node):
                         human_collision_model=pipeline.solver.collision_model,
                     )
                     self._collision_body = CollisionBody(human_model)
+                    if self._init_done_announced:
+                        self._update_robot_description()
                     self._announce_initialization_done()
                     # Lets the replay sources advance past their held frame.
                     self._calibrated_event.set()
@@ -593,13 +606,41 @@ class RTCosmikMarkerBridge(Node):
             recorder.close()
             self.get_logger().info('RT-COSMIK runtime loop terminated.')
 
+    def _on_recalibrate(self, request, response):
+        self._recalibrate.set()
+        response.success = True
+        response.message = ('recalibrating on the next frame the person is tracked in: '
+                            'they should stand still, in full view of the cameras')
+        self.get_logger().info(response.message)
+        return response
+
+    def _update_robot_description(self):
+        """Hand robot_state_publisher the recalibrated person's URDF."""
+        if not self._description_client.service_is_ready():
+            self.get_logger().warning(
+                f'{ROBOT_STATE_PUBLISHER} not found: the robot description keeps the '
+                'previous calibration\'s segment lengths')
+            return
+        urdf = self.scaled_urdf_output_path.read_text()
+        future = self._description_client.call_async(SetParameters.Request(parameters=[
+            Parameter(name='robot_description', value=ParameterValue(
+                type=ParameterType.PARAMETER_STRING, string_value=urdf))]))
+        future.add_done_callback(lambda done: None if done.result().results[0].successful
+                                 else self.get_logger().warning(
+                                     'robot_state_publisher refused the new robot description: '
+                                     f'{done.result().results[0].reason}'))
+
     def _publish_status(self, result, stamp, capture_times):
         """The frame's status on /rtcosmik/status: the status word, a level for
         monitoring tools, and the recording's status columns as values."""
         values = status_values(result, settings.marker_names, self._num_cameras, capture_times)
+        values['person_changed'] = self._person_changed
+        level = STATUS_LEVELS[result.status]
+        if self._person_changed and level == DiagnosticStatus.OK:
+            # Tracked with the model of someone who may have left.
+            level = DiagnosticStatus.WARN
         status = DiagnosticStatus(
-            level=STATUS_LEVELS[result.status], name='rtcosmik: person tracking',
-            message=result.status.value,
+            level=level, name='rtcosmik: person tracking', message=result.status.value,
             values=[KeyValue(key=key, value=str(value)) for key, value in values.items()])
         self.status_publisher_.publish(DiagnosticArray(header=Header(stamp=stamp), status=[status]))
 

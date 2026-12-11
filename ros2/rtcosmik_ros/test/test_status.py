@@ -117,6 +117,8 @@ def test_every_processed_frame_has_its_status_published(tmp_path):
     for row, msg in zip(rows, statuses):
         (status,) = msg.status
         values = {value.key: value.value for value in status.values}
+        # The recording's status columns, and since when the person may have changed.
+        assert values.pop("person_changed") == ""
         assert values == {key: row[key] for key in values}
         assert status.message == values["status"]
     stamps = [(msg.header.stamp.sec, msg.header.stamp.nanosec) for msg in statuses]

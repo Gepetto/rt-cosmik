@@ -1,14 +1,13 @@
 """The live pipeline: one process from the cameras' images to joint angles."""
 import numpy as np
 import pinocchio as pin
-from datetime import datetime
 from multiprocessing import Process, Array, Lock, Value, Event, Queue
 from typing import List
 import time
 
 from rtcosmik.pipeline.frame_pipeline import (
     Calibration, FramePipeline, FrameStatus, NLFFrontEnd)
-from rtcosmik.camera.camera import NO_FRAME_TIMEOUT, CameraWatch
+from rtcosmik.camera.camera import NewestFrames
 from rtcosmik.saver.recorder import Recorder
 from rtcosmik.viewer.async_display import AsyncDisplay
 from rtcosmik.viewer.viewer import Viewer
@@ -93,7 +92,6 @@ class PipelineProcess(Process):
         self.report_every = report_every
         self.viewer_url = viewer_url
 
-        self.last_frame_counters = [0] * self.num_cameras
         self.frame_counters = frame_counters
 
         # Settings related parameters
@@ -120,15 +118,6 @@ class PipelineProcess(Process):
             1000.0 / max(loop, 1e-9), loop,
             float(np.median(recent["pose"])), float(np.median(recent["ik"])),
             100.0 / max(skip, 1e-9), len(recent["loop"]), window_s)
-
-    def _log_offline(self, before, now):
-        """Say which cameras went offline or came back (see the class docstring)."""
-        for i in sorted(set(now) - set(before)):
-            self.logger.warning("[CAP] view_%d: no new frame for %.1f s while the "
-                                "others sent theirs; processing without it",
-                                i, NO_FRAME_TIMEOUT)
-        for i in sorted(set(before) - set(now)):
-            self.logger.warning("[CAP] view_%d is back", i)
 
     def _log_timing(self, stage_ms, skipped):
         """What one pipeline turn cost, and whether it kept up with the cameras."""
@@ -192,51 +181,20 @@ class PipelineProcess(Process):
         display = AsyncDisplay(logger=self.logger)
         display.__enter__()
         viewer = None
-        watch = CameraWatch(self.num_cameras)
-        offline_before = ()
+        reader = NewestFrames(self.frame_counters, self.camera_buffers, self.camera_locks,
+                              self.timestamp_buffers, self.frame_shape, logger=self.logger)
 
         try:
             while not should_stop():
                     t_loop0 = time.perf_counter()
-                    # One entry per camera: None, NaN when it has no new frame.
-                    frames = [None] * self.num_cameras
-                    stamps = [float("nan")] * self.num_cameras
-                    new_counters = [float("nan")] * self.num_cameras
-                    counters = []
-                    for i, (lock, buffer, cam_ts, frame_counter) in enumerate(zip(self.camera_locks, self.camera_buffers, self.timestamp_buffers, self.frame_counters)):
-                        with lock:
-                            counters.append(frame_counter.value)
-                            #  Only accept data if this camera has produced a new frame
-                            if frame_counter.value > self.last_frame_counters[i]:
-                                # Read and copy shared data atomically
-                                arr = np.frombuffer(buffer, dtype=np.uint8)
-                                frame = arr.reshape(self.frame_shape).copy()
-                                # Get current timestamp
-                                timestamp = bytes(cam_ts[:]).decode().strip('\x00')
-
-                                if timestamp == '': # empty data
-                                    continue
-                                else:
-                                    frames[i] = frame
-                                    stamps[i] = datetime.fromisoformat(timestamp).timestamp()
-                                new_counters[i] = frame_counter.value
-
-                    offline = watch.update(counters, time.perf_counter())
-                    if offline != offline_before:
-                        self._log_offline(offline_before, offline)
-                        offline_before = offline
-                    fresh = [i for i, frame in enumerate(frames) if frame is not None]
-                    # Wait for every camera, except those that are offline.
-                    if not fresh or len(fresh) + len(offline) < self.num_cameras:
+                    frame_set = reader.read()
+                    if frame_set is None:
                         continue
-
+                    frames, stamps, new_counters = frame_set.frames, frame_set.stamps, frame_set.counters
                     # How far the cameras moved on since the last processed
                     # frame: 1 means keeping up, more means frames were missed.
-                    first = fresh[0]
-                    if self.last_frame_counters[first]:
-                        skipped.append(new_counters[first] - self.last_frame_counters[first])
-                    for i in fresh:
-                        self.last_frame_counters[i] = new_counters[i]
+                    if frame_set.advance is not None:
+                        skipped.append(frame_set.advance)
                     t_wait = time.perf_counter()
 
                     if self.recalibrate_event is not None and self.recalibrate_event.is_set():
