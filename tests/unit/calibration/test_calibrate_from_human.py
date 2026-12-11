@@ -1,0 +1,192 @@
+"""calibrate_from_human.py: the landmarks it reads from a recording, and what it writes.
+
+The pose estimator and the video decoder are replaced by fakes, so no GPU, model
+or video is needed. The walk is test_human's: a body walking a circuit among
+four cameras of known extrinsics.
+"""
+import importlib.util
+import os
+import sys
+from pathlib import Path
+
+import numpy as np
+import pytest
+import torch
+
+sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "../../../src")))
+
+from rtcosmik import model_weights  # noqa: E402
+from rtcosmik.calibration import files  # noqa: E402
+from rtcosmik.calibration.human import FOOT_LANDMARKS  # noqa: E402
+from rtcosmik.camera import cam_utils  # noqa: E402
+from rtcosmik.config_loader import settings  # noqa: E402
+from rtcosmik.nlf import nlf  # noqa: E402
+from rtcosmik.utils import VideoReader  # noqa: E402
+
+from .test_human import CAMERAS, body, circuit, errors  # noqa: E402
+
+SCRIPT = Path(__file__).resolve().parents[3] / "scripts" / "python" / "calibration" \
+    / "calibrate_from_human.py"
+CAMERA_IDS = [0, 2, 4, 6]
+K = np.array([[900.0, 0.0, 640.0], [0.0, 900.0, 360.0], [0.0, 0.0, 1.0]])
+
+
+def load_script():
+    spec = importlib.util.spec_from_file_location("calibrate_from_human", SCRIPT)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def run_main(module, *arguments):
+    argv, sys.argv = sys.argv, [str(SCRIPT), *arguments]
+    try:
+        module.main()
+    finally:
+        sys.argv = argv
+
+
+# --- the landmarks of a recording ----------------------------------------------
+
+class FakeSource:
+    """Three frames of every video, as OfflineVideoSource gives them."""
+    opened = []
+
+    def __init__(self, paths, size_wh, loop):
+        self.paths, self.size_wh, self.loop = list(paths), size_wh, loop
+        self.frames, self.released = 3, False
+        FakeSource.opened.append(self)
+
+    def read(self):
+        if not self.frames:
+            return None
+        self.frames -= 1
+        return [np.zeros((4, 4, 3), np.uint8) for _ in self.paths]
+
+    def release(self):
+        self.released = True
+
+
+def millimetres(frame, view):
+    """The landmarks NLF reports for a view in a frame, in millimetres."""
+    count = len(settings.marker_names)
+    return 1000.0 * (frame + 1) + 10.0 * view + np.arange(3 * count, dtype=float).reshape(count, 3)
+
+
+class FakeEstimator:
+    """NLF's output for two views; the second sees nobody on the second frame."""
+    built = []
+
+    def __init__(self, **arguments):
+        self.arguments, self.frame, self.held_views = arguments, 0, ()
+        FakeEstimator.built.append(self)
+
+    def estimate_from_frames(self, frames):
+        count = len(settings.marker_names)
+        poses2d, poses3d, sigmas = [], [], []
+        for view in range(len(frames)):
+            if self.frame == 1 and view == 1:
+                poses2d.append([]), poses3d.append([]), sigmas.append([])
+                continue
+            poses2d.append([torch.zeros(count, 2)])
+            poses3d.append([torch.tensor(millimetres(self.frame, view), dtype=torch.float32)])
+            sigmas.append([torch.full((count,), 0.04)])
+        self.frame += 1
+        return {"poses2d": poses2d, "poses3d": poses3d, "uncertainties": sigmas}, {}, None, None
+
+
+def test_landmarks_are_each_views_in_metres_from_the_settings_front_end(monkeypatch):
+    FakeSource.opened, FakeEstimator.built = [], []
+    monkeypatch.setattr(VideoReader, "OfflineVideoSource", FakeSource)
+    monkeypatch.setattr(nlf, "NLFEstimator", FakeEstimator)
+    monkeypatch.setattr(model_weights, "detector_engine", lambda *_: "detector.engine")
+    intrinsics = [K.astype(np.float32), (K + 1.0).astype(np.float32)]
+
+    poses = load_script().landmarks(Path("walk"), [0, 2], intrinsics)
+
+    count = len(settings.marker_names)
+    assert poses.shape == (3, 2, count, 3)
+    assert np.allclose(poses[0, 1], millimetres(0, 1) / 1000.0)
+    assert np.allclose(poses[2, 0], millimetres(2, 0) / 1000.0)
+    assert np.isnan(poses[1, 1]).all() and np.isfinite(poses[1, 0]).all()
+    (source,) = FakeSource.opened
+    assert source.paths == [Path("walk/camera_0.mp4"), Path("walk/camera_2.mp4")]
+    assert source.size_wh == (settings.width, settings.height) and not source.loop
+    assert source.released
+    (estimator,) = FakeEstimator.built
+    expected = {**model_weights.estimator_arguments(settings, 2),
+                "image_size": (settings.width, settings.height), "cam_Ks": intrinsics}
+    assert estimator.arguments.keys() == expected.keys()
+    assert all(np.array_equal(estimator.arguments[k], v) if k == "cam_Ks"
+               else estimator.arguments[k] == v for k, v in expected.items())
+
+
+# --- what the script writes -------------------------------------------------------
+
+def walk_in_cameras(path):
+    """(F, C, J, 3) landmarks of settings.marker_names, in each camera's frame, for a walk."""
+    names = list(settings.marker_names)
+    rng = np.random.default_rng(2)
+    points = rng.uniform([-0.15, -0.25, 0.3], [0.15, 0.25, 1.5], (len(names), 3))
+    template = body()
+    points[names.index("Head")] = template[0]
+    for row, name in zip(template[1:7], FOOT_LANDMARKS):
+        points[names.index(name)] = row
+    world = points[None] + np.concatenate([path, np.zeros((len(path), 1))], axis=1)[:, None]
+    return np.stack([world @ R.T + T for R, T in CAMERAS], axis=1)
+
+
+@pytest.fixture
+def rig(tmp_path):
+    """A calibration directory holding the intrinsics only, and a recording's videos."""
+    root = tmp_path / "cam_params"
+    for camera_id in CAMERA_IDS:
+        files.save_intrinsics(K, np.zeros((1, 5)), 0.2, camera_id, str(root))
+    videos = tmp_path / "walk"
+    videos.mkdir()
+    for camera_id in CAMERA_IDS:
+        (videos / f"camera_{camera_id}.mp4").touch()
+    return str(root), str(videos)
+
+
+def run_on(rig, poses3d, cameras=CAMERA_IDS):
+    root, videos = rig
+    module = load_script()
+    module.landmarks = lambda *_: poses3d
+    run_main(module, "--videos", videos, "--cam-params", root,
+             "--cameras", *[str(c) for c in cameras])
+
+
+def test_a_walk_places_the_cameras_and_the_floor(rig):
+    root, _ = rig
+    run_on(rig, walk_in_cameras(circuit()))
+
+    rotations, translations = cam_utils.load_camera_parameters(root, CAMERA_IDS)[3:]
+    rotation_errors, translation_errors = errors(
+        [(R, np.ravel(T)) for R, T in zip(rotations, translations)])
+    # As test_human's exact observations: degrees, then metres.
+    assert rotation_errors.max() < 1e-4 and translation_errors.max() < 1e-5
+    # The floor under camera 0, z up: camera 0 is 1.4 m above it.
+    _, position = cam_utils.load_world_transformation(root, ref_camera=0, required=True)
+    assert position == pytest.approx([0.0, 0.0, 1.4], abs=1e-6)
+
+
+def test_a_person_who_stays_in_place_is_refused_and_nothing_written(rig):
+    root, _ = rig
+    standing = walk_in_cameras(np.zeros((240, 2)))
+    with pytest.raises(SystemExit, match="cannot calibrate on this recording"):
+        run_on(rig, standing)
+    assert not os.path.exists(os.path.join(root, "extrinsics"))
+
+
+def test_one_camera_is_refused(rig):
+    with pytest.raises(SystemExit, match="at least two cameras"):
+        run_on(rig, walk_in_cameras(circuit())[:, :1], cameras=[0])
+
+
+def test_a_missing_video_is_refused_by_name(rig):
+    root, videos = rig
+    os.remove(os.path.join(videos, "camera_4.mp4"))
+    with pytest.raises(SystemExit, match="camera_4.mp4"):
+        run_on(rig, walk_in_cameras(circuit()))
+    assert not os.path.exists(os.path.join(root, "extrinsics"))

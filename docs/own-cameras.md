@@ -64,6 +64,36 @@ both against the room. The images are kept in `output/calibration/`; add
 `--from-images` to calibrate from them again, and `--no-show` to leave out the
 other windows.
 
+### Without a checkerboard: from a person walking
+
+When a checkerboard cannot be shown to two cameras at once, for instance cameras
+that face each other across the workspace, the cameras can be placed from a
+recording of one person walking through the working area for about a minute:
+
+```bash
+python3 scripts/python/calibration/calibrate_from_human.py \
+    --videos <recording> --cam-params <calibration> --cameras 0 2 4 6
+```
+
+The recording holds one `camera_<id>.mp4` per camera, synchronized frame by
+frame, as a dataset's videos are. RT-COSMIK's own live recordings are not, so
+for now this places the cameras of a dataset, or of a rig whose cameras record
+in sync. It needs each camera's intrinsics in `--cam-params`, and replaces the
+camera pairs and the world frame there: z up from the floor, x along the first
+camera's viewing direction, origin on the floor under that camera. Run
+`set_world_frame.py` afterwards for another world frame. A recording in which
+the person does not walk across the area is refused.
+
+This calibration is for joint angles. On COMFI, with the default settings, three
+participants were each calibrated from their circular walk, then two of their
+tasks were replayed under both calibrations: the joint angles were as accurate
+as with the dataset's calibration (10.44° against 10.50°), but the markers were
+84 mm off instead of 53 mm, and the pelvis 75 mm instead of 37 mm. Cameras
+0.8 m apart were placed within 2° and 6 cm of the dataset's calibration, cameras
+5.4 m apart within 2.3° and 22 cm, and the floor within 2° and 6 cm. For
+positions in the room, or distances to a robot, use the checkerboard and the
+wand.
+
 Camera ids are the `/dev/video<id>` numbers when you calibrate; the
 calibration also records which USB port each camera is on, so a recabled rig is
 recognised later (see [Live capture](live.md#which-cameras-are-used)). The
