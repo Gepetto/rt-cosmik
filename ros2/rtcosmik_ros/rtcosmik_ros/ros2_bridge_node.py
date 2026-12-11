@@ -34,12 +34,9 @@ from rtcosmik.camera.cam_utils import (
     select_live_cameras,
 )
 from rtcosmik.config_loader import settings
-from rtcosmik.filtering.iir import MarkerFilter
-from rtcosmik.pipeline.solver import HumanSolver
+from rtcosmik.pipeline.frame_pipeline import Calibration, FramePipeline, FrameStatus, NLFFrontEnd
 from rtcosmik.saver.recorder import Recorder
-from rtcosmik.model_weights import resolve_detector_engine
-from rtcosmik.nlf.nlf import NLFEstimator, extract_views
-from rtcosmik.triangulation.triangulation import reconstruct_3d
+from rtcosmik.utils.VideoReader import OfflineVideoSource
 from rtcosmik.utils.mp_utils import create_camera_shared_ressources
 from rtcosmik_ros.urdf_export import save_scaled_urdf
 
@@ -290,6 +287,14 @@ class RTCosmikMarkerBridge(Node):
         # configuration and stays in settings.py.
         self.declare_parameter('replay_dir', '')
         replay_dir = self.get_parameter('replay_dir').value or ''
+        # Every frame of the recordings, in order, at processing speed, as
+        # run_pipeline.py processes a trial offline: the same results, frame for
+        # frame. A live replay is paced as cameras are, and skips frames when it
+        # falls behind.
+        self.declare_parameter('replay_every_frame', False)
+        self._replay_every_frame = bool(self.get_parameter('replay_every_frame').value)
+        if self._replay_every_frame and not replay_dir:
+            raise ValueError('replay_every_frame needs replay_dir: the recordings to replay')
 
         # The launch file always forwards this argument, so an override that was
         # not given arrives as an empty string rather than as an unset variable.
@@ -330,6 +335,7 @@ class RTCosmikMarkerBridge(Node):
             f'from {", ".join(sources)}'
         )
 
+        self._replay_sources = sources
         self._mtxs, self._dists, self._projections, _, _ = load_camera_parameters(
             cam_calib_path, camera_ids=cam_ids)
         try:
@@ -343,6 +349,12 @@ class RTCosmikMarkerBridge(Node):
             )
             self._world_r1_cam = np.eye(3, dtype=float)
             self._world_t1_cam = np.zeros(3, dtype=float)
+
+        if self._replay_every_frame:
+            # The processing loop reads the recordings itself: no camera process.
+            self.stop_event = MPEvent()
+            self._calibrated_event = MPEvent()
+            return
 
         (
             self._camera_buffers,
@@ -392,10 +404,6 @@ class RTCosmikMarkerBridge(Node):
         self.processes = camera_processes
         for process in self.processes:
             process.start()
-
-    def _frame_counter_values(self):
-        """Per-camera frame counters, for the recorded rows."""
-        return [int(c.value) for c in self._frame_counters]
 
     def _assert_camera_processes_alive(self):
         dead = []
@@ -477,7 +485,9 @@ class RTCosmikMarkerBridge(Node):
             return None
 
         self._last_frame_counters = new_counters
-        return frames, self._build_bundle_stamp(timestamps)
+        # Each camera's capture time in seconds since the epoch, as recorded.
+        seconds = [datetime.strptime(ts, "%Y-%m-%d %H:%M:%S.%f").timestamp() for ts in timestamps]
+        return frames, self._build_bundle_stamp(timestamps), new_counters, seconds
 
     def _write_scaled_urdf_from_pin_model(
         self,
@@ -663,87 +673,84 @@ class RTCosmikMarkerBridge(Node):
         self.collision_pose_array_publisher_.publish(pose_array)
         self.collision_marker_publisher_.publish(marker_array)
 
-    def _processing_loop(self):
-        first_sample = True
-        recorder = Recorder(settings, self._num_cameras,
-                            logger=self.get_logger()).start()
-        self._recorder = recorder
-        solver = HumanSolver(settings, logger=self.get_logger())
-        human_model = None
-        human_data = None
-        last_health_check_t = 0.0
-
-        try:
-            estimator = NLFEstimator(
-                yolo_path=resolve_detector_engine(settings.yolo_path, self._num_cameras),
-                nlf_path=settings.nlf_path,
-                cano_path=settings.cano_path,
-                image_size=(self._frame_shape[1], self._frame_shape[0]),
-                cam_Ks=self._mtxs,
-                indices=settings.nlf_indices,
-                conf=settings.yolo_conf,
-                imgsz=settings.yolo_imgsz,
-                device=settings.device,
-            )
-
-            marker_filter = MarkerFilter(len(settings.marker_names), settings)
-
+    def _frames(self):
+        """The frames to process: each a (frames, stamp, counters, capture times)
+        tuple, or None when no new set is ready yet. With ``replay_every_frame``,
+        every frame of the recordings in order, then the end; otherwise the newest
+        frames of the camera processes."""
+        if not self._replay_every_frame:
+            last_health_check_t = 0.0
             while self.stop_event is not None and not self.stop_event.is_set():
                 now_t = time.monotonic()
                 if now_t - last_health_check_t > 1.0:
                     self._assert_camera_processes_alive()
                     last_health_check_t = now_t
+                yield self._read_synchronized_frames()
+            return
+        width, height = self._frame_shape[1], self._frame_shape[0]
+        source = OfflineVideoSource(paths=self._replay_sources, size_wh=(width, height), loop=False)
+        count = 0
+        try:
+            while not self.stop_event.is_set():
+                frames = source.read()
+                if frames is None:
+                    break
+                count += 1
+                yield (frames, self.get_clock().now().to_msg(), [count] * self._num_cameras,
+                       [float('nan')] * self._num_cameras)
+        finally:
+            source.release()
+            self.get_logger().info(f'Replay of every frame finished: {count} frames processed')
 
-                frame_bundle = self._read_synchronized_frames()
+    def _processing_loop(self):
+        recorder = Recorder(settings, self._num_cameras,
+                            logger=self.get_logger()).start()
+        self._recorder = recorder
+        human_model = None
+        human_data = None
+
+        try:
+            # The per-frame chain run_pipeline.py runs too: front end, fusion,
+            # world transform, filter, inverse kinematics and the frame's status
+            # (docs/adr/0005-one-per-frame-pipeline-shared-by-standalone-and-ros.md).
+            calibration = Calibration(intrinsics=self._mtxs, projections=self._projections,
+                                      world_R=self._world_r1_cam, world_T=self._world_t1_cam)
+            pipeline = FramePipeline(
+                settings, calibration,
+                front_end=NLFFrontEnd(settings, calibration,
+                                      image_size=(self._frame_shape[1], self._frame_shape[0])),
+                logger=self.get_logger())
+
+            for frame_bundle in self._frames():
                 if frame_bundle is None:
                     time.sleep(0.001)
                     continue
-                frames, frame_stamp = frame_bundle
+                frames, frame_stamp, counters, capture_times = frame_bundle
 
-                nlf_out, _, _, _ = estimator.estimate_from_frames(frames)
-                views = extract_views(nlf_out, self._num_cameras)
-                p3d = reconstruct_3d(views, self._projections)
-                if len(p3d) == 0:
+                result = pipeline.process(frames)
+                # Every processed frame is recorded, lost ones too.
+                recorder.record(counters, capture_times, result)
+                if result.status is FrameStatus.LOST:
                     continue
 
-                # Points come back in the reference camera frame; convert to world.
-                p3d_cam0 = np.asarray(p3d, dtype=np.float32)
-                p3d_in_world = np.array(
-                    [self._world_r1_cam @ point + self._world_t1_cam for point in p3d_cam0],
-                    dtype=np.float32,
-                )
-
-                # One frame in, one filtered frame out. IIR.filter is stateful,
-                # so it must see each sample exactly once.
-                augmented_markers = marker_filter(p3d_in_world)
-                mks_dict = dict(zip(settings.marker_names, augmented_markers))
-
-                if first_sample:
-                    # Calibration and IK live in rtcosmik.pipeline.solver, so this
-                    # node tracks changes to either without being edited.
-                    q = solver.calibrate(mks_dict)
-                    human_model, human_data = solver.model, solver.data
+                if result.status is FrameStatus.CALIBRATING:
+                    human_model, human_data = pipeline.solver.model, pipeline.solver.data
                     self._has_freeflyer_model = self._model_has_freeflyer(human_model)
-
                     self._write_scaled_urdf_from_pin_model(
                         human_model,
                         self.scaled_urdf_output_path,
-                        human_visual_model=solver.visual_model,
-                        human_collision_model=solver.collision_model,
+                        human_visual_model=pipeline.solver.visual_model,
+                        human_collision_model=pipeline.solver.collision_model,
                     )
                     self._setup_collision_capsules(human_model)
                     self._announce_initialization_done()
                     # Lets the replay sources advance past their held frame.
                     self._calibrated_event.set()
-                    first_sample = False
                     continue
 
-                q = solver.step(mks_dict)
-                recorder.record(self._frame_counter_values(), mks_dict, q)
-
                 self._publish_outputs(
-                    mks_dict,
-                    q,
+                    dict(zip(settings.marker_names, result.markers)),
+                    result.q,
                     stamp=frame_stamp,
                     human_model=human_model,
                     human_data=human_data,

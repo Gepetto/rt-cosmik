@@ -3,9 +3,11 @@
 ROS 2 overlay for [RT-COSMIK](https://github.com/Gepetto/rt-cosmik): runs the
 live pipeline and publishes the result for RViz and for control.
 
-The node is a thin wrapper. Calibration and IK live in
-`rtcosmik.pipeline.solver`, capture in `rtcosmik.camera`, so this package tracks
-changes to the toolbox without being edited.
+The node is a thin wrapper: it runs RT-COSMIK's per-frame chain,
+`rtcosmik.pipeline.frame_pipeline.FramePipeline`, the one `run_pipeline.py`
+runs (front end, fusion, filter, inverse kinematics and each frame's status),
+with the same `settings.py`, and capture from `rtcosmik.camera`. So this package
+tracks changes to the toolbox without being edited.
 
 ## Build and run
 
@@ -104,6 +106,23 @@ ros2 launch rtcosmik_ros start.launch.py \
     replay_dir:=<rt-cosmik>/data/comfi_sample/videos/2112/RobotWelding \
     cam_calib_path:=<rt-cosmik>/data/comfi_sample/cam_params/2112
 ```
+
+A live replay skips frames whenever the processing falls behind, as with cameras.
+To process every frame of the recordings in order instead, at processing speed,
+set the node's `replay_every_frame` parameter: it then records and publishes
+exactly what `run_pipeline.py` computes offline for the same trial and settings.
+It is a parameter of the node, run without the launch file:
+
+```bash
+RTCOSMIK_CAM_CALIB_PATH=<rt-cosmik>/data/comfi_sample/cam_params/2112 \
+ros2 run rtcosmik_ros marker_bridge --ros-args \
+    -p replay_dir:=<rt-cosmik>/data/comfi_sample/videos/2112/RobotWelding \
+    -p replay_every_frame:=true
+```
+
+The node logs `Replay of every frame finished` at the end of the recordings.
+`ros2/rtcosmik_ros/test/test_replay_parity.py` checks it against
+`run_pipeline.py` on the sample (with `RTCOSMIK_ROS_TESTS=1`).
 
 ## Recording
 
