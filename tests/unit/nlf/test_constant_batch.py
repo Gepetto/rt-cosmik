@@ -36,7 +36,7 @@ class _NLF:
         self.boxes = [box.clone() for box in boxes]
         return {"poses2d": [torch.ones(len(box), JOINTS, 2) for box in boxes],
                 "poses3d": [torch.ones(len(box), JOINTS, 3) for box in boxes],
-                "uncertainties": [torch.ones(len(box), JOINTS) for box in boxes]}
+                "uncertainties": [torch.full((len(box), JOINTS), 0.03) for box in boxes]}  # a person
 
 
 def _estimator(detections):

@@ -73,7 +73,8 @@ def test_the_estimator_publishes_which_views_were_held():
     estimator._start_tracking("every_frame")
     estimator.layout = None    # per-view detection
     estimator.backend = "torchscript"
-    estimator.nlf0 = SimpleNamespace(estimate_poses_batched=lambda *args, **kwargs: {})
+    estimator.nlf0 = SimpleNamespace(estimate_poses_batched=lambda imgs, boxes, **kwargs: {
+        "uncertainties": [torch.full((len(box), 2), 0.03) for box in boxes]})  # a person
 
     estimator.estimate_from_frames([None, None])
     assert estimator.held_views == ()

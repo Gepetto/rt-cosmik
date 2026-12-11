@@ -6,7 +6,8 @@ The keypoint box (the rectangle around NLF's 2D keypoints) is turned into the bo
 the detector would give by KEYPOINT_BOX: width and height factors, x and y
 shifts. A view whose NLF uncertainty says its box holds nobody is dropped, and
 the detector runs on the next frame; so does a view without a box, and a
-keypoint box that is unusable. On the GPU, opt-in (RTCOSMIK_GPU_TESTS=1): detecting when lost
+keypoint box that is unusable. With either trigger, a view whose NLF uncertainty says its
+box holds nobody is dropped. On the GPU, opt-in (RTCOSMIK_GPU_TESTS=1): detecting when lost
 against detecting on every frame on the sample.
 """
 import copy
@@ -74,15 +75,17 @@ def _keypoints(box):
 
 class _NLF:
     """The person's keypoints where they are, in every view given a box (whatever
-    the box), uncertain where they are gone; records the boxes."""
+    the box), uncertain where they are gone or ``unseen(frame, view)``; records the
+    boxes."""
 
     def __init__(self, scene):
-        self.scene, self.boxes = scene, []
+        self.scene, self.boxes, self.unseen = scene, [], never
 
     def estimate_poses_batched(self, imgs, boxes, **kwargs):
         self.boxes.append([box.clone() for box in boxes])
         corners = _keypoints(self.scene.box())
-        sigma = [NOBODY if self.scene.gone(self.scene.frame, v) else SEEN for v in range(len(boxes))]
+        f = self.scene.frame
+        sigma = [NOBODY if self.scene.gone(f, v) or self.unseen(f, v) else SEEN for v in range(len(boxes))]
         return {"poses2d": [torch.tensor([corners] * len(b)).reshape(len(b), 2, 2) for b in boxes],
                 "poses3d": [torch.ones(len(b), 2, 3) for b in boxes],
                 "uncertainties": [torch.full((len(b), 2), s) for b, s in zip(boxes, sigma)]}
@@ -199,9 +202,28 @@ def test_a_keypoint_box_mostly_outside_the_image_makes_the_detector_run_on_the_n
     assert estimator.yolo.passes == [0, 2]
 
 
-def test_on_every_frame_an_uncertain_view_is_kept():
-    # Unchanged on every frame: the held box of a view the person left is fused.
+def test_on_every_frame_a_held_box_showing_nobody_is_dropped():
+    # The person leaves view 1 on frame 1: the detector misses them, the box is held,
+    # and NLF finds nobody in it: the view is dropped, not held.
     estimator = _estimator("every_frame", gone=lambda frame, view: view == 1 and frame >= 1)
+    held, poses = _run(estimator, 3)
+    assert held == [(), (), ()]
+    assert poses == [[1, 1], [1, 0], [1, 0]]
+    assert estimator.yolo.passes == [0, 1, 2]
+
+
+def test_on_every_frame_a_detection_where_nlf_finds_nobody_is_dropped():
+    # The detector still finds a box in view 1 (say, a poster of a person), NLF
+    # finds nobody in it.
+    estimator = _estimator("every_frame")
+    estimator.nlf0.unseen = lambda frame, view: view == 1
+    held, poses = _run(estimator, 2)
+    assert held == [(), ()]
+    assert poses == [[1, 0], [1, 0]]
+
+
+def test_on_every_frame_a_held_box_with_the_person_still_in_it_is_kept():
+    estimator = _estimator("every_frame", missed=lambda frame, view: (frame, view) == (1, 1))
     held, poses = _run(estimator, 2)
     assert held[1] == (1,) and poses[1] == [1, 1]
 

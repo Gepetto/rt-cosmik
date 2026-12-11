@@ -148,8 +148,9 @@ class _NLF:
 
     def estimate_poses_batched(self, imgs, boxes, **kwargs):
         self.boxes = [box.clone() for box in boxes]
-        return {key: [torch.ones(len(box), 2, 3) for box in boxes]
-                for key in ("poses2d", "poses3d", "uncertainties")}
+        return {"poses2d": [torch.ones(len(box), 2, 2) for box in boxes],
+                "poses3d": [torch.ones(len(box), 2, 3) for box in boxes],
+                "uncertainties": [torch.full((len(box), 2), 0.03) for box in boxes]}  # a person
 
 
 def test_the_boxes_found_in_the_tiled_image_reach_each_view_in_its_pixels():

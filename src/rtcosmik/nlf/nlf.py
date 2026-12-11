@@ -57,11 +57,12 @@ DETECTION_MODES = ("per_view", "tiled")
 #: following NLF's keypoints in between.
 DETECTION_TRIGGERS = ("every_frame", "when_lost")
 
-#: With ``"when_lost"``, a view whose median NLF uncertainty over the landmarks
-#: is above this holds nobody. Measured on a COMFI walking trial, each view in
+#: A view whose median NLF uncertainty over the landmarks is above this holds
+#: nobody, whatever the trigger. Measured on a COMFI walking trial, each view in
 #: turn: at most 0.036 with the person in view, 0.093 with their lower body
 #: hidden behind a block, at least 0.955 from the first frame of the empty
-#: room.
+#: room; over six full trials with the detector on every frame, at most 0.053,
+#: and 0.049 in a box held while the person was still there.
 LOST_UNCERTAINTY = 0.3
 
 #: With ``"when_lost"``, how the detector's box relates to the rectangle around
@@ -179,13 +180,15 @@ class NLFEstimator:
     With ``trigger="when_lost"``, the detector runs on the first frame, then
     only when a view loses the person. In between, each view's box is the
     rectangle around NLF's 2D keypoints of the previous frame, turned into the
-    box the detector would give by :data:`KEYPOINT_BOX`. A view is lost when
-    its median NLF uncertainty is above :data:`LOST_UNCERTAINTY`: its output is
-    then dropped, as for a view without a box. The detector runs on the next
-    frame when a view was lost or had no box, or when a keypoint box is
-    unusable (not finite, under 16 pixels, or less than a quarter of it inside
-    the image); so on every frame while a view stays lost. Between detections
-    no view counts as held.
+    box the detector would give by :data:`KEYPOINT_BOX`. The detector runs on
+    the next frame when a view was lost or had no box, or when a keypoint box
+    is unusable (not finite, under 16 pixels, or less than a quarter of it
+    inside the image); so on every frame while a view stays lost. Between
+    detections no view counts as held.
+
+    Whatever the trigger, a view is lost when its median NLF uncertainty is
+    above :data:`LOST_UNCERTAINTY`: its box holds nobody, and its output is
+    dropped, as for a view without a box.
 
     Args:
         yolo_path: detector weights: a TensorRT engine built for this number of
@@ -577,7 +580,8 @@ class NLFEstimator:
         When the detector misses the tracked person in a view, the view's box
         from an earlier frame is kept for up to ten frames, and NLF estimates
         a pose from it. ``held_views`` then lists, for this call, the cameras
-        whose box was held in this way.
+        whose box was held in this way. A view whose NLF uncertainty says its
+        box holds nobody, held or not, is dropped (see the class).
 
         NLF is always given one box per camera. It compiles itself again for
         each new number of boxes, which stops the pipeline for seconds
@@ -620,14 +624,14 @@ class NLFEstimator:
             imgs, [whole_image if i in boxless else box for i, box in enumerate(boxes)])
         out = {key: [view[:0] if i in boxless else view for i, view in enumerate(views)]
                for key, views in out.items()}
+        # Lost views dropped, then with "when_lost" the next frame's boxes.
+        # Timed with NLF: they read its output, so wait for it on the GPU.
+        lost = self._lost_views(out["uncertainties"])
+        if lost:
+            out = {key: [view[:0] if i in lost else view for i, view in enumerate(views)]
+                   for key, views in out.items()}
+            self.held_views = tuple(i for i in self.held_views if i not in lost)
         if self.trigger == "when_lost":
-            # Lost views dropped, then the next frame's boxes. Timed with NLF:
-            # they read its output, so wait for it on the GPU.
-            lost = self._lost_views(out["uncertainties"])
-            if lost:
-                out = {key: [view[:0] if i in lost else view for i, view in enumerate(views)]
-                       for key, views in out.items()}
-                self.held_views = tuple(i for i in self.held_views if i not in lost)
             self._next_boxes = self._keypoint_boxes(out["poses2d"])
         t4 = time.perf_counter()
 

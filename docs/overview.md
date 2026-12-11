@@ -22,9 +22,11 @@ nobody); in between, each view's box follows the person's keypoints, and most
 frames skip the detector. When it misses that person in a view, the view's last
 box is held for up to ten frames; the view is then flagged as held, and the
 frame reported as degraded. A held view is fused like the others while another
-view still sees the person. A frame whose every view is held is reported as
-lost: the person may have left every view, and the held boxes would show only
-background.
+view still sees the person, and while NLF still sees the person in it: a box
+that NLF's uncertainty says holds nobody, held or not, is dropped, and its view
+reported as not seeing the person. A frame whose every view is held is reported
+as lost: the person may have left every view, and the held boxes would show
+only background.
 [NLF](https://github.com/isarandi/nlf) (Neural Localizer Fields) then regresses,
 for each view, the 3D position of 43 landmarks: points of the SMPL-X body
 template placed where anatomical markers sit, on the pelvis,
