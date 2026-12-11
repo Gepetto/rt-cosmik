@@ -19,6 +19,7 @@ from rclpy.node import Node
 from rclpy.qos import QoSProfile, ReliabilityPolicy, DurabilityPolicy
 from rclpy.signals import SignalHandlerOptions
 
+from diagnostic_msgs.msg import DiagnosticArray, DiagnosticStatus, KeyValue
 from geometry_msgs.msg import Pose, PoseArray, TransformStamped
 from sensor_msgs.msg import JointState
 from std_msgs.msg import Header, Float64MultiArray
@@ -37,6 +38,7 @@ from rtcosmik.camera.cam_utils import (
 )
 from rtcosmik.config_loader import settings
 from rtcosmik.pipeline.frame_pipeline import Calibration, FramePipeline, FrameStatus, NLFFrontEnd
+from rtcosmik.saver.csv_saver import status_values
 from rtcosmik.saver.recorder import Recorder
 from rtcosmik.utils.VideoReader import OfflineVideoSource
 from rtcosmik.utils.mp_utils import create_camera_shared_ressources, stop_processes
@@ -45,6 +47,16 @@ from rtcosmik_ros.runtime_paths import default_scaled_urdf_path
 from rtcosmik_ros.urdf_export import save_scaled_urdf
 
 INIT_DONE_TOKEN = "RTCOSMIK_INIT_DONE"
+
+
+# The status topic's levels: a lost person is an error for whoever relies on
+# the tracking; a stalled pipeline publishes nothing, which monitoring tools call STALE.
+STATUS_LEVELS = {
+    FrameStatus.CALIBRATING: DiagnosticStatus.OK,
+    FrameStatus.TRACKING: DiagnosticStatus.OK,
+    FrameStatus.DEGRADED: DiagnosticStatus.WARN,
+    FrameStatus.LOST: DiagnosticStatus.ERROR,
+}
 
 
 class RTCosmikMarkerBridge(Node):
@@ -88,6 +100,10 @@ class RTCosmikMarkerBridge(Node):
             '/rtcosmik/collision_markers',
             self._reliable_qos,
         )
+        # Every processed frame's status, lost ones too: no message means no
+        # frame processed (docs/howto/ros2.md, "The status").
+        self.status_publisher_ = self.create_publisher(
+            DiagnosticArray, '/rtcosmik/status', self._reliable_qos)
         self.tf_broadcaster_ = TransformBroadcaster(self) if self.publish_base_tf else None
 
         self.stop_event = None
@@ -537,8 +553,9 @@ class RTCosmikMarkerBridge(Node):
                 frames, frame_stamp, counters, capture_times = frame_bundle
 
                 result = pipeline.process(frames)
-                # Every processed frame is recorded, lost ones too.
+                # Every processed frame is recorded and its status published, lost ones too.
                 recorder.record(counters, capture_times, result)
+                self._publish_status(result, frame_stamp, capture_times)
                 if result.status is FrameStatus.LOST:
                     continue
 
@@ -575,6 +592,16 @@ class RTCosmikMarkerBridge(Node):
         finally:
             recorder.close()
             self.get_logger().info('RT-COSMIK runtime loop terminated.')
+
+    def _publish_status(self, result, stamp, capture_times):
+        """The frame's status on /rtcosmik/status: the status word, a level for
+        monitoring tools, and the recording's status columns as values."""
+        values = status_values(result, settings.marker_names, self._num_cameras, capture_times)
+        status = DiagnosticStatus(
+            level=STATUS_LEVELS[result.status], name='rtcosmik: person tracking',
+            message=result.status.value,
+            values=[KeyValue(key=key, value=str(value)) for key, value in values.items()])
+        self.status_publisher_.publish(DiagnosticArray(header=Header(stamp=stamp), status=[status]))
 
     def _publish_outputs(self, markers, q_values, stamp=None, human_model=None, human_data=None):
         now = stamp if stamp is not None else self.get_clock().now().to_msg()

@@ -226,6 +226,16 @@
     }
    ]
   },
+  "/rtcosmik/status": {
+   "type": "diagnostic_msgs/msg/DiagnosticArray",
+   "publishers": [
+    {
+     "node": "/rtcosmik_bridge",
+     "reliability": "RELIABLE",
+     "durability": "VOLATILE"
+    }
+   ]
+  },
   "/tf": {
    "type": "tf2_msgs/msg/TFMessage",
    "publishers": [

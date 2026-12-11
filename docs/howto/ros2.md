@@ -37,9 +37,30 @@ once the model is calibrated on the person in front of the cameras.
 | `/rtcosmik/collision_poses` | `PoseArray` | Poses of the body's collision capsules |
 | `/rtcosmik/collision_markers` | `MarkerArray` | The same capsules, drawable |
 | `/rtcosmik/collision_pose/<capsule>` | `Pose` | One capsule's pose, for each capsule of the collision body below |
+| `/rtcosmik/status` | `diagnostic_msgs/DiagnosticArray` | Every processed frame's status, lost frames too (below) |
 
 The node also writes a URDF of the model scaled to the person and hands it to
 `robot_state_publisher`, so RViz shows a body of the right size.
+
+## The status
+
+Every processed frame publishes its status on `/rtcosmik/status`, stamped like
+that frame's markers, lost frames included: they publish nothing else. The
+message holds one `DiagnosticStatus`, named `rtcosmik: person tracking`:
+
+- `message`: the frame's status, `calibrating`, `tracking`, `degraded` or
+  `lost`, as the recordings' `status` column ([Frame status](../outputs.md#frame-status)).
+- `level`: `OK` for calibrating and tracking, `WARN` for degraded, `ERROR` for
+  lost, for monitoring tools such as `rqt_runtime_monitor`.
+- `values`: the recordings' status columns, by name, as text: `valid_views`,
+  `consecutive_lost`, `restarted`, `missing`, each camera's `view_<i>`
+  (`fresh`, `held`, `none` or `offline`), the timings and capture times.
+
+A person lost is a `lost` status. A pipeline that stalled, stopped or crashed
+publishes no status at all: while tracking, one arrives every 17-40 ms (on the
+sample, 24 ms median, 39 ms at the 99th percentile), and the frame the model is
+calibrated on takes about 1 s. So no status for more than about 2 s means the
+pipeline is not running; diagnostics tools call that STALE.
 
 ## The collision body
 

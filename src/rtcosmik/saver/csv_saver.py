@@ -24,12 +24,44 @@ def status_header(num_cameras, timestamps=False):
             + ([f"time_{i}" for i in range(num_cameras)] if timestamps else []))
 
 
+def status_values(result, marker_names, num_cameras, timestamps=None):
+    """One processed frame's status, as an OrderedDict following
+    :func:`status_header`: what both CSV files end with, and what the ROS
+    bridge publishes on its status topic.
+
+    Args:
+        result: the frame's :class:`~rtcosmik.pipeline.frame_pipeline.FrameResult`.
+        marker_names: the landmark names, in order.
+        num_cameras: how many cameras the run has.
+        timestamps: each camera's capture time (s since the epoch), or None.
+    """
+    nan = float("nan")
+    # No ``missing`` means no view saw anyone, so no landmark was seen.
+    missing = (marker_names if result.missing is None
+               else [name for name, gone in zip(marker_names, result.missing) if gone])
+    fused, held = set(result.fused_views), set(result.held_views)
+    offline = set(result.offline_views)
+    status = OrderedDict(
+        status=result.status.value, valid_views=result.valid_views,
+        consecutive_lost=result.consecutive_lost, restarted=int(result.restarted),
+        missing=" ".join(missing))
+    for i in range(num_cameras):
+        status[f"view_{i}"] = ("offline" if i in offline else "held" if i in held
+                               else "fresh" if i in fused else "none")
+    for column, key in _TIMINGS:
+        status[column] = float(result.timings_ms.get(key, nan))
+    if timestamps is not None:
+        for i, stamp in enumerate(timestamps):
+            status[f"time_{i}"] = float(stamp)
+    return status
+
+
 def frame_rows(result, marker_names, joint_names, num_cameras, timestamps=None):
     """One processed frame as ``(markers, joint_angles, status)`` OrderedDicts.
 
     Every processed frame has a row, LOST ones too: their markers and angles are
     NaN, and the row still places the frame in time, so a recording can be
-    resampled. ``status`` follows :func:`status_header`.
+    resampled. ``status`` is :func:`status_values`.
 
     Args:
         result: the frame's :class:`~rtcosmik.pipeline.frame_pipeline.FrameResult`.
@@ -51,25 +83,7 @@ def frame_rows(result, marker_names, joint_names, num_cameras, timestamps=None):
         raise ValueError(f"Model has {len(q)} configuration variables but "
                          f"{len(joint_names)} joint angle names are defined")
     angles = OrderedDict(zip(joint_names, (float(value) for value in q)))
-
-    # No ``missing`` means no view saw anyone, so no landmark was seen.
-    missing = (marker_names if result.missing is None
-               else [name for name, gone in zip(marker_names, result.missing) if gone])
-    fused, held = set(result.fused_views), set(result.held_views)
-    offline = set(result.offline_views)
-    status = OrderedDict(
-        status=result.status.value, valid_views=result.valid_views,
-        consecutive_lost=result.consecutive_lost, restarted=int(result.restarted),
-        missing=" ".join(missing))
-    for i in range(num_cameras):
-        status[f"view_{i}"] = ("offline" if i in offline else "held" if i in held
-                               else "fresh" if i in fused else "none")
-    for column, key in _TIMINGS:
-        status[column] = float(result.timings_ms.get(key, nan))
-    if timestamps is not None:
-        for i, stamp in enumerate(timestamps):
-            status[f"time_{i}"] = float(stamp)
-    return markers, angles, status
+    return markers, angles, status_values(result, marker_names, num_cameras, timestamps)
 
 
 class CSVSaver:
