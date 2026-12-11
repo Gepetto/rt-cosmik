@@ -6,7 +6,7 @@ Panels:
         - /Global Options1
         - /Human Model1
         - /RT-COSMIK Markers1
-        - /Right Arm Collisions1
+        - /Collision Capsules1
         - /Collision Poses (Debug)1
       Splitter Ratio: 0.55
     Tree Height: 720
@@ -47,15 +47,23 @@ Visualization Manager:
     - Class: rviz_default_plugins/MarkerArray
       Name: RT-COSMIK Markers
       Enabled: true
-      Marker Topic:
+      Topic:
         Value: /rtcosmik/markers
+        Depth: 5
+        Durability Policy: Volatile
+        History Policy: Keep Last
+        Reliability Policy: Reliable
       Namespaces:
         rtcosmik_markers: true
     - Class: rviz_default_plugins/MarkerArray
-      Name: Right Arm Collisions
+      Name: Collision Capsules
       Enabled: true
-      Marker Topic:
+      Topic:
         Value: /rtcosmik/collision_markers
+        Depth: 5
+        Durability Policy: Volatile
+        History Policy: Keep Last
+        Reliability Policy: Reliable
       Namespaces:
         rtcosmik_collision: true
     - Alpha: 1
