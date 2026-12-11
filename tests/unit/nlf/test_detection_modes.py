@@ -30,7 +30,7 @@ def _engine(folder, name, meta):
 
 def _settings(folder, mode, tiled_imgsz=(736, 1280)):
     return SimpleNamespace(yolo_path=str(folder / "det.engine"), detection_mode=mode,
-                           yolo_tiled_imgsz=tiled_imgsz)
+                           yolo_imgsz=640, yolo_tiled_imgsz=tiled_imgsz)
 
 
 @pytest.fixture

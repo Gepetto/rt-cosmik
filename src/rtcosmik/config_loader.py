@@ -311,8 +311,12 @@ def _problems(loaded):
         problems.append("restart_interval must be zero or a positive number of seconds; "
                         f"got {interval!r}")
 
-    # The tiled detector image: its engine is built at this size, and the
+    # The detector images: their engines are built at these sizes, and the
     # detector's stride takes multiples of 32.
+    size = values.get("yolo_imgsz")
+    if size is not None and (isinstance(size, bool) or not isinstance(size, int)
+                             or size <= 0 or size % 32):
+        problems.append(f"yolo_imgsz must be a positive multiple of 32 pixels; got {size!r}")
     tiled = values.get("yolo_tiled_imgsz")
     if tiled is not None and not (
             isinstance(tiled, (list, tuple)) and len(tiled) == 2

@@ -280,3 +280,15 @@ def test_a_tiled_detector_image_the_detector_cannot_take_is_an_error(monkeypatch
     message, _ = _load_error(monkeypatch, tmp_path, f"self.yolo_tiled_imgsz = {size}")
     assert ("yolo_tiled_imgsz must be (height, width) in pixels, each a positive multiple "
             f"of 32; got {size}") in message
+
+
+@pytest.mark.parametrize("size", ["0", "500", "True", "'640'", "640.0"])
+def test_a_detector_image_size_that_is_not_a_positive_multiple_of_32_is_an_error(
+        monkeypatch, tmp_path, size):
+    message, _ = _load_error(monkeypatch, tmp_path, f"self.yolo_imgsz = {size}")
+    assert f"yolo_imgsz must be a positive multiple of 32 pixels; got {size}" in message
+
+
+def test_a_detector_image_size_that_is_a_multiple_of_32_loads(monkeypatch, tmp_path):
+    _use_settings_file(monkeypatch, tmp_path, "mine.py", _settings_text("self.yolo_imgsz = 480"))
+    assert load_settings().yolo_imgsz == 480

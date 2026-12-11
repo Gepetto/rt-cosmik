@@ -55,7 +55,7 @@ Offline runs of a dataset read the person from the dataset's metadata instead
 |---|---|---|
 | `yolo_model` | `"yolov10n"` | Person detector. Run `fetch_models.sh` again after changing it. |
 | `yolo_conf` | `0.2` | Minimum detection confidence. |
-| `yolo_imgsz` | `640` | Detector input size (pixels). |
+| `yolo_imgsz` | `640` | Detector input size (pixels), a multiple of 32. The detector engines are built at this size: run `fetch_models.sh` again after changing it. |
 | `detection_mode` | `"tiled"` | How the detector sees the views: `"tiled"`, all the views shrunk into one image, in one call; or `"per_view"`, one image per view. Tiled detection applies to 2 to 4 cameras; 1, 5 or 6 are detected per view, which the log says at startup. |
 | `yolo_tiled_imgsz` | `(736, 1280)` | (height, width) of the tiled detector image, multiples of 32. Up to four 1280 x 720 views, 736 x 1280 keeps each at the scale per-view detection gives it. Run `fetch_models.sh` again after changing it. |
 | `detection_trigger` | `"every_frame"` | When the detector runs: `"every_frame"`; or `"when_lost"`, on the first frame and when a view loses the person. In between, each view's box follows NLF's keypoints of the previous frame, enlarged to the size the detector's boxes have (a relation fitted on COMFI), so most frames skip the detector. When a view loses the person (its box leaves the image, or NLF's uncertainty says the box holds nobody, a view then reported as `none` with either trigger), the detector runs on the next frames until it finds the person again. |

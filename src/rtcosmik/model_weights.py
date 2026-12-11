@@ -47,6 +47,28 @@ def engine_batch_size(engine_path):
         return None
 
 
+def engine_image_size(engine_path):
+    """Read the detector image size (pixels) an engine was built for, or None
+    if unrecorded."""
+    meta_path = Path(f"{engine_path}.meta")
+    if not meta_path.is_file():
+        return None
+    try:
+        return int(meta_path.read_text().strip().split(",")[1])
+    except (OSError, ValueError, IndexError):
+        return None
+
+
+def _check_image_size(engine, imgsz):
+    """Refuse an engine recorded as built for other images than ``imgsz``."""
+    recorded = engine_image_size(engine)
+    if imgsz is not None and recorded not in (None, imgsz):
+        raise RuntimeError(
+            f"{engine} was built for {recorded}-pixel detector images, but settings.yolo_imgsz "
+            f"is {imgsz}. Rebuild it with: bash scripts/bash/fetch_models.sh "
+            f"(it builds the engines at yolo_imgsz)")
+
+
 def available_camera_counts(base_path):
     """Camera counts that have an engine built for them, sorted."""
     base = Path(base_path)
@@ -60,9 +82,10 @@ def available_camera_counts(base_path):
     return sorted(counts)
 
 
-def resolve_detector_engine(base_path, num_cameras):
+def resolve_detector_engine(base_path, num_cameras, imgsz=None):
     """
-    Pick the detector engine built for ``num_cameras``.
+    Pick the detector engine built for ``num_cameras`` (and for ``imgsz``-pixel
+    images, ``settings.yolo_imgsz``, when its ``.meta`` records a size).
 
     Falls back to ``base_path`` when no per-count engine exists, so an install
     predating the per-count layout keeps working as long as its single engine
@@ -70,6 +93,7 @@ def resolve_detector_engine(base_path, num_cameras):
 
     Raises:
         FileNotFoundError: no engine matches and the fallback is unusable.
+        RuntimeError: the engine records another camera count or image size.
     """
     candidate = engine_path_for(base_path, num_cameras)
     if candidate.is_file():
@@ -79,6 +103,7 @@ def resolve_detector_engine(base_path, num_cameras):
                 f"{candidate} is named for {num_cameras} camera(s) but records batch={recorded}. "
                 f"Rebuild it with: BATCHES={num_cameras} bash scripts/bash/fetch_models.sh"
             )
+        _check_image_size(candidate, imgsz)
         LOGGER.info("Using detector engine for %d camera(s): %s", num_cameras, candidate)
         return str(candidate)
 
@@ -86,6 +111,7 @@ def resolve_detector_engine(base_path, num_cameras):
     if base.is_file():
         recorded = engine_batch_size(base)
         if recorded in (None, num_cameras):
+            _check_image_size(base, imgsz)
             LOGGER.info("Using detector engine %s for %d camera(s)", base, num_cameras)
             return str(base)
 
@@ -152,7 +178,7 @@ def detector_engine(settings, num_cameras):
                     "on its own", num_cameras)
     if detection == "tiled":
         return tiled_detector_engine(settings.yolo_path, settings.yolo_tiled_imgsz)
-    return resolve_detector_engine(settings.yolo_path, num_cameras)
+    return resolve_detector_engine(settings.yolo_path, num_cameras, settings.yolo_imgsz)
 
 
 def estimator_arguments(settings, num_cameras):

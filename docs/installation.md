@@ -183,7 +183,7 @@ scripts/bash/fetch_models.sh
 
 This downloads the NLF and YOLO weights into `weights/`, and exports a TensorRT
 engine of the detector chosen by `yolo_model` in `settings.py` for each camera
-count from 1 to 6, and one more for tiled detection (`detection_mode`), at
+count from 1 to 6, at `yolo_imgsz`, and one more for tiled detection (`detection_mode`), at
 `yolo_tiled_imgsz`, whatever the settings select, so either detection mode can
 be chosen later without building anything. Engines are built non-dynamic, so the
 batch size is fixed at export time and the pipeline picks the engine matching

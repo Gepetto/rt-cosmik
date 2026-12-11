@@ -67,6 +67,14 @@ YOLO_SELECTED="$(PYTHONPATH="${SRC_DIR}" python3 -c \
   'from rtcosmik.config_loader import settings; print(settings.yolo_model)' \
   2>/dev/null || echo yolo11n)"
 YOLO_EXPORT_MODELS="${YOLO_EXPORT_MODELS:-${YOLO_SELECTED}}"
+# The detector image size of the per-view engines (settings.yolo_imgsz).
+IMGSZ="$(PYTHONPATH="${SRC_DIR}" python3 -c \
+  'from rtcosmik.config_loader import settings as s; print(int(s.yolo_imgsz))' \
+  2>/dev/null || true)"
+if [[ -z "${IMGSZ}" ]]; then
+  IMGSZ=640
+  echo "[WARN] cannot read settings.yolo_imgsz; building the per-view engines for ${IMGSZ}"
+fi
 # <height>x<width> of the tiled detector image (settings.yolo_tiled_imgsz).
 TILED_IMGSZ="$(PYTHONPATH="${SRC_DIR}" python3 -c \
   'from rtcosmik.config_loader import settings as s; print("%dx%d" % tuple(s.yolo_tiled_imgsz))' \
@@ -96,13 +104,13 @@ done
 # TensorRT engines are built non-dynamic, so an engine's batch size must equal
 # the number of cameras fed to it in one call. Rather than tie the install to a
 # single rig, build one engine per supported camera count and let the pipeline
-# pick the matching one at runtime (see rtcosmik.model_weights). Tiled
+# pick the matching one at runtime (see rtcosmik.model_weights); each is built
+# for images of settings.yolo_imgsz, rebuilt when that changes. Tiled
 # detection has one more engine, for a single image of settings.yolo_tiled_imgsz,
 # built whatever settings.detection_mode says, so the mode can be switched
 # without building anything.
 DEVICE="${DEVICE:-0}"
 BATCHES="${BATCHES:-1 2 3 4 5 6}"
-IMGSZ=640
 
 if ! command -v yolo >/dev/null 2>&1; then
   echo "[ERR] 'yolo' CLI not found. Install ultralytics in this environment." >&2
@@ -121,7 +129,7 @@ for m in ("onnx","tensorrt"):
         print("[WARN] cannot import", m, "->", e)
 PY
 
-echo "[INFO] Exporting engines for '${YOLO_EXPORT_MODELS}' (settings.yolo_model), camera counts: ${BATCHES}, tiled detection at ${TILED_IMGSZ}"
+echo "[INFO] Exporting engines for '${YOLO_EXPORT_MODELS}' (settings.yolo_model), camera counts: ${BATCHES} at ${IMGSZ} px, tiled detection at ${TILED_IMGSZ}"
 echo "[INFO]   other checkpoints are downloaded but not exported; to build them:"
 echo "[INFO]   YOLO_EXPORT_MODELS=\"yolo11n yolo26n\" BATCHES=\"4\" bash scripts/bash/fetch_models.sh"
 
