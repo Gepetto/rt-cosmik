@@ -20,7 +20,7 @@ def package_files(directory: str):
 
 data_files = [
     ('share/ament_index/resource_index/packages', [f'resource/{package_name}']),
-    (f'share/{package_name}', ['package.xml']),
+    (f'share/{package_name}', ['package.xml', 'LICENSE']),
 ]
 
 # Standard ROS resources + optional robot assets (if present).
@@ -37,8 +37,8 @@ setup(
     data_files=data_files,
     install_requires=['setuptools'],
     zip_safe=True,
-    maintainer='Guilhem Saurel',
-    maintainer_email='gsaurel@laas.fr',
+    maintainer='Maxime Sabbah',
+    maintainer_email='msabbah@laas.fr',
     description='ROS 2 bridge for RT-COSMIK',
     license='BSD-2-Clause',
     entry_points={

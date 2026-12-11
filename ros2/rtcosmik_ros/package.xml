@@ -3,7 +3,7 @@
   <name>rtcosmik_ros</name>
   <version>0.1.0</version>
   <description>ROS 2 bridge for RT-COSMIK.</description>
-  <maintainer email="gsaurel@laas.fr"> LAAS-CNRS</maintainer>
+  <maintainer email="msabbah@laas.fr">Maxime Sabbah</maintainer>
   <license>BSD-2-Clause</license>
 
   <buildtool_depend>ament_python</buildtool_depend>
@@ -17,6 +17,15 @@
   <exec_depend>rviz2</exec_depend>
   <exec_depend>launch_ros</exec_depend>
   <exec_depend>launch</exec_depend>
+  <exec_depend>robot_state_publisher</exec_depend>
+  <exec_depend>ament_index_python</exec_depend>
+  <exec_depend>builtin_interfaces</exec_depend>
+  <exec_depend>python3-numpy</exec_depend>
+  <exec_depend>pinocchio</exec_depend>
+  <!-- RT-COSMIK itself has no rosdep key: it must be importable (README). -->
+
+  <test_depend>python3-pytest</test_depend>
+  <test_depend>tf2_msgs</test_depend>
 
   <export>
     <build_type>ament_python</build_type>
