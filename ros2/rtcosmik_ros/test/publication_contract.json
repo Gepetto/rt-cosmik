@@ -66,6 +66,16 @@
     }
    ]
   },
+  "/rtcosmik/collision_pose/left_shoulder": {
+   "type": "geometry_msgs/msg/Pose",
+   "publishers": [
+    {
+     "node": "/rtcosmik_bridge",
+     "reliability": "RELIABLE",
+     "durability": "VOLATILE"
+    }
+   ]
+  },
   "/rtcosmik/collision_pose/left_upperarm": {
    "type": "geometry_msgs/msg/Pose",
    "publishers": [
@@ -86,6 +96,26 @@
     }
    ]
   },
+  "/rtcosmik/collision_pose/middle_abdomen_left": {
+   "type": "geometry_msgs/msg/Pose",
+   "publishers": [
+    {
+     "node": "/rtcosmik_bridge",
+     "reliability": "RELIABLE",
+     "durability": "VOLATILE"
+    }
+   ]
+  },
+  "/rtcosmik/collision_pose/middle_abdomen_right": {
+   "type": "geometry_msgs/msg/Pose",
+   "publishers": [
+    {
+     "node": "/rtcosmik_bridge",
+     "reliability": "RELIABLE",
+     "durability": "VOLATILE"
+    }
+   ]
+  },
   "/rtcosmik/collision_pose/middle_pelvis": {
    "type": "geometry_msgs/msg/Pose",
    "publishers": [
@@ -96,7 +126,7 @@
     }
    ]
   },
-  "/rtcosmik/collision_pose/middle_thorax": {
+  "/rtcosmik/collision_pose/middle_thorax_left": {
    "type": "geometry_msgs/msg/Pose",
    "publishers": [
     {
@@ -106,7 +136,7 @@
     }
    ]
   },
-  "/rtcosmik/collision_pose/middle_thorax_2": {
+  "/rtcosmik/collision_pose/middle_thorax_right": {
    "type": "geometry_msgs/msg/Pose",
    "publishers": [
     {
@@ -147,6 +177,16 @@
    ]
   },
   "/rtcosmik/collision_pose/right_lowerleg": {
+   "type": "geometry_msgs/msg/Pose",
+   "publishers": [
+    {
+     "node": "/rtcosmik_bridge",
+     "reliability": "RELIABLE",
+     "durability": "VOLATILE"
+    }
+   ]
+  },
+  "/rtcosmik/collision_pose/right_shoulder": {
    "type": "geometry_msgs/msg/Pose",
    "publishers": [
     {
@@ -690,43 +730,132 @@
  },
  "capsules": {
   "namespaces": [
-   "rtcosmik_collision"
+   "rtcosmik_collision",
+   "rtcosmik_collision_caps"
   ],
   "ids": [
    0,
+   0,
+   1,
    1,
    2,
    3,
+   2,
    4,
    5,
+   3,
    6,
    7,
+   4,
    8,
    9,
+   5,
    10,
    11,
+   6,
    12,
    13,
+   7,
    14,
-   15
+   15,
+   8,
+   16,
+   17,
+   9,
+   18,
+   19,
+   10,
+   20,
+   21,
+   11,
+   22,
+   23,
+   12,
+   24,
+   25,
+   13,
+   26,
+   27,
+   14,
+   28,
+   29,
+   15,
+   30,
+   31,
+   16,
+   32,
+   33,
+   17,
+   34,
+   35,
+   18,
+   36,
+   37,
+   19,
+   38,
+   39
   ],
   "types": [
    3,
+   2,
+   2,
    3,
+   2,
+   2,
    3,
+   2,
+   2,
    3,
+   2,
+   2,
    3,
+   2,
+   2,
    3,
+   2,
+   2,
    3,
+   2,
+   2,
    3,
+   2,
+   2,
    3,
+   2,
+   2,
    3,
+   2,
+   2,
    3,
+   2,
+   2,
    3,
+   2,
+   2,
    3,
+   2,
+   2,
    3,
+   2,
+   2,
    3,
-   3
+   2,
+   2,
+   3,
+   2,
+   2,
+   3,
+   2,
+   2,
+   3,
+   2,
+   2,
+   3,
+   2,
+   2,
+   3,
+   2,
+   2
   ]
  }
 }

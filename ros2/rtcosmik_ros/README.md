@@ -89,10 +89,9 @@ The node also writes a scaled URDF for the calibrated subject and hands it to
 `robot_state_publisher`, so RViz shows a body the right size rather than the
 default one.
 
-The collision body is sixteen capsules over the whole person: the upper body's
-nine as before (arms, hands, thorax twice, head), then the pelvis, thighs, shanks
-and feet, in the order of the table `BODY` in `rtcosmik_ros/collision_body.py`. Their sizes and how they
-were set: `docs/howto/ros2.md`, "The collision body".
+The collision body is twenty capsules fitted to the person's own surface, 2 s
+after calibration (nothing is published on the collision topics until then):
+`docs/howto/ros2.md`, "The collision body".
 
 `/rtcosmik/status` tells a person lost (a `lost` status) from a pipeline that
 stopped (no status for more than about 2 s): `docs/howto/ros2.md`, "The status".

@@ -39,12 +39,12 @@ from rtcosmik.camera.cam_utils import (
     select_live_cameras,
 )
 from rtcosmik.config_loader import settings
+from rtcosmik.human_model.collision_body import LAYOUT
 from rtcosmik.pipeline.frame_pipeline import Calibration, FramePipeline, FrameStatus, NLFFrontEnd
 from rtcosmik.saver.csv_saver import status_values
 from rtcosmik.saver.recorder import Recorder
 from rtcosmik.utils.VideoReader import OfflineVideoSource
 from rtcosmik.utils.mp_utils import create_camera_shared_ressources, stop_processes
-from rtcosmik_ros.collision_body import BODY, CollisionBody
 from rtcosmik_ros.runtime_paths import default_scaled_urdf_path
 from rtcosmik_ros.urdf_export import save_scaled_urdf
 
@@ -166,10 +166,11 @@ class RTCosmikMarkerBridge(Node):
         self._ff_rotation_correction = pin.utils.rotate('x', np.pi / 2.0)
         self._collision_segment_pose_publishers = [
             self.create_publisher(
-                Pose, f'/rtcosmik/collision_pose/{capsule.name}', self._reliable_qos)
-            for capsule in BODY
+                Pose, f'/rtcosmik/collision_pose/{bone.name}', self._reliable_qos)
+            for bone in LAYOUT
         ]
-        # Placed on the person's model once it is calibrated.
+        # The person's collision body, fitted 2 s after each calibration
+        # (FramePipeline's collision_body): nothing is published until then.
         self._collision_body = None
 
         self._start_rtcosmik_runtime()
@@ -452,12 +453,14 @@ class RTCosmikMarkerBridge(Node):
         pose_array.header = Header(stamp=stamp, frame_id=self.world_frame_id)
         marker_array = MarkerArray()
         axis_z = np.array([0.0, 0.0, 1.0], dtype=float)
-        capsules = zip(BODY, self._collision_body.ends(data), self._collision_segment_pose_publishers)
+        capsules = zip(self._collision_body.capsules, self._collision_body.ends(data),
+                       self._collision_segment_pose_publishers)
         for idx, (capsule, (start, end), publisher) in enumerate(capsules):
-            # Its pose: the axis's middle, with z along the axis.
+            # Its pose: the axis's middle, with z along the axis (any, for a
+            # capsule without straight part: a sphere).
             center = 0.5 * (start + end)
             length = float(np.linalg.norm(end - start))
-            axis_dir = (end - start) / length
+            axis_dir = (end - start) / length if length > 1e-9 else axis_z
             quat_xyzw = self._quat_xyzw_from_two_vectors(axis_z, axis_dir)
 
             pose_msg = Pose()
@@ -485,11 +488,35 @@ class RTCosmikMarkerBridge(Node):
             marker.color.b = 1.0
             marker.color.a = 0.65
             marker_array.markers.append(marker)
+            # Its rounded ends, in their own namespace: the cylinders keep the
+            # ids subscribers read (0, 1, 2: the right arm).
+            for cap, point in enumerate((start, end)):
+                ball = Marker()
+                ball.header = marker.header
+                ball.ns = 'rtcosmik_collision_caps'
+                ball.id = 2 * idx + cap
+                ball.type = Marker.SPHERE
+                ball.action = Marker.ADD
+                ball.pose.position.x = float(point[0])
+                ball.pose.position.y = float(point[1])
+                ball.pose.position.z = float(point[2])
+                ball.pose.orientation.w = 1.0
+                ball.scale.x = ball.scale.y = ball.scale.z = float(2.0 * capsule.radius)
+                ball.color = marker.color
+                marker_array.markers.append(ball)
 
             publisher.publish(pose_msg)
 
         self.collision_pose_array_publisher_.publish(pose_array)
         self.collision_marker_publisher_.publish(marker_array)
+
+    def _clear_collision_markers(self, stamp):
+        array = MarkerArray()
+        for ns in ('rtcosmik_collision', 'rtcosmik_collision_caps'):
+            marker = Marker(action=Marker.DELETEALL, ns=ns)
+            marker.header = Header(stamp=stamp, frame_id=self.world_frame_id)
+            array.markers.append(marker)
+        self.collision_marker_publisher_.publish(array)
 
     def _frames(self):
         """The frames to process: each a (frames, stamp, counters, capture times)
@@ -547,8 +574,9 @@ class RTCosmikMarkerBridge(Node):
             pipeline = FramePipeline(
                 settings, calibration,
                 front_end=NLFFrontEnd(settings, calibration,
-                                      image_size=(self._frame_shape[1], self._frame_shape[0])),
-                logger=self._core_logger)
+                                      image_size=(self._frame_shape[1], self._frame_shape[0]),
+                                      surface=True),
+                logger=self._core_logger, collision_body=True)
 
             for frame_bundle in self._frames():
                 if frame_bundle is None:
@@ -560,6 +588,11 @@ class RTCosmikMarkerBridge(Node):
                     self._recalibrate.clear()
                     pipeline.recalibrate()
                 result = pipeline.process(frames)
+                if pipeline.collision_body is not self._collision_body:
+                    if pipeline.collision_body is None:
+                        # Recalibrated: the previous person's capsules go.
+                        self._clear_collision_markers(frame_stamp)
+                    self._collision_body = pipeline.collision_body
                 if result.person_changed:
                     self._person_changed = result.person_changed
                 elif result.status is FrameStatus.CALIBRATING:
@@ -579,7 +612,6 @@ class RTCosmikMarkerBridge(Node):
                         human_visual_model=pipeline.solver.visual_model,
                         human_collision_model=pipeline.solver.collision_model,
                     )
-                    self._collision_body = CollisionBody(human_model)
                     if self._init_done_announced:
                         self._update_robot_description()
                     self._announce_initialization_done()

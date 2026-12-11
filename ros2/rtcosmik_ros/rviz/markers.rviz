@@ -66,6 +66,7 @@ Visualization Manager:
         Reliability Policy: Reliable
       Namespaces:
         rtcosmik_collision: true
+        rtcosmik_collision_caps: true
     - Alpha: 1
       Axes Length: 0.1
       Axes Radius: 0.01

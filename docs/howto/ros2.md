@@ -88,34 +88,45 @@ The bridge runs live as [Live capture](../live.md) does:
 
 ## The collision body
 
-Sixteen capsules cover the person, each fixed on one segment of the model
-scaled to them. A capsule's pose is the middle of its axis, with z along the
-axis; `collision_markers` draws each as a cylinder whose `scale.x` is twice the
-radius and `scale.z` the axis's length. Both arrays list the capsules in the
-order of the table `BODY` (below), the upper body's nine first, as before; the
-markers' `id` is the place in it. Each capsule has its pose topic too.
+Twenty capsules cover the person, fitted to them: each moves with one segment
+of their model, and its axis, radius and length are fitted to their own
+surface, which NLF locates at 1,024 points of the SMPL-X template over the 2 s
+after calibration (one frame in four, 20 frames). Until then, and from a
+recalibration until the new person's body is fitted, nothing is published on
+the collision topics, and a recalibration clears the previous person's
+capsules from `collision_markers`.
 
-| Capsule | Axis | Radius |
+A capsule's pose is the middle of its axis, with z along the axis;
+`collision_markers` draws its straight part as a cylinder (namespace
+`rtcosmik_collision`, `id` its place below, `scale.x` twice the radius,
+`scale.z` the straight part's length, 0 for a sphere) and its two rounded ends
+as spheres (namespace `rtcosmik_collision_caps`, ids `2 id` and `2 id + 1`).
+That is the capsule robot collision checkers take: the radius and the straight
+part's length, both in the markers. Each capsule has its pose topic too.
+
+| `id` | Capsule | Starts from (fitted from there) |
 |---|---|---|
-| `right_upperarm`, `left_upperarm` | shoulder to elbow, 95 % of it | 4.5 cm |
-| `right_lowerarm`, `left_lowerarm` | elbow to wrist, 95 % of it | 3.5 cm |
-| `right_hand`, `left_hand` | 12 cm from the wrist | 3 cm |
-| `middle_thorax` | 40 cm down from the thoracic joint | 12 cm |
-| `middle_thorax_2` | 24 cm up from the thoracic joint, for the thorax's shape | 14 cm |
-| `head` | 25 cm up from the neck | 9 cm |
-| `middle_pelvis` | hip to hip | 14 cm |
-| `right_upperleg`, `left_upperleg` | hip to knee | 8 cm |
-| `right_lowerleg`, `left_lowerleg` | knee to ankle | 6 cm |
-| `right_foot`, `left_foot` | heel to the middle of the toe and fifth metatarsal | 5 cm |
+| 0, 1, 2 | `right_upperarm`, `right_lowerarm`, `right_hand` | shoulder to elbow, elbow to wrist, wrist to the middle and little fingers |
+| 3, 4, 5 | `left_upperarm`, `left_lowerarm`, `left_hand` | the same, left |
+| 6, 7 | `right_shoulder`, `left_shoulder` | base of the neck to the shoulder joint |
+| 8, 9 | `middle_thorax_right`, `middle_thorax_left` | the thorax, to each side of the spine |
+| 10, 11 | `middle_abdomen_right`, `middle_abdomen_left` | the abdomen, to each side of the spine |
+| 12 | `middle_pelvis` | hip to hip |
+| 13 | `head` | the neck to the top of the head |
+| 14, 15, 16 | `right_upperleg`, `right_lowerleg`, `right_foot` | hip to knee, knee to ankle, heel to the forefoot |
+| 17, 18, 19 | `left_upperleg`, `left_lowerleg`, `left_foot` | the same, left |
 
-The lengths follow the person's model; the radii are fixed. The upper body's
-sizes are those the bridge always had. The lower body's hold its skin landmarks
-(pelvis, knees, ankles, feet): on the sample replay each lies inside the body
-in at least 98 % of the frames, and the feet reach about 2 cm below the floor.
-On the same replay the shoulders, the medial elbows, the thumbs and the little
-fingers lie up to 2-3 cm outside, and the nose 4 cm. The table is `BODY`, in
-`ros2/rtcosmik_ros/rtcosmik_ros/collision_body.py`. The capsules approximate
-the person: they are not a safety-rated body.
+Which capsule each surface point belongs to is fixed, from six COMFI
+participants (51 to 95 kg) lifting:
+`src/rtcosmik/human_model/surface_table.py`, derived by
+`scripts/python/eval/derive_surface_table.py`. On nine COMFI trials of those
+six, each fitted with the table of the other five, the capsules lie 19 mm (RMS)
+from the person's surface points over the rest of the trial, against 26 mm for
+the 16 fixed capsules the bridge published before; on the sample replay the
+landmarks lie within 2 cm of the fitted surface (median). The surface costs the
+bridge 1.7 s more to start and 315 MiB of GPU memory (NLF's TorchScript
+model), and each of the 20 frames that sample it about 10 to 60 ms. The
+capsules approximate the person: they are not a safety-rated body.
 
 ## Without cameras
 
