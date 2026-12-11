@@ -234,6 +234,11 @@ class NLFEstimator:
             32 (``settings.yolo_tiled_imgsz``).
         trigger: one of :data:`DETECTION_TRIGGERS`
             (``settings.detection_trigger``).
+        surface_indices: template vertices to query on demand (:meth:`surface`),
+            for the person's surface
+            (:func:`~rtcosmik.human_model.collision_body.surface_indices`);
+            with the TensorRT backend, the TorchScript model is loaded for them
+            too. None queries none.
 
     Raises:
         ValueError: an unknown backend or detection; more cameras than the
@@ -264,6 +269,7 @@ class NLFEstimator:
         detection="per_view",
         tiled_imgsz=(736, 1280),
         trigger="every_frame",
+        surface_indices=None,
     ):
         # Checked first: a wrong setting must not wait for the models to load.
         if trigger not in DETECTION_TRIGGERS:
@@ -315,6 +321,17 @@ class NLFEstimator:
             pts = torch.from_numpy(cano[self.indices]).float().to(self.device)
             with torch.inference_mode():
                 self.weights = self.nlf0.get_weights_for_canonical_points(pts)
+
+        # The person's surface (surface()): the TorchScript model at those
+        # template vertices, whichever backend estimates the landmarks.
+        self.surface_indices = surface_indices
+        if surface_indices is not None:
+            self._surface_model = (self.nlf0 if backend == "torchscript"
+                                   else self.load_nlf(nlf_path))
+            vertices = torch.from_numpy(np.load(cano_path)[list(surface_indices)]).float().to(self.device)
+            with torch.inference_mode():
+                self._surface_weights = self._surface_model.get_weights_for_canonical_points(vertices)
+        self._last_query = None
 
         self.geom_dtype = torch.float32
         K_stack = np.stack(cam_Ks, axis=0) 
@@ -389,6 +406,10 @@ class NLFEstimator:
                 self.detect(frames, imgs)
             for _ in range(iters):
                 self.landmarks(imgs, boxes_list)
+            if self.surface_indices is not None:
+                # Compiled now, not on the first frame after calibration.
+                for _ in range(2):
+                    self._surface_out(imgs, boxes_list)
         torch.cuda.synchronize()
 
     def detect(self, frames_bgr, imgs):
@@ -424,6 +445,27 @@ class NLFEstimator:
                 "uncertainties": list(sigma.split(counts))}
     
 
+
+    def _surface_out(self, imgs, boxes):
+        return self._surface_model.estimate_poses_batched(
+            imgs, boxes, intrinsic_matrix=self.Kt, weights=self._surface_weights, num_aug=1)
+
+    @torch.inference_mode()
+    def surface(self):
+        """NLF at the ``surface_indices`` vertices, in the boxes of the last
+        :meth:`estimate_from_frames` call, whose images it reads: call it before
+        the next. Its output has the same form, the views that call dropped left
+        empty (for :func:`extract_views`).
+
+        Raises:
+            RuntimeError: built without ``surface_indices``, or no frame yet.
+        """
+        if self.surface_indices is None or self._last_query is None:
+            raise RuntimeError("surface() needs surface_indices and a frame estimated first")
+        imgs, boxes, dropped = self._last_query
+        out = self._surface_out(imgs, boxes)
+        return {key: [view[:0] if i in dropped else view for i, view in enumerate(views)]
+                for key, views in out.items()}
 
     def _xyxy_to_xywh(self, box_xyxy):
         box = box_xyxy.reshape(1, 4).to(self.device, dtype=self.geom_dtype)
@@ -685,6 +727,9 @@ class NLFEstimator:
                    for key, views in out.items()}
             self.held_views = tuple(i for i in self.held_views if i not in lost)
         self._next_boxes = self._keypoint_boxes(out["poses2d"])
+        # For surface(): this frame's images and boxes, and the views dropped.
+        self._last_query = (imgs, [whole_image if i in boxless else crop for i, crop in enumerate(crops)],
+                            set(boxless) | set(lost))
         t4 = time.perf_counter()
 
         timings = {

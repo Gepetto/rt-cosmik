@@ -27,6 +27,7 @@ from typing import Optional
 import numpy as np
 
 from rtcosmik.filtering.iir import MarkerFilter
+from rtcosmik.human_model.collision_body import fit_collision_body, surface_points
 from rtcosmik.pipeline.solver import HumanSolver
 from rtcosmik.triangulation.triangulation import FUSION_RULES, reconstruct_3d
 
@@ -41,6 +42,13 @@ CHANGE_SCALE = 0.06        # body proportions this far from the calibrated ones
 CHANGE_REFERENCE = 2.0     # s of tracked frames from calibration on: the calibrated proportions
 CHANGE_WINDOW = 5.0        # s of tracked frames whose median proportions are compared to them
 CHANGE_REPEAT = 30.0       # s between two warnings while the proportions stay off
+
+# The person's collision body (FramePipeline's collision_body): their surface
+# sampled every SURFACE_EVERY processed frames from calibration on, SURFACE_SAMPLES
+# times (2 s at 40 fps if every frame is tracked), then fitted. On COMFI, 20 such
+# samples fitted as well as 80 (18.8 mm RMS from the surface both; ticket 45).
+SURFACE_EVERY = 4
+SURFACE_SAMPLES = 20
 
 # The landmarks _body_proportions reads.
 PROPORTION_LANDMARKS = frozenset(
@@ -138,6 +146,9 @@ class FrameResult:
             were left out (see :meth:`FramePipeline.process`).
         person_changed: on the frame that warned that the tracked person may
             have changed, why (see :meth:`FramePipeline.process`); else None.
+        collision_body: on the frame the person's collision body was fitted,
+            that :class:`~rtcosmik.human_model.collision_body.CollisionBody`
+            (FramePipeline's ``collision_body``); else None.
     """
     status: FrameStatus
     fused: Optional[np.ndarray] = None
@@ -152,6 +163,7 @@ class FrameResult:
     held_views: tuple = ()
     offline_views: tuple = ()
     person_changed: Optional[str] = None
+    collision_body: Optional[object] = None
 
 
 class NLFFrontEnd:
@@ -159,9 +171,13 @@ class NLFFrontEnd:
 
     Args:
         image_size: ``(width, height)`` of the frames; None for the settings' size.
+        surface: also locate on demand (:meth:`surface`) the person's surface:
+            True for the points of their collision body
+            (:func:`~rtcosmik.human_model.collision_body.surface_points`), or a
+            sequence of SMPL-X template vertices.
     """
 
-    def __init__(self, settings, calibration, image_size=None):
+    def __init__(self, settings, calibration, image_size=None, surface=False):
         # Imported here so FramePipeline itself loads without the GPU stack.
         from rtcosmik.model_weights import estimator_arguments
         from rtcosmik.nlf.nlf import NLFEstimator, extract_views
@@ -171,6 +187,8 @@ class NLFFrontEnd:
             **estimator_arguments(settings, self._num_cameras),
             image_size=image_size or (settings.width, settings.height),
             cam_Ks=calibration.intrinsics,
+            surface_indices=(surface_points()[0] if surface is True else list(surface) if surface
+                             else None),
         )
 
     def __call__(self, frames):
@@ -178,6 +196,11 @@ class NLFFrontEnd:
         return (self._extract_views(nlf_out, self._num_cameras,
                                     held=self.estimator.held_views),
                 dict(infer_ms))
+
+    def surface(self):
+        """The person's surface points in the last frame's views, as ``Views``."""
+        return self._extract_views(self.estimator.surface(), self._num_cameras,
+                                   held=self.estimator.held_views)
 
 
 class FramePipeline:
@@ -191,14 +214,20 @@ class FramePipeline:
             :class:`NLFFrontEnd`.
         logger: passed to the IK solver, and used for the restarts after a gap
             and the warnings that the person may have changed.
+        collision_body: also fit the person's collision body after each
+            calibration, to their surface (``FrameResult.collision_body``,
+            :attr:`collision_body`). The front end must locate the surface:
+            :class:`NLFFrontEnd` with ``surface``, which None builds.
 
     Raises:
         ValueError: ``settings.fusion`` is not one of
             :data:`~rtcosmik.triangulation.triangulation.FUSION_RULES`, or a
-            One-Euro parameter is out of range.
+            One-Euro parameter is out of range; ``collision_body`` with a front
+            end that does not locate the surface.
     """
 
-    def __init__(self, settings, calibration, subject=None, front_end=None, logger=None):
+    def __init__(self, settings, calibration, subject=None, front_end=None, logger=None,
+                 collision_body=False):
         # Checked first: a mistyped rule must fail at startup, not after the
         # models have loaded or on the first frame.
         if settings.fusion not in FUSION_RULES:
@@ -209,7 +238,16 @@ class FramePipeline:
         height, weight, gender = subject or (None, None, None)
         # Built first too: a bad filter parameter fails before the models load.
         self._filter = MarkerFilter(len(settings.marker_names), settings)
-        self.front_end = front_end or NLFFrontEnd(settings, calibration)
+        if collision_body and front_end is not None and not callable(getattr(front_end, "surface", None)):
+            raise ValueError("collision_body needs a front end that locates the surface "
+                             "(NLFFrontEnd(..., surface=True))")
+        self.front_end = front_end or NLFFrontEnd(settings, calibration, surface=collision_body)
+        # The person's collision body: None until fitted, after each calibration.
+        self._fits_body = collision_body
+        self._surface_owner = surface_points()[1] if collision_body else None
+        self.collision_body = None
+        self._surface_samples = []
+        self._calibrated_frame = None
         self.solver = HumanSolver(settings, gender=gender, height=height, weight=weight,
                                   logger=logger)
         self._calibrated = False
@@ -249,6 +287,10 @@ class FramePipeline:
         self._proportions.clear()
         self._reference = None
         self._proportions_warned = None
+        # The previous person's body goes; the new one is fitted after calibration.
+        self.collision_body = None
+        self._surface_samples = []
+        self._calibrated_frame = None
         self._logger.info("[IK] recalibrating on the next frame the person is tracked in")
 
     def process(self, frames):
@@ -369,12 +411,48 @@ class FramePipeline:
         if self._watch_proportions:
             self._check_proportions(mks_dict)
         changed, self._change = self._change, None
+        body = self._sample_surface(status, q, offline, timings) if self._fits_body else None
         # A copy: the solver may return a view of a state it overwrites next frame.
         return FrameResult(status, fused=p3d, markers=markers, q=np.array(q, copy=True),
                            timings_ms=timings, valid_views=valid_views,
                            fused_views=fused_views, missing=missing,
                            restarted=restarted, held_views=held,
-                           offline_views=offline, person_changed=changed)
+                           offline_views=offline, person_changed=changed,
+                           collision_body=body)
+
+    def _sample_surface(self, status, q, offline, timings):
+        """Sample the person's surface on this tracked frame, and fit their
+        collision body once there are enough samples (see the module's
+        SURFACE_EVERY): the body, on the frame it was fitted; else None."""
+        if status is FrameStatus.CALIBRATING:
+            self.collision_body, self._surface_samples = None, []
+            self._calibrated_frame = self._frame
+        if (self.collision_body is not None or self._calibrated_frame is None
+                or (self._frame - self._calibrated_frame) % SURFACE_EVERY):
+            return None
+        t0 = time.perf_counter()
+        views = self.front_end.surface()
+        if offline:   # as the landmarks' views (see process)
+            views = views._replace(
+                poses3d=[None if i in offline else p for i, p in enumerate(views.poses3d)],
+                valid_cam_ids=[i for i in views.valid_cam_ids if i not in offline],
+                held=tuple(i for i in views.held if i not in offline))
+        points = reconstruct_3d(views, self.calibration.projections, weighting=self.settings.fusion)
+        timings["surface"] = (time.perf_counter() - t0) * 1e3
+        if len(points) == 0:
+            return None
+        world_R, world_T = np.asarray(self.calibration.world_R), np.asarray(self.calibration.world_T)
+        self._surface_samples.append((np.array(q, copy=True), points @ world_R.T + world_T))
+        if len(self._surface_samples) < SURFACE_SAMPLES:
+            return None
+        t0 = time.perf_counter()
+        self.collision_body = fit_collision_body(self.solver.model, self._surface_samples,
+                                                 self._surface_owner)
+        timings["collision_body"] = (time.perf_counter() - t0) * 1e3
+        self._surface_samples = []
+        self._logger.info("[IK] the person's collision body is fitted: %d capsules",
+                          len(self.collision_body.capsules))
+        return self.collision_body
 
     def _check_proportions(self, mks_dict):
         """Warn when the body proportions are off the calibrated ones (see

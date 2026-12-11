@@ -119,6 +119,7 @@ class StubSolver:
 
     instances = []
     residual = 0.0
+    model = None
 
     def __init__(self, *args, **kwargs):
         self.calls = []
@@ -655,3 +656,83 @@ def test_recalibrating_does_not_filter_the_previous_person_in(stub_solver):
     calibrated = pipeline.process(None)
 
     np.testing.assert_allclose(calibrated.markers, _person(scale=1.1).poses3d[0], atol=1e-6)
+
+
+# ---- The person's collision body (ticket 45): their surface sampled after
+# ---- calibration, then the body fitted to it ----
+
+class SurfaceFrontEnd(RecordedFrontEnd):
+    """Recorded views, and 5 surface points in every view on demand."""
+
+    def __init__(self, views):
+        super().__init__(views)
+        self.surface_calls = 0
+
+    def surface(self):
+        self.surface_calls += 1
+        pose = np.random.default_rng(1).normal(size=(5, 3)).astype(np.float32)
+        return Views([np.zeros((5, 2), np.float32)] * C, [pose] * C, None, list(range(C)))
+
+
+@pytest.fixture
+def fake_fit(monkeypatch):
+    """Replace the fit; yields how many samples each fit was given."""
+    import types
+    import rtcosmik.pipeline.frame_pipeline as module
+    fits = []
+
+    def fit(model, samples, owner):
+        assert all(points.shape == (5, 3) for _, points in samples)
+        fits.append(len(samples))
+        return types.SimpleNamespace(capsules=(), fit=len(fits))
+
+    monkeypatch.setattr(module, "fit_collision_body", fit)
+    return fits
+
+
+def _body_pipeline(views):
+    from rtcosmik.config_loader import settings
+    front_end = SurfaceFrontEnd(views)
+    return FramePipeline(settings, _calibration(), front_end=front_end, collision_body=True), front_end
+
+
+def test_the_collision_body_is_fitted_on_20_samples_after_calibration(stub_solver, fake_fit):
+    pipeline, front_end = _body_pipeline([_seen()] * 100)
+
+    bodies = [pipeline.process(None).collision_body for _ in range(100)]
+
+    # Calibrated on frame 0; sampled on frames 0, 4, ..., 76; fitted on the 20th.
+    assert [i for i, body in enumerate(bodies) if body is not None] == [76]
+    assert fake_fit == [20] and front_end.surface_calls == 20
+    assert pipeline.collision_body is bodies[76]
+
+
+def test_lost_frames_are_not_sampled(stub_solver, fake_fit):
+    pipeline, front_end = _body_pipeline([_seen()] * 10 + [_unseen()] * 8 + [_seen()] * 100)
+
+    bodies = [pipeline.process(None).collision_body for _ in range(118)]
+
+    # Frames 12 and 16 were lost: two more samples, on 80 and 84.
+    assert [i for i, body in enumerate(bodies) if body is not None] == [84]
+    assert front_end.surface_calls == 20
+
+
+def test_a_recalibration_fits_the_body_again(stub_solver, fake_fit):
+    pipeline, _ = _body_pipeline([_seen()] * 200)
+    for _ in range(80):
+        pipeline.process(None)
+    assert pipeline.collision_body.fit == 1
+
+    pipeline.recalibrate()
+    assert pipeline.collision_body is None
+    bodies = [pipeline.process(None).collision_body for _ in range(80)]
+
+    # Calibrated anew on frame 80; fitted on frame 156.
+    assert [80 + i for i, body in enumerate(bodies) if body is not None] == [156]
+    assert fake_fit == [20, 20]
+
+
+def test_a_front_end_that_does_not_locate_the_surface_is_refused(stub_solver):
+    from rtcosmik.config_loader import settings
+    with pytest.raises(ValueError, match="surface"):
+        FramePipeline(settings, _calibration(), front_end=RecordedFrontEnd([]), collision_body=True)
