@@ -253,65 +253,11 @@ if [[ "$1" == build ]]; then
   ros2 launch rtcosmik_ros start.launch.py --show-args
   exit
 fi
-source "${ROS_WS}/install/setup.bash"
-# Isolate this replay from other ROS applications on the host.
-export ROS_DOMAIN_ID=$((20 + $$ % 180))
-# Use a temporary settings module so the test cannot alter the user's subject
-# or recording preferences. The sample participant is 1.77 m, 62 kg, female.
-python3 - "${LOGS}" <<'PY_SETTINGS'
-import pathlib, sys
-root=pathlib.Path.cwd()
-path=pathlib.Path(sys.argv[1])/'ros_settings.py'
-path.write_text(
-    'from runpy import run_path\n'
-    'BaseSettings=run_path(' + repr(str(root/'settings.py')) + ')["Settings"]\n'
-    'class Settings(BaseSettings):\n'
-    '    def __post_init__(self):\n'
-    '        super().__post_init__()\n'
-    '        self.human_height=1.77\n'
-    '        self.human_weight=62.0\n'
-    '        self.human_gender="f"\n'
-    '        self.SAVE_CSV=False\n'
-    '        self.SAVE_VID=False\n'
-    '        self.record_hotkeys=False\n')
-PY_SETTINGS
-export RTCOSMIK_SETTINGS_PATH="$(realpath "${LOGS}/ros_settings.py")"
-sample="${PWD}/data/comfi_sample"
-ros2 launch rtcosmik_ros start.launch.py use_rviz:=false \
-  replay_dir:="${sample}/videos/2112/RobotWelding" cam_calib_path:="${sample}/cam_params/2112" \
-  > "${LOGS}/ros_launch.log" 2>&1 &
-launch_pid=$!
-cleanup_ros() {
-  kill -INT "${launch_pid}" 2>/dev/null || true
-  for _ in $(seq 30); do kill -0 "${launch_pid}" 2>/dev/null || break; sleep 1; done
-  kill -TERM "${launch_pid}" 2>/dev/null || true
-  wait "${launch_pid}" 2>/dev/null || true
-}
-trap cleanup_ros EXIT
-for _ in $(seq 90); do
-  grep -q RTCOSMIK_INIT_DONE "${LOGS}/ros_launch.log" && break
-  kill -0 "${launch_pid}" 2>/dev/null || { cat "${LOGS}/ros_launch.log"; exit 1; }
-  sleep 1
-done
-grep -q RTCOSMIK_INIT_DONE "${LOGS}/ros_launch.log"
-python3 - <<'PY_ROS'
-import math, time
-import rclpy
-from sensor_msgs.msg import JointState
-rclpy.init()
-node=rclpy.create_node('rtcosmik_installation_check')
-messages=[]
-node.create_subscription(JointState, '/rtcosmik/joint_states', messages.append, 10)
-end=time.monotonic()+8
-while time.monotonic()<end:
-    rclpy.spin_once(node, timeout_sec=0.1)
-assert len(messages)>1, f'only {len(messages)} joint states received'
-assert all(m.position and len(m.name)==len(m.position) and all(map(math.isfinite,m.position)) for m in messages)
-assert len({(m.header.stamp.sec,m.header.stamp.nanosec) for m in messages})>1
-print(f'{len(messages)} valid joint states received with advancing timestamps')
-node.destroy_node()
-rclpy.shutdown()
-PY_ROS
+# The replay of the sample, against the bridge's pinned publication contract
+# (topics, types, QoS, frames, TF, joint and capsule order, launch arguments).
+cd /root/workspace/rt-cosmik
+RTCOSMIK_ROS_TESTS=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 PYTHONPATH="${PWD}/src:${PYTHONPATH}" \
+  python3 -m pytest -q -s -rs -p no:cacheprovider ros2/rtcosmik_ros/test 2>&1 | tee "${LOGS}/ros_contract.log"
 ROS
 
 STATUS=0

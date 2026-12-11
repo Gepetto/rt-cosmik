@@ -53,3 +53,20 @@ ros2 launch rtcosmik_ros start.launch.py \
 
 The person's height, mass and sex come from `settings.py`; set them to 1.77 m,
 62 kg and `'f'` to match the sample's participant.
+
+## Checking what the bridge publishes
+
+What the bridge publishes is pinned in
+`ros2/rtcosmik_ros/test/publication_contract.json`: each topic's type and QoS, the
+launch arguments, the frame IDs and TF frames, the joint names and their order,
+the landmark markers and the collision capsules' order. A test replays the sample
+through the bridge and compares; it needs ROS 2 sourced, the GPU, the models and
+the sample, and takes about a minute:
+
+```bash
+RTCOSMIK_ROS_TESTS=1 python3 -m pytest ros2/rtcosmik_ros/test
+```
+
+`docker/check.sh` runs it. After a deliberate change to what the bridge
+publishes, record the contract again with `RTCOSMIK_ROS_RECORD=1` and review the
+difference before committing it.
