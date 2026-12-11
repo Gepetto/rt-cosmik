@@ -82,11 +82,16 @@ the calibrated ids. This is RT-COSMIK's own selection
 | `/rtcosmik/markers` | `MarkerArray` | estimated markers |
 | `/rtcosmik/collision_poses` | `PoseArray` | collision capsule poses |
 | `/rtcosmik/collision_markers` | `MarkerArray` | the same, drawable |
-| `/rtcosmik/collision_pose/<segment>` | `Pose` | one capsule's pose; segments `right_upperarm`, `right_lowerarm`, `right_hand`, `left_upperarm`, `left_lowerarm`, `left_hand`, `middle_thorax`, `middle_thorax_2` (the thorax's second capsule), `head` |
+| `/rtcosmik/collision_pose/<capsule>` | `Pose` | one capsule's pose |
 
 The node also writes a scaled URDF for the calibrated subject and hands it to
 `robot_state_publisher`, so RViz shows a body the right size rather than the
 default one.
+
+The collision body is sixteen capsules over the whole person: the upper body's
+nine as before (arms, hands, thorax twice, head), then the pelvis, thighs, shanks
+and feet, in the order of the table `BODY` in `rtcosmik_ros/collision_body.py`. Their sizes and how they
+were set: `docs/howto/ros2.md`, "The collision body".
 
 ## Testing without a rig
 

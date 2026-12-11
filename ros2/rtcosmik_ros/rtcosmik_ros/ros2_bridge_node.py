@@ -40,6 +40,7 @@ from rtcosmik.pipeline.frame_pipeline import Calibration, FramePipeline, FrameSt
 from rtcosmik.saver.recorder import Recorder
 from rtcosmik.utils.VideoReader import OfflineVideoSource
 from rtcosmik.utils.mp_utils import create_camera_shared_ressources, stop_processes
+from rtcosmik_ros.collision_body import BODY, CollisionBody
 from rtcosmik_ros.runtime_paths import default_scaled_urdf_path
 from rtcosmik_ros.urdf_export import save_scaled_urdf
 
@@ -87,7 +88,6 @@ class RTCosmikMarkerBridge(Node):
             '/rtcosmik/collision_markers',
             self._reliable_qos,
         )
-        self._collision_segment_pose_publishers = []
         self.tf_broadcaster_ = TransformBroadcaster(self) if self.publish_base_tf else None
 
         self.stop_event = None
@@ -112,118 +112,13 @@ class RTCosmikMarkerBridge(Node):
         self._has_freeflyer_model = False
         self._last_invalid_warn_t = 0.0
         self._ff_rotation_correction = pin.utils.rotate('x', np.pi / 2.0)
-        self._collision_capsule_specs = [
-            {
-                'name': 'right_upperarm_capsule',
-                'segment_name': 'right_upperarm',
-                'start_frame': 'right_upperarm',
-                'end_frame': 'right_lowerarm',
-                'radius': 0.045,
-                'length_scale': 0.95,
-                'min_length': 0.08,
-                'fallback_local_axis': [0.0, -1.0, 0.0],
-                'default_length': 0.22,
-            },
-            {
-                'name': 'right_lowerarm_capsule',
-                'segment_name': 'right_lowerarm',
-                'start_frame': 'right_lowerarm',
-                'end_frame': 'right_hand',
-                'radius': 0.035,
-                'length_scale': 0.95,
-                'min_length': 0.07,
-                'fallback_local_axis': [0.0, -1.0, 0.0],
-                'default_length': 0.20,
-            },
-            {
-                'name': 'right_hand_capsule',
-                'segment_name': 'right_hand',
-                'start_frame': 'right_hand',
-                'end_frame': None,
-                'radius': 0.03,
-                'length_scale': 1.0,
-                'min_length': 0.06,
-                'fallback_local_axis': [0.0, -1.0, 0.0],
-                'default_length': 0.12,
-            },
-            {
-                'name': 'left_upperarm_capsule',
-                'segment_name': 'left_upperarm',
-                'start_frame': 'left_upperarm',
-                'end_frame': 'left_lowerarm',
-                'radius': 0.045,
-                'length_scale': 0.95,
-                'min_length': 0.08,
-                'fallback_local_axis': [0.0, -1.0, 0.0],
-                'default_length': 0.22,
-            },
-            {
-                'name': 'left_lowerarm_capsule',
-                'segment_name': 'left_lowerarm',
-                'start_frame': 'left_lowerarm',
-                'end_frame': 'left_hand',
-                'radius': 0.035,
-                'length_scale': 0.95,
-                'min_length': 0.07,
-                'fallback_local_axis': [0.0, -1.0, 0.0],
-                'default_length': 0.20,
-            },
-            {
-                'name': 'left_hand_capsule',
-                'segment_name': 'left_hand',
-                'start_frame': 'left_hand',
-                'end_frame': None,
-                'radius': 0.03,
-                'length_scale': 1.0,
-                'min_length': 0.06,
-                'fallback_local_axis': [0.0, -1.0, 0.0],
-                'default_length': 0.12,
-            },
-            {
-                'name': 'middle_thorax_capsule',
-                'segment_name': 'middle_thorax',
-                'start_frame': 'middle_thorax',
-                'end_frame': None,
-                'radius': 0.12,
-                'length_scale': 1.0,
-                'min_length': 0.12,
-                'fallback_local_axis': [0.0, -1.0, 0.0],
-                'default_length': 0.40,
-            },
-            {
-                'name': 'middle_thorax_capsule2',
-                # A second capsule on the thorax, for its shape: its own pose topic.
-                'segment_name': 'middle_thorax_2',
-                'start_frame': 'middle_thorax',
-                'end_frame': None,
-                'radius': 0.14,
-                'length_scale': 1.0,
-                'min_length': 0.12,
-                'fallback_local_axis': [0.0, 1.0, 0.0],
-                'default_length': 0.24,
-            },
-            {
-                'name': 'head_capsule',
-                'segment_name': 'head',
-                'start_frame': 'middle_head',
-                'end_frame': None,
-                'radius': 0.09,
-                'length_scale': 1.0,
-                'min_length': 0.10,
-                'fallback_local_axis': [0.0, 1.0, 0.0],
-                'default_length': 0.25,
-            },
-
-        ]
         self._collision_segment_pose_publishers = [
             self.create_publisher(
-                Pose,
-                f"/rtcosmik/collision_pose/{spec['segment_name']}",
-                self._reliable_qos,
-            )
-            for spec in self._collision_capsule_specs
+                Pose, f'/rtcosmik/collision_pose/{capsule.name}', self._reliable_qos)
+            for capsule in BODY
         ]
-        self._collision_capsule_frame_ids = []
+        # Placed on the person's model once it is calibrated.
+        self._collision_body = None
 
         self._start_rtcosmik_runtime()
 
@@ -501,25 +396,6 @@ class RTCosmikMarkerBridge(Node):
             self._last_invalid_warn_t = now_t
             self.get_logger().warning(message)
 
-    def _setup_collision_capsules(self, model):
-        self._collision_capsule_frame_ids = []
-        for spec in self._collision_capsule_specs:
-            start_id = model.getFrameId(spec['start_frame'])
-            end_name = spec['end_frame']
-            end_id = model.getFrameId(end_name) if end_name else None
-            if start_id >= len(model.frames):
-                self.get_logger().warning(
-                    f"Collision capsule frame not found: {spec['start_frame']}. Skipping."
-                )
-                self._collision_capsule_frame_ids.append((None, None))
-                continue
-            if end_id is not None and end_id >= len(model.frames):
-                self.get_logger().warning(
-                    f"Collision capsule frame not found: {end_name}. Using fallback axis."
-                )
-                end_id = None
-            self._collision_capsule_frame_ids.append((start_id, end_id))
-
     def _quat_xyzw_from_two_vectors(self, vec_from, vec_to):
         a = np.asarray(vec_from, dtype=float)
         b = np.asarray(vec_to, dtype=float)
@@ -548,11 +424,9 @@ class RTCosmikMarkerBridge(Node):
         return q
 
     def _publish_collision_capsules(self, model, data, q_array, stamp):
-        if model is None or data is None:
+        if model is None or data is None or self._collision_body is None:
             return
         if q_array.size < model.nq or not np.all(np.isfinite(q_array[:model.nq])):
-            return
-        if not self._collision_capsule_frame_ids:
             return
 
         q_model = np.array(q_array[:model.nq], dtype=float, copy=True)
@@ -568,36 +442,12 @@ class RTCosmikMarkerBridge(Node):
         pose_array.header = Header(stamp=stamp, frame_id=self.world_frame_id)
         marker_array = MarkerArray()
         axis_z = np.array([0.0, 0.0, 1.0], dtype=float)
-        for idx, spec in enumerate(self._collision_capsule_specs):
-            start_id, end_id = self._collision_capsule_frame_ids[idx]
-            if start_id is None:
-                continue
-            start_pose = data.oMf[start_id]
-            start_pos = np.asarray(start_pose.translation, dtype=float).reshape(3)
-
-            if end_id is not None:
-                end_pos = np.asarray(data.oMf[end_id].translation, dtype=float).reshape(3)
-                direction = end_pos - start_pos
-                direction_norm = np.linalg.norm(direction)
-                if direction_norm < 1e-9:
-                    local_axis = np.asarray(spec['fallback_local_axis'], dtype=float)
-                    direction = start_pose.rotation @ local_axis
-                    direction_norm = np.linalg.norm(direction)
-                if direction_norm < 1e-9:
-                    continue
-                axis_dir = direction / direction_norm
-                length = max(spec['min_length'], direction_norm * spec['length_scale'])
-                center = 0.5 * (start_pos + end_pos)
-            else:
-                local_axis = np.asarray(spec['fallback_local_axis'], dtype=float)
-                axis_dir = start_pose.rotation @ local_axis
-                axis_dir_norm = np.linalg.norm(axis_dir)
-                if axis_dir_norm < 1e-9:
-                    continue
-                axis_dir /= axis_dir_norm
-                length = spec['default_length']
-                center = start_pos + 0.5 * length * axis_dir
-
+        capsules = zip(BODY, self._collision_body.ends(data), self._collision_segment_pose_publishers)
+        for idx, (capsule, (start, end), publisher) in enumerate(capsules):
+            # Its pose: the axis's middle, with z along the axis.
+            center = 0.5 * (start + end)
+            length = float(np.linalg.norm(end - start))
+            axis_dir = (end - start) / length
             quat_xyzw = self._quat_xyzw_from_two_vectors(axis_z, axis_dir)
 
             pose_msg = Pose()
@@ -617,8 +467,8 @@ class RTCosmikMarkerBridge(Node):
             marker.type = Marker.CYLINDER
             marker.action = Marker.ADD
             marker.pose = pose_msg
-            marker.scale.x = float(2.0 * spec['radius'])
-            marker.scale.y = float(2.0 * spec['radius'])
+            marker.scale.x = float(2.0 * capsule.radius)
+            marker.scale.y = float(2.0 * capsule.radius)
             marker.scale.z = float(length)
             marker.color.r = 0.15
             marker.color.g = 0.55
@@ -626,8 +476,7 @@ class RTCosmikMarkerBridge(Node):
             marker.color.a = 0.65
             marker_array.markers.append(marker)
 
-            if idx < len(self._collision_segment_pose_publishers):
-                self._collision_segment_pose_publishers[idx].publish(pose_msg)
+            publisher.publish(pose_msg)
 
         self.collision_pose_array_publisher_.publish(pose_array)
         self.collision_marker_publisher_.publish(marker_array)
@@ -702,7 +551,7 @@ class RTCosmikMarkerBridge(Node):
                         human_visual_model=pipeline.solver.visual_model,
                         human_collision_model=pipeline.solver.collision_model,
                     )
-                    self._setup_collision_capsules(human_model)
+                    self._collision_body = CollisionBody(human_model)
                     self._announce_initialization_done()
                     # Lets the replay sources advance past their held frame.
                     self._calibrated_event.set()

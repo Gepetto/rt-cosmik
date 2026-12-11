@@ -26,6 +26,16 @@
     }
    ]
   },
+  "/rtcosmik/collision_pose/left_foot": {
+   "type": "geometry_msgs/msg/Pose",
+   "publishers": [
+    {
+     "node": "/rtcosmik_bridge",
+     "reliability": "RELIABLE",
+     "durability": "VOLATILE"
+    }
+   ]
+  },
   "/rtcosmik/collision_pose/left_hand": {
    "type": "geometry_msgs/msg/Pose",
    "publishers": [
@@ -46,7 +56,37 @@
     }
    ]
   },
+  "/rtcosmik/collision_pose/left_lowerleg": {
+   "type": "geometry_msgs/msg/Pose",
+   "publishers": [
+    {
+     "node": "/rtcosmik_bridge",
+     "reliability": "RELIABLE",
+     "durability": "VOLATILE"
+    }
+   ]
+  },
   "/rtcosmik/collision_pose/left_upperarm": {
+   "type": "geometry_msgs/msg/Pose",
+   "publishers": [
+    {
+     "node": "/rtcosmik_bridge",
+     "reliability": "RELIABLE",
+     "durability": "VOLATILE"
+    }
+   ]
+  },
+  "/rtcosmik/collision_pose/left_upperleg": {
+   "type": "geometry_msgs/msg/Pose",
+   "publishers": [
+    {
+     "node": "/rtcosmik_bridge",
+     "reliability": "RELIABLE",
+     "durability": "VOLATILE"
+    }
+   ]
+  },
+  "/rtcosmik/collision_pose/middle_pelvis": {
    "type": "geometry_msgs/msg/Pose",
    "publishers": [
     {
@@ -76,6 +116,16 @@
     }
    ]
   },
+  "/rtcosmik/collision_pose/right_foot": {
+   "type": "geometry_msgs/msg/Pose",
+   "publishers": [
+    {
+     "node": "/rtcosmik_bridge",
+     "reliability": "RELIABLE",
+     "durability": "VOLATILE"
+    }
+   ]
+  },
   "/rtcosmik/collision_pose/right_hand": {
    "type": "geometry_msgs/msg/Pose",
    "publishers": [
@@ -96,7 +146,27 @@
     }
    ]
   },
+  "/rtcosmik/collision_pose/right_lowerleg": {
+   "type": "geometry_msgs/msg/Pose",
+   "publishers": [
+    {
+     "node": "/rtcosmik_bridge",
+     "reliability": "RELIABLE",
+     "durability": "VOLATILE"
+    }
+   ]
+  },
   "/rtcosmik/collision_pose/right_upperarm": {
+   "type": "geometry_msgs/msg/Pose",
+   "publishers": [
+    {
+     "node": "/rtcosmik_bridge",
+     "reliability": "RELIABLE",
+     "durability": "VOLATILE"
+    }
+   ]
+  },
+  "/rtcosmik/collision_pose/right_upperleg": {
    "type": "geometry_msgs/msg/Pose",
    "publishers": [
     {
@@ -621,9 +691,23 @@
    5,
    6,
    7,
-   8
+   8,
+   9,
+   10,
+   11,
+   12,
+   13,
+   14,
+   15
   ],
   "types": [
+   3,
+   3,
+   3,
+   3,
+   3,
+   3,
+   3,
    3,
    3,
    3,

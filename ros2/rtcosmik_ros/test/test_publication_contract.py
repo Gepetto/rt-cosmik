@@ -213,7 +213,8 @@ def test_the_published_values_are_finite_and_their_stamps_advance(replay):
     # The free-flyer's 7 values (position, quaternion), then one per joint.
     names = len(m["joint_states"][0].name)
     assert all(len(q.data) == 7 + names and all(map(math.isfinite, q.data)) for q in m["q"])
-    assert all(len(p.poses) == 9 for p in m["collision_poses"])
+    # The collision body's capsules: the upper body's nine, then the lower body's seven.
+    assert all(len(p.poses) == 16 for p in m["collision_poses"])
 
 
 def test_every_landmark_is_published_as_a_marker(replay):

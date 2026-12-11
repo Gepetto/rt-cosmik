@@ -36,10 +36,41 @@ once the model is calibrated on the person in front of the cameras.
 | `/rtcosmik/markers` | `MarkerArray` | The fused landmarks |
 | `/rtcosmik/collision_poses` | `PoseArray` | Poses of the body's collision capsules |
 | `/rtcosmik/collision_markers` | `MarkerArray` | The same capsules, drawable |
-| `/rtcosmik/collision_pose/<segment>` | `Pose` | One capsule's pose, for `right_upperarm`, `right_lowerarm`, `right_hand`, `left_upperarm`, `left_lowerarm`, `left_hand`, `middle_thorax`, `middle_thorax_2` (a second capsule for the thorax's shape) and `head` |
+| `/rtcosmik/collision_pose/<capsule>` | `Pose` | One capsule's pose, for each capsule of the collision body below |
 
 The node also writes a URDF of the model scaled to the person and hands it to
 `robot_state_publisher`, so RViz shows a body of the right size.
+
+## The collision body
+
+Sixteen capsules cover the person, each fixed on one segment of the model
+scaled to them. A capsule's pose is the middle of its axis, with z along the
+axis; `collision_markers` draws each as a cylinder whose `scale.x` is twice the
+radius and `scale.z` the axis's length. Both arrays list the capsules in the
+order of the table `BODY` (below), the upper body's nine first, as before; the
+markers' `id` is the place in it. Each capsule has its pose topic too.
+
+| Capsule | Axis | Radius |
+|---|---|---|
+| `right_upperarm`, `left_upperarm` | shoulder to elbow, 95 % of it | 4.5 cm |
+| `right_lowerarm`, `left_lowerarm` | elbow to wrist, 95 % of it | 3.5 cm |
+| `right_hand`, `left_hand` | 12 cm from the wrist | 3 cm |
+| `middle_thorax` | 40 cm down from the thoracic joint | 12 cm |
+| `middle_thorax_2` | 24 cm up from the thoracic joint, for the thorax's shape | 14 cm |
+| `head` | 25 cm up from the neck | 9 cm |
+| `middle_pelvis` | hip to hip | 14 cm |
+| `right_upperleg`, `left_upperleg` | hip to knee | 8 cm |
+| `right_lowerleg`, `left_lowerleg` | knee to ankle | 6 cm |
+| `right_foot`, `left_foot` | heel to the middle of the toe and fifth metatarsal | 5 cm |
+
+The lengths follow the person's model; the radii are fixed. The upper body's
+sizes are those the bridge always had. The lower body's hold its skin landmarks
+(pelvis, knees, ankles, feet): on the sample replay each lies inside the body
+in at least 98 % of the frames, and the feet reach about 2 cm below the floor.
+On the same replay the shoulders, the medial elbows, the thumbs and the little
+fingers lie up to 2-3 cm outside, and the nose 4 cm. The table is `BODY`, in
+`ros2/rtcosmik_ros/rtcosmik_ros/collision_body.py`. The capsules approximate
+the person: they are not a safety-rated body.
 
 ## Without cameras
 
