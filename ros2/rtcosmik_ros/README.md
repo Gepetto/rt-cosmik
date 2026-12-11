@@ -54,6 +54,11 @@ Once the model is calibrated, the bridge writes it, scaled to the person, to
 robot_state_publisher publishes it on `robot_description_topic`. Nothing is
 written into the installed package or a source tree.
 
+Ctrl-C (or SIGTERM) stops the processing first, which closes the recording on a
+complete row, then the cameras, then the node. If the processing fails, the
+bridge exits with code 1 and the launch stops robot_state_publisher and RViz
+with it, so the failure shows in `ros2 launch`'s output.
+
 ## Cameras
 
 The node opens the cameras of `settings.cameras`, which are calibrated camera

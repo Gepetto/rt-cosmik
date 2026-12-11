@@ -4,6 +4,8 @@
 from datetime import datetime
 from multiprocessing import Event as MPEvent
 import os
+import signal
+import sys
 import threading
 import time
 import traceback
@@ -15,6 +17,7 @@ import pinocchio as pin
 import rclpy
 from rclpy.node import Node
 from rclpy.qos import QoSProfile, ReliabilityPolicy, DurabilityPolicy
+from rclpy.signals import SignalHandlerOptions
 
 from geometry_msgs.msg import Pose, PoseArray, TransformStamped
 from sensor_msgs.msg import JointState
@@ -36,7 +39,7 @@ from rtcosmik.config_loader import settings
 from rtcosmik.pipeline.frame_pipeline import Calibration, FramePipeline, FrameStatus, NLFFrontEnd
 from rtcosmik.saver.recorder import Recorder
 from rtcosmik.utils.VideoReader import OfflineVideoSource
-from rtcosmik.utils.mp_utils import create_camera_shared_ressources
+from rtcosmik.utils.mp_utils import create_camera_shared_ressources, stop_processes
 from rtcosmik_ros.runtime_paths import default_scaled_urdf_path
 from rtcosmik_ros.urdf_export import save_scaled_urdf
 
@@ -89,7 +92,10 @@ class RTCosmikMarkerBridge(Node):
 
         self.stop_event = None
         self.processes = []
+        self._camera_barrier = None
         self._runtime_thread = None
+        # Set when the processing loop fails: main() then ends the node with an error.
+        self.failed = threading.Event()
         self._init_done_announced = False
         self._frame_shape = (settings.height, settings.width, 3)
         self._num_cameras = 0
@@ -347,6 +353,7 @@ class RTCosmikMarkerBridge(Node):
             camera_barrier,
             self.stop_event,
         ) = create_camera_shared_ressources(self._num_cameras, self._frame_shape)
+        self._camera_barrier = camera_barrier
 
         # Replay sources hold their first frame until the model is calibrated:
         # a real subject stands still for it, so a recording must not run on.
@@ -654,9 +661,10 @@ class RTCosmikMarkerBridge(Node):
             self.get_logger().info(f'Replay of every frame finished: {count} frames processed')
 
     def _processing_loop(self):
+        # This thread owns the recorder: it records every frame, and closes it
+        # once it stops processing (destroy_node waits for that).
         recorder = Recorder(settings, self._num_cameras,
                             logger=self.get_logger()).start()
-        self._recorder = recorder
         human_model = None
         human_data = None
 
@@ -713,7 +721,9 @@ class RTCosmikMarkerBridge(Node):
             self.get_logger().error(
                 f'RT-COSMIK runtime loop crashed: {exc}\n{traceback.format_exc()}'
             )
+            self.failed.set()
         finally:
+            recorder.close()
             self.get_logger().info('RT-COSMIK runtime loop terminated.')
 
     def _publish_outputs(self, markers, q_values, stamp=None, human_model=None, human_data=None):
@@ -826,31 +836,38 @@ class RTCosmikMarkerBridge(Node):
         self.tf_broadcaster_.sendTransform(msg)
 
     def destroy_node(self):
-        recorder = getattr(self, '_recorder', None)
-        if recorder is not None:
-            recorder.close()
-            self._recorder = None
+        """Stop in order: the processing, which records and publishes (its
+        thread closes the recorder as it ends), then the camera processes, as
+        run_pipeline.py stops them, then the node. ROS itself is shut down
+        last, by main(): a publisher never outlives its context mid-frame."""
         if self.stop_event is not None:
             self.stop_event.set()
-
         if self._runtime_thread is not None and self._runtime_thread.is_alive():
-            self._runtime_thread.join(timeout=2.0)
-
-        for process in self.processes:
-            process.join(timeout=2.0)
+            self._runtime_thread.join(timeout=30.0)
+            if self._runtime_thread.is_alive():
+                self.get_logger().warning('The processing did not stop within 30 s.')
+        if self.processes:
+            stop_processes(self.processes, self.stop_event, self._camera_barrier)
         super().destroy_node()
 
 
 def main(args=None):
-    rclpy.init(args=args)
+    # Ctrl-C and SIGTERM handled here, not by rclpy, whose handler would shut
+    # ROS down while the processing thread still publishes.
+    rclpy.init(args=args, signal_handler_options=SignalHandlerOptions.NO)
+    stop = threading.Event()
+    for signum in (signal.SIGINT, signal.SIGTERM):
+        signal.signal(signum, lambda *_: stop.set())
     node = RTCosmikMarkerBridge()
     try:
-        rclpy.spin(node)
-    except KeyboardInterrupt:
-        pass
+        while not stop.is_set() and not node.failed.is_set():
+            rclpy.spin_once(node, timeout_sec=0.1)
     finally:
         node.destroy_node()
         rclpy.shutdown()
+    if node.failed.is_set():
+        # A non-zero exit, which the launch reports and shuts down on.
+        sys.exit(1)
 
 
 if __name__ == '__main__':

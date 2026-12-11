@@ -1,5 +1,5 @@
 from launch import LaunchDescription
-from launch.actions import DeclareLaunchArgument, LogInfo, RegisterEventHandler
+from launch.actions import DeclareLaunchArgument, LogInfo, RegisterEventHandler, Shutdown
 from launch.conditions import IfCondition
 from launch.event_handlers import OnProcessIO
 from launch.substitutions import Command, LaunchConfiguration, PathJoinSubstitution
@@ -30,6 +30,9 @@ def generate_launch_description():
             'RTCOSMIK_CAM_CALIB_PATH': cam_calib_path,
         },
         parameters=[{'replay_dir': replay_dir, 'scaled_urdf_path': scaled_urdf_output_path}],
+        # Without the bridge there is nothing to show: robot_state_publisher and
+        # RViz stop with it, and its exit code is in the launch's log.
+        on_exit=[Shutdown(reason='the RT-COSMIK bridge stopped')],
     )
 
     robot_state_publisher_node = Node(
