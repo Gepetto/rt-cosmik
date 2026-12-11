@@ -1,1 +1,1 @@
-"""Camera calibration with a checkerboard."""
+"""Camera calibration: a checkerboard, then a wand for the world frame."""

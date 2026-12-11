@@ -32,11 +32,22 @@ def test_stereo_pose_reads_back_uninverted(tmp_path):
     assert np.allclose(R, R_02) and np.allclose(T, [0.5, 0.0, 0.1])
 
 
-def test_written_rig_loads_as_stereo_pairs(tmp_path):
+def test_world_pose_reads_back_as_the_camera_in_the_world(tmp_path):
+    path = files.save_world_pose(R_02, [1.0, 2.0, 1.5], 0, str(tmp_path))
+    assert path == str(tmp_path / "extrinsics" / "cam_to_world" / "camera_0"
+                       / "camera_0_extrinsics.yaml")
+    R, T = cam_utils.load_world_transformation(str(tmp_path), ref_camera=0, required=True)
+    assert np.allclose(R, R_02) and np.allclose(T, [1.0, 2.0, 1.5])
+    placed = cam_utils.describe_camera_placement(str(tmp_path), camera_ids=[0, 2])
+    assert list(placed) == [0] and np.allclose(placed[0], [1.0, 2.0, 1.5])
+
+
+def test_written_rig_loads_as_stereo_pairs_plus_one_world_pose(tmp_path):
     root = str(tmp_path)
     files.save_intrinsics(K0, D0, 0.2, 0, root)
     files.save_intrinsics(K2, D2, 0.2, 2, root)
     files.save_stereo_pose(K0, D0, K2, D2, R_02, T_02, 0.6, 0, 2, root)
+    files.save_world_pose(np.eye(3), [0.0, 0.0, 1.0], 0, root)
 
     mtxs, dists, projections, _, _ = cam_utils.load_camera_parameters(root, camera_ids=[0, 2])
 

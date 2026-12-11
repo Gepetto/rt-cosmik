@@ -64,7 +64,7 @@ with it, so the failure shows in `ros2 launch`'s output.
 The node opens the cameras of `settings.cameras`, which are calibrated camera
 ids: the `camera_<id>` of the calibration files. Each attached device is
 recognised by its USB port when the calibration has a `cameras.yaml` (as
-cams_calibration writes), so a recabled rig keeps its calibration; anything
+`scripts/python/calibration/calibrate_cameras.py` writes), so a recabled rig keeps its calibration; anything
 else plugged in, such as a laptop webcam, stays closed. A requested camera that
 is not attached stops the node with the list of what is attached. If the first
 camera has no world pose, a requested camera that has one becomes the

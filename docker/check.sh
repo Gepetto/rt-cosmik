@@ -289,9 +289,7 @@ if [[ "${STATUS}" == 0 ]]; then
 fi
 
 # The launcher hands checkout files back to the calling user on container exit.
-PARENT="$(dirname "${REPO_ROOT}")"
 CHECKED=("${REPO_ROOT}")
-[[ -d "${PARENT}/cams_calibration" ]] && CHECKED+=("${PARENT}/cams_calibration")
 if find "${CHECKED[@]}" -xdev ! -user "$(id -u)" > "${LOGS}/ownership.log" 2>&1 \
   && [[ ! -s "${LOGS}/ownership.log" ]]; then
   printf 'PASS  %-12s %5ss\n' ownership 0 | tee -a "${LOGS}/summary.txt"

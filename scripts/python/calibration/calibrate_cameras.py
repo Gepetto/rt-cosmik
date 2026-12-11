@@ -149,6 +149,7 @@ def main():
               f"{info.get('model', 'unknown')} on port {info.get('bus_info', 'unknown')}")
 
     print(f"\nWritten under {root}")
+    print("Set the world frame next: scripts/python/calibration/set_world_frame.py")
 
 
 if __name__ == "__main__":

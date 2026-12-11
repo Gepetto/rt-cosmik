@@ -11,9 +11,7 @@
 # container sees the GPU, every camera (/dev), and the host network, so the 3D viewer's
 # http://127.0.0.1:7000 URL opens in the host's browser.
 #
-# The companion repository cams_calibration, cloned next to this one, is mounted too:
-#   ../cams_calibration  ->  /root/workspace/cams_calibration
-# The ROS 2 bridge comes with this checkout, in ros2/rtcosmik_ros.
+# The calibration scripts and the ROS 2 bridge come with this checkout.
 #
 # The container runs as root, but what it writes in these directories (models,
 # solvers, results) is handed back to you when it exits, so you can edit or
@@ -48,14 +46,7 @@ if [[ -n "${DISPLAY:-}" && -d /tmp/.X11-unix ]]; then
   X11=(-e "DISPLAY=${DISPLAY}" -v /tmp/.X11-unix:/tmp/.X11-unix)
 fi
 
-# The container is removed on exit, so companion repositories live on the host.
-COMPANIONS=()
 MOUNTED=("${MOUNT}")
-PARENT="$(dirname "${REPO_ROOT}")"
-if [[ -d "${PARENT}/cams_calibration" ]]; then
-  COMPANIONS+=(-v "${PARENT}/cams_calibration:/root/workspace/cams_calibration")
-  MOUNTED+=(/root/workspace/cams_calibration)
-fi
 
 # Files root creates in the mounted directories would be root's on the host too.
 # Give them to the calling user when the command ends, normally or on Ctrl-C --
@@ -92,5 +83,5 @@ fi
 exec docker run --rm --init -e TINI_KILL_PROCESS_GROUP=1 "${TTY[@]}" \
   --net=host --ipc=host "${DEVICES[@]}" \
   "${X11[@]}" "${OWNER[@]}" \
-  -v "${REPO_ROOT}:${MOUNT}" "${COMPANIONS[@]}" -w "${MOUNT}" \
+  -v "${REPO_ROOT}:${MOUNT}" -w "${MOUNT}" \
   "${IMAGE}" bash -c "${HAND_BACK}" rtcosmik "${@:-bash}"

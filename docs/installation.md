@@ -50,15 +50,6 @@ docker/run.sh --build                        # rebuild the image, e.g. after a D
 docker/run.sh --cpu python3 -m pytest tests/unit  # without NVIDIA devices or drivers
 ```
 
-**Companion repository.** Clone `cams_calibration` next to `rt-cosmik`, and
-`docker/run.sh` mounts it as well:
-
-```
-<your folder>/
-├── rt-cosmik/
-└── cams_calibration/     ->  /root/workspace/cams_calibration
-```
-
 The same image supports the standalone toolbox and the ROS 2 bridge, which
 comes with this repository in `ros2/rtcosmik_ros` ([Publish to ROS 2](howto/ros2.md)),
 including RViz, `robot_state_publisher`, TF and the required messages. In the
@@ -143,9 +134,8 @@ With the [Dev Containers](https://code.visualstudio.com/docs/devcontainers/conta
 extension, open the checkout and run **Dev Containers: Reopen in Container**. It
 builds the same image and opens the checkout inside it, with the same access to
 the GPU, the cameras, the network and the display
-([`.devcontainer/devcontainer.json`](https://github.com/Gepetto/rt-cosmik/blob/main/.devcontainer/devcontainer.json)). The
-companion repositories are not mounted automatically; add them to `runArgs` if
-you need them. Files written from the dev container stay root's on the host
+([`.devcontainer/devcontainer.json`](https://github.com/Gepetto/rt-cosmik/blob/main/.devcontainer/devcontainer.json)).
+Files written from the dev container stay root's on the host
 until `docker/run.sh true`, run from the host, hands them back.
 
 ## Native install

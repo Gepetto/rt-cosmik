@@ -2,6 +2,7 @@
 import os
 
 import cv2 as cv
+import numpy as np
 import yaml
 
 from rtcosmik.camera.cam_utils import (
@@ -12,6 +13,12 @@ def stereo_pose_path(root, cam_a, cam_b):
     """Path of the stereo result relating two cameras."""
     return os.path.join(root, "extrinsics", "cam_to_cam",
                         f"camera_{cam_a}_to_camera_{cam_b}.yaml")
+
+
+def world_pose_path(root, camera_id):
+    """Path of one camera's pose in the world."""
+    return os.path.join(root, "extrinsics", "cam_to_world",
+                        f"camera_{camera_id}", f"camera_{camera_id}_extrinsics.yaml")
 
 
 def _write_opencv(path, values):
@@ -34,6 +41,23 @@ def save_stereo_pose(mtx1, dist1, mtx2, dist2, R, T, rmse, cam_a, cam_b, root):
     return _write_opencv(stereo_pose_path(root, cam_a, cam_b),
                          {"K1": mtx1, "D1": dist1, "K2": mtx2, "D2": dist2,
                           "R": R, "T": T, "rmse": rmse})
+
+
+def save_world_pose(world_R_cam, world_T_cam, camera_id, root):
+    """Write a camera's pose in the world: ``p_world = R @ p_cam + T``, not inverted here."""
+    R = np.asarray(world_R_cam, dtype=float).reshape(3, 3)
+    T = np.asarray(world_T_cam, dtype=float).reshape(3)
+    path = world_pose_path(root, camera_id)
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    data = {"camera_extrinsics": {
+        "frame_from": f"camera_{camera_id}",
+        "frame_to": "world",
+        "rotation_matrix": [[float(v) for v in row] for row in R],
+        "translation_vector": [float(v) for v in T],
+    }}
+    with open(path, "w") as handle:
+        yaml.safe_dump(data, handle, default_flow_style=False, sort_keys=False)
+    return path
 
 
 def _read_text(path):

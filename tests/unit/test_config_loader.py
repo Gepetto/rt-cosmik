@@ -320,3 +320,26 @@ def test_a_checkerboard_the_calibration_cannot_use_is_an_error(
         monkeypatch, tmp_path, statement, problem):
     message, _ = _load_error(monkeypatch, tmp_path, statement)
     assert problem in message
+
+
+def test_another_wand_loads(monkeypatch, tmp_path):
+    _use_settings_file(monkeypatch, tmp_path, "mine.py", _settings_text(
+        "self.wand_marker_size = 0.1", "self.wand_tip_offset = (0.0, -0.4, 0.05)"))
+    loaded = load_settings()
+    assert (loaded.wand_marker_size, loaded.wand_tip_offset) == (0.1, (0.0, -0.4, 0.05))
+
+
+@pytest.mark.parametrize("statement, problem", [
+    ("self.wand_marker_size = -0.176",
+     "wand_marker_size must be a positive length in metres; got -0.176"),
+    # Millimetres would put the marker, and every pointed position, 1000 times too far.
+    ("self.wand_marker_size = 176",
+     "wand_marker_size is 176 m: it is in metres (0.176 for 176 mm)"),
+    ("self.wand_tip_offset = (0.0, 0.271)",
+     "wand_tip_offset must be (x, y, z) in metres in the marker's frame; got (0.0, 0.271)"),
+    ("self.wand_tip_offset = (0, 271, 0)",
+     "wand_tip_offset is 271.0 m long: it is in metres ((0.0, 0.271, 0.0) for 271 mm)"),
+], ids=["negative-marker", "millimetre-marker", "two-numbers", "millimetre-offset"])
+def test_a_wand_the_calibration_cannot_use_is_an_error(monkeypatch, tmp_path, statement, problem):
+    message, _ = _load_error(monkeypatch, tmp_path, statement)
+    assert problem in message

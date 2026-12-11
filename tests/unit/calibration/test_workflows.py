@@ -1,7 +1,9 @@
-"""calibrate_cameras.py run on rendered images of a rig of known geometry.
+"""The calibration scripts run on rendered images of a rig of known geometry.
 
 The rig is test_checkerboard's: camera 2 sits 0.8 m to the right of camera 0,
-turned 20 degrees towards it, and both see the same ten board poses.
+turned 20 degrees towards it, and both see the same ten board poses. The wand
+is test_world_frame's, pointed at the corners of a world frame placed about
+2 m in front of the cameras.
 """
 import importlib.util
 import os
@@ -18,18 +20,27 @@ from rtcosmik.camera import cam_utils  # noqa: E402
 from rtcosmik.config_loader import settings  # noqa: E402
 
 from .test_checkerboard import (  # noqa: E402
-    BASELINE, HEIGHT, SQUARE, SQUARES, TOE_IN, WIDTH, board_poses, render, rot_y)
+    BASELINE, HEIGHT, K, SQUARE, SQUARES, TOE_IN, WIDTH, board_poses, render, rot_y)
+from .test_world_frame import MARKER_SIZE, TIP_OFFSET, render_marker  # noqa: E402
 
 REPO = os.path.abspath(os.path.join(os.path.dirname(__file__), "../../.."))
 
+# Camera axes and centre in camera 0's frame.
+PLACEMENTS = {0: (np.eye(3), np.zeros(3)),
+              2: (rot_y(-TOE_IN), np.array([BASELINE, 0.0, 0.0]))}
 
-def run_script(name, *arguments):
-    """Run a calibration script's main() with these command-line arguments."""
+
+def run_script(name, *arguments, live=False):
+    """Run a calibration script's main() with these command-line arguments.
+
+    Without windows, and from the images on disk unless ``live``.
+    """
     path = os.path.join(REPO, "scripts", "python", "calibration", f"{name}.py")
     spec = importlib.util.spec_from_file_location(name, path)
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
-    argv, sys.argv = sys.argv, [path, "--from-images", "--no-show", *arguments]
+    flags = ["--no-show"] if live else ["--from-images", "--no-show"]
+    argv, sys.argv = sys.argv, [path, *flags, *arguments]
     try:
         module.main()
     finally:
@@ -38,10 +49,8 @@ def run_script(name, *arguments):
 
 def write_shots(images_root, hidden=()):
     """The rig's shots where calibrate_cameras.py reads them; ``hidden`` (camera, shot) show no board."""
-    placements = {0: (np.eye(3), np.zeros(3)),
-                  2: (rot_y(-TOE_IN), np.array([BASELINE, 0.0, 0.0]))}
     blank = np.full((HEIGHT, WIDTH, 3), 255, np.uint8)
-    for camera_id, placement in placements.items():
+    for camera_id, placement in PLACEMENTS.items():
         folder = images_root / f"images_calib_cam_{camera_id}" / "color"
         folder.mkdir(parents=True)
         for shot, (board_R, board_T) in enumerate(board_poses()):
@@ -57,11 +66,13 @@ def written(root):
 
 @pytest.fixture(scope="module")
 def rig(tmp_path_factory):
-    """The patches every run needs: the rendered board, and the USB port behind each id."""
+    """The patches every run needs: the rendered board and wand, and the USB port behind each id."""
     with pytest.MonkeyPatch.context() as patch:
         patch.setattr(settings, "checkerboard_rows", SQUARES[0] - 1)
         patch.setattr(settings, "checkerboard_columns", SQUARES[1] - 1)
         patch.setattr(settings, "checkerboard_square_size", SQUARE)
+        patch.setattr(settings, "wand_marker_size", MARKER_SIZE)
+        patch.setattr(settings, "wand_tip_offset", TIP_OFFSET)
         patch.setattr(files, "camera_hardware_info", lambda index: {"bus_info": f"port-{index}"})
         yield write_shots(tmp_path_factory.mktemp("images"))
 
@@ -120,3 +131,185 @@ def test_a_pair_seen_together_too_rarely_is_refused(rig, tmp_path):
         run_script("calibrate_cameras", "--cameras", "0", "2", "--cam-params", root,
                    "--images", images)
     assert not os.path.exists(os.path.join(root, "extrinsics"))
+
+
+# --- the world frame, from the wand --------------------------------------------
+
+# The world frame in camera 0's frame: x to the right, z up, y away from the
+# cameras, its origin 2.2 m in front of camera 0 and 0.3 m below it.
+WORLD_ORIGIN = np.array([0.3, 0.3, 2.2])
+WORLD_AXES = np.column_stack([[1.0, 0.0, 0.0], [0.0, 0.0, 1.0], [0.0, -1.0, 0.0]])
+# Camera 0 in that world: p_world = R p_camera_0 + T.
+CAMERA_0_IN_WORLD = (WORLD_AXES.T, -WORLD_AXES.T @ WORLD_ORIGIN)
+# Where the tip is pointed, in world coordinates: the origin and a point along x
+# on the ground; two points across the origin, then two across a point behind
+# it on x, at the robot base.
+GROUND_POSITIONS = [(0.0, 0.0, 0.0), (0.4, 0.0, 0.0), (0.0, 0.2, 0.0)]
+ROBOT_POSITIONS = [(0.0, 0.2, 0.0), (0.0, -0.2, 0.0), (-0.4, 0.2, 0.0), (-0.4, -0.2, 0.0)]
+
+
+def wand_shots(positions):
+    """``{camera_id: [image]}``: the wand held tip down, its marker facing camera 0."""
+    right, down = np.array([-1.0, 0.0, 0.0]), np.array([0.0, -1.0, 0.0])
+    shots = {camera_id: [] for camera_id in PLACEMENTS}
+    for position in positions:
+        tip = WORLD_ORIGIN + WORLD_AXES @ np.asarray(position)
+        # The tip lies along the marker's up edge, which points to the floor.
+        centre = tip + np.asarray(TIP_OFFSET)[1] * down
+        for camera_id, (axes, centre_of_camera) in PLACEMENTS.items():
+            shots[camera_id].append(render_marker(axes.T @ (centre - centre_of_camera),
+                                                  axes.T @ right, axes.T @ down))
+    return shots
+
+
+def write_wand_shots(images_root, positions):
+    """The wand's shots where set_world_frame.py reads them."""
+    for camera_id, images in wand_shots(positions).items():
+        folder = images_root / f"images_world_cam_{camera_id}" / "color"
+        folder.mkdir(parents=True)
+        for index, image in enumerate(images):
+            cv2.imwrite(str(folder / f"img_{index}.png"), image)
+    return str(images_root)
+
+
+@pytest.fixture
+def calibrated(tmp_path):
+    """The rig's exact intrinsics and stereo pair, so that only the wand is measured."""
+    root = str(tmp_path / "cam_params")
+    for camera_id in PLACEMENTS:
+        files.save_intrinsics(K, np.zeros((1, 5)), 0.0, camera_id, root)
+    axes, centre = PLACEMENTS[2]
+    # p_2 = R p_0 + T
+    files.save_stereo_pose(K, np.zeros((1, 5)), K, np.zeros((1, 5)), axes.T,
+                           (-axes.T @ centre).reshape(3, 1), 0.0, 0, 2, root)
+    return root
+
+
+def assert_camera_0_placed(root):
+    """Camera 0's saved world pose against the rendered world frame.
+
+    The marker is about 55 px wide at 2.2 m, so its distance, along the world
+    y axis here, is the least certain. Measured: the robot frame 42 mm off,
+    nearly all along y, and turned 0.05 degree; the ground frame 32 mm off,
+    20 mm of it in height, and turned 0.5 degree, its plane resting on a
+    single position 0.2 m from the origin.
+    """
+    R, T = cam_utils.load_world_transformation(root, ref_camera=0, required=True)
+    R_true, T_true = CAMERA_0_IN_WORLD
+    angle = np.degrees(np.arccos(np.clip((np.trace(R @ R_true.T) - 1.0) / 2.0, -1.0, 1.0)))
+    assert angle < 1.0
+    assert T[2] == pytest.approx(T_true[2], abs=0.03)
+    assert np.linalg.norm(T - T_true) < 0.06
+
+
+def test_robot_frame_anchors_the_reference_camera_only(rig, calibrated, tmp_path, capsys):
+    images = write_wand_shots(tmp_path / "images", ROBOT_POSITIONS)
+
+    run_script("set_world_frame", "--cameras", "0", "2", "--robot",
+               "--cam-params", calibrated, "--images", images)
+
+    assert os.listdir(os.path.join(calibrated, "extrinsics", "cam_to_world")) == ["camera_0"]
+    assert_camera_0_placed(calibrated)
+    assert os.path.isfile(os.path.join(calibrated, "world_frame_check.png"))
+    assert "Using camera_0's own measurement" in capsys.readouterr().out
+    # The toolbox still places camera 2 through the stereo pair.
+    _, _, _, _, translations = cam_utils.load_camera_parameters(calibrated, camera_ids=[0, 2])
+    assert np.linalg.norm(translations[1]) == pytest.approx(BASELINE, abs=1e-9)
+
+
+def test_ground_frame_from_three_positions(rig, calibrated, tmp_path):
+    images = write_wand_shots(tmp_path / "images", GROUND_POSITIONS)
+
+    run_script("set_world_frame", "--cameras", "0", "2", "--cam-params", calibrated,
+               "--images", images)
+
+    assert_camera_0_placed(calibrated)
+
+
+def test_ground_frame_refuses_robot_images(rig, calibrated, tmp_path, capsys):
+    images = write_wand_shots(tmp_path / "images", ROBOT_POSITIONS)
+
+    with pytest.raises(SystemExit, match="no usable wand measurement"):
+        run_script("set_world_frame", "--cameras", "0", "2", "--cam-params", calibrated,
+                   "--images", images)
+    assert "4 images (need 3)" in capsys.readouterr().out
+    assert cam_utils.cam_to_world_path(calibrated, 0) is None
+
+
+def test_world_frame_needs_intrinsics(rig, tmp_path):
+    images = write_wand_shots(tmp_path / "images", ROBOT_POSITIONS)
+    with pytest.raises(SystemExit, match="missing intrinsics"):
+        run_script("set_world_frame", "--cameras", "0", "2", "--robot",
+                   "--cam-params", str(tmp_path / "cam_params"), "--images", images)
+
+
+def test_one_camera_gets_a_world_pose(rig, calibrated, tmp_path):
+    images = write_wand_shots(tmp_path / "images", ROBOT_POSITIONS)
+
+    run_script("set_world_frame", "--cameras", "0", "--robot", "--cam-params", calibrated,
+               "--images", images)
+
+    assert_camera_0_placed(calibrated)
+
+
+class FakeRig:
+    """Cameras that show the wand at its next position each time SPACE is pressed.
+
+    As in OpenCV, the keys reach the script only through a window it opened.
+    """
+
+    def __init__(self, shots, keys):
+        self.shots, self.keys = shots, list(keys)
+        self.position = 0
+        self.window = False
+        self.unheard = 0
+
+    def device(self, index, api=None):
+        rig = self
+
+        class Device:
+            def set(self, *_):
+                return True
+
+            def read(self):
+                images = rig.shots[index]
+                return True, images[min(rig.position, len(images) - 1)].copy()
+
+            def release(self):
+                pass
+
+        return Device()
+
+    def imshow(self, name, image):
+        self.window = True
+
+    def wait_key(self, delay):
+        if not self.window:
+            self.unheard += 1
+            if self.unheard > 100:
+                raise RuntimeError("no window: the operator's keys never reach the script")
+            return -1
+        key = self.keys.pop(0)
+        if key == 32:  # the images just read are saved; the wand moves on
+            self.position += 1
+        return key
+
+
+def test_capture_saves_and_finishes_without_the_check_window(rig, calibrated, tmp_path,
+                                                            monkeypatch):
+    # --no-show leaves out the check window; capturing still needs its own.
+    fake = FakeRig(wand_shots(ROBOT_POSITIONS), keys=[32] * 4 + [ord("q")])
+    monkeypatch.setattr(cam_utils, "list_cameras", lambda: {0: "fake", 2: "fake"})
+    monkeypatch.setattr(cv2, "VideoCapture", fake.device)
+    monkeypatch.setattr(cv2, "imshow", fake.imshow)
+    monkeypatch.setattr(cv2, "waitKey", fake.wait_key)
+    monkeypatch.setattr(cv2, "destroyAllWindows", lambda: None)
+    images = str(tmp_path / "images")
+
+    run_script("set_world_frame", "--cameras", "0", "2", "--robot",
+               "--cam-params", calibrated, "--images", images, live=True)
+
+    for camera_id in PLACEMENTS:
+        assert sorted(os.listdir(os.path.join(images, f"images_world_cam_{camera_id}", "color"))) \
+            == [f"img_{index}.png" for index in range(4)]
+    assert_camera_0_placed(calibrated)

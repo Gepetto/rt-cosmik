@@ -30,12 +30,15 @@ loaded; change the ones they are derived from instead.
 
 ## Calibration
 
-The checkerboard that `scripts/python/calibration/calibrate_cameras.py` looks for.
+Dimensions of the hardware used by the
+[calibration scripts](own-cameras.md#2-calibrate-them).
 
 | Setting | Default | Meaning |
 |---|---|---|
 | `checkerboard_rows`, `checkerboard_columns` | `6`, `7` | Inner corners of the checkerboard: squares minus one, each way; at least 3. |
 | `checkerboard_square_size` | `0.108` | Side of a square, in metres (under 1). |
+| `wand_marker_size` | `0.176` | Side of the wand's ArUco marker, from the 4x4 dictionary, in metres (under 1). |
+| `wand_tip_offset` | `(0.0, 0.271, 0.0)` | Wand tip in the marker's frame, in metres (under 2 m away): x to the marker's right, y up, z out of it. |
 
 ## Person
 

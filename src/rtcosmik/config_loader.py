@@ -9,6 +9,7 @@ from dataclasses import dataclass, field
 import difflib
 import importlib.util
 import logging
+import math
 import os
 from pathlib import Path
 from types import SimpleNamespace
@@ -163,6 +164,8 @@ class DefaultSettings:
     checkerboard_rows: int = 6
     checkerboard_columns: int = 7
     checkerboard_square_size: float = 0.108
+    wand_marker_size: float = 0.176
+    wand_tip_offset: tuple = (0.0, 0.271, 0.0)
 
     # FILTER
     order: int = 4
@@ -345,6 +348,26 @@ def _problems(loaded):
         elif square >= 1.0:
             problems.append(f"checkerboard_square_size is {square!r} m: it is in metres "
                             "(0.108 for 108 mm)")
+
+    # The wand, in metres too: its marker gives the distance to every pointed
+    # position, and the tip is that far from the marker.
+    marker = values.get("wand_marker_size")
+    if marker is not None:
+        if not _is_number(marker) or marker <= 0:
+            problems.append("wand_marker_size must be a positive length in metres; "
+                            f"got {marker!r}")
+        elif marker >= 1.0:
+            problems.append(f"wand_marker_size is {marker!r} m: it is in metres "
+                            "(0.176 for 176 mm)")
+    tip = values.get("wand_tip_offset")
+    if tip is not None:
+        if not (isinstance(tip, (list, tuple)) and len(tip) == 3
+                and all(_is_number(v) for v in tip)):
+            problems.append("wand_tip_offset must be (x, y, z) in metres in the marker's "
+                            f"frame; got {tip!r}")
+        elif math.hypot(*tip) >= 2.0:
+            problems.append(f"wand_tip_offset is {math.hypot(*tip):.1f} m long: it is in "
+                            "metres ((0.0, 0.271, 0.0) for 271 mm)")
 
     # The landmarks are matched to their names by position (dict(zip(...))),
     # so lists that disagree would silently drop or misname landmarks.
