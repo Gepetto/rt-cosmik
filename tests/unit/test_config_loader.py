@@ -292,3 +292,31 @@ def test_a_detector_image_size_that_is_not_a_positive_multiple_of_32_is_an_error
 def test_a_detector_image_size_that_is_a_multiple_of_32_loads(monkeypatch, tmp_path):
     _use_settings_file(monkeypatch, tmp_path, "mine.py", _settings_text("self.yolo_imgsz = 480"))
     assert load_settings().yolo_imgsz == 480
+
+
+def test_another_checkerboard_loads(monkeypatch, tmp_path):
+    _use_settings_file(monkeypatch, tmp_path, "mine.py", _settings_text(
+        "self.checkerboard_rows = 7", "self.checkerboard_columns = 10",
+        "self.checkerboard_square_size = 0.025"))
+    loaded = load_settings()
+    assert (loaded.checkerboard_rows, loaded.checkerboard_columns,
+            loaded.checkerboard_square_size) == (7, 10, 0.025)
+
+
+@pytest.mark.parametrize("statement, problem", [
+    # OpenCV refuses a board of fewer than 3 inner corners each way.
+    ("self.checkerboard_rows = 2",
+     "checkerboard_rows counts the inner corners (squares - 1), at least 3; got 2"),
+    # Counting squares instead of corners shows only when the board is never found.
+    ("self.checkerboard_columns = 7.0",
+     "checkerboard_columns counts the inner corners (squares - 1), at least 3; got 7.0"),
+    ("self.checkerboard_square_size = 0",
+     "checkerboard_square_size must be a positive length in metres; got 0"),
+    # Millimetres would place every camera a thousand times too far.
+    ("self.checkerboard_square_size = 108",
+     "checkerboard_square_size is 108 m: it is in metres (0.108 for 108 mm)"),
+], ids=["too-few-corners", "float-corners", "zero-square", "millimetres"])
+def test_a_checkerboard_the_calibration_cannot_use_is_an_error(
+        monkeypatch, tmp_path, statement, problem):
+    message, _ = _load_error(monkeypatch, tmp_path, statement)
+    assert problem in message

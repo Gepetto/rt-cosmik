@@ -74,6 +74,10 @@ class Settings:
 
     ### CALIB ###
     cam_calib_path: str = field(init=False) # relative path to the camera calibration file
+    # Calibration hardware (scripts/python/calibration)
+    checkerboard_rows: int = 6  # inner corners: squares - 1
+    checkerboard_columns: int = 7  # inner corners: squares - 1
+    checkerboard_square_size: float = 0.108  # m
 
     ### FILTER PARAMS ###
     order: int = 4

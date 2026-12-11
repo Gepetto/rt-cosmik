@@ -160,6 +160,9 @@ class DefaultSettings:
 
     # PATHS
     cam_calib_path: str = field(init=False)
+    checkerboard_rows: int = 6
+    checkerboard_columns: int = 7
+    checkerboard_square_size: float = 0.108
 
     # FILTER
     order: int = 4
@@ -324,6 +327,24 @@ def _problems(loaded):
                     for v in tiled)):
         problems.append("yolo_tiled_imgsz must be (height, width) in pixels, each a positive "
                         f"multiple of 32; got {tiled!r}")
+
+    # The calibration checkerboard. OpenCV refuses fewer than 3 inner corners
+    # each way, and a square size in millimetres would place every camera a
+    # thousand times too far.
+    for name in ("checkerboard_rows", "checkerboard_columns"):
+        corners = values.get(name)
+        if corners is not None and (isinstance(corners, bool) or not isinstance(corners, int)
+                                    or corners < 3):
+            problems.append(f"{name} counts the inner corners (squares - 1), at least 3; "
+                            f"got {corners!r}")
+    square = values.get("checkerboard_square_size")
+    if square is not None:
+        if not _is_number(square) or square <= 0:
+            problems.append("checkerboard_square_size must be a positive length in metres; "
+                            f"got {square!r}")
+        elif square >= 1.0:
+            problems.append(f"checkerboard_square_size is {square!r} m: it is in metres "
+                            "(0.108 for 108 mm)")
 
     # The landmarks are matched to their names by position (dict(zip(...))),
     # so lists that disagree would silently drop or misname landmarks.

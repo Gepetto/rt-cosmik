@@ -28,6 +28,15 @@ loaded; change the ones they are derived from instead.
 | `fourcc` | `"MJPG"` | Camera stream format: `"MJPG"`, or raw `"YUYV"`. |
 | `cam_calib_path` | *computed*: `config/cam_params` | Calibration of live runs. `--cam-params` overrides it. |
 
+## Calibration
+
+The checkerboard that `scripts/python/calibration/calibrate_cameras.py` looks for.
+
+| Setting | Default | Meaning |
+|---|---|---|
+| `checkerboard_rows`, `checkerboard_columns` | `6`, `7` | Inner corners of the checkerboard: squares minus one, each way; at least 3. |
+| `checkerboard_square_size` | `0.108` | Side of a square, in metres (under 1). |
+
 ## Person
 
 | Setting | Default | Meaning |
