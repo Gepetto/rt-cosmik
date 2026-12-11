@@ -11,9 +11,9 @@
 # container sees the GPU, every camera (/dev), and the host network, so the 3D viewer's
 # http://127.0.0.1:7000 URL opens in the host's browser.
 #
-# The companion repositories, cloned next to this one, are mounted too:
+# The companion repository cams_calibration, cloned next to this one, is mounted too:
 #   ../cams_calibration  ->  /root/workspace/cams_calibration
-#   ../rtcosmik_ros      ->  /root/workspace/ros_ws/src/rtcosmik_ros
+# The ROS 2 bridge comes with this checkout, in ros2/rtcosmik_ros.
 #
 # The container runs as root, but what it writes in these directories (models,
 # solvers, results) is handed back to you when it exits, so you can edit or
@@ -55,11 +55,6 @@ PARENT="$(dirname "${REPO_ROOT}")"
 if [[ -d "${PARENT}/cams_calibration" ]]; then
   COMPANIONS+=(-v "${PARENT}/cams_calibration:/root/workspace/cams_calibration")
   MOUNTED+=(/root/workspace/cams_calibration)
-fi
-ROS_SOURCE="${RTCOSMIK_ROS_DIR:-${PARENT}/rtcosmik_ros}"
-if [[ -d "${ROS_SOURCE}" ]]; then
-  COMPANIONS+=(-v "${ROS_SOURCE}:/root/workspace/ros_ws/src/rtcosmik_ros")
-  MOUNTED+=(/root/workspace/ros_ws/src/rtcosmik_ros)
 fi
 
 # Files root creates in the mounted directories would be root's on the host too.

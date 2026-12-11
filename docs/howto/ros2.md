@@ -1,24 +1,27 @@
 # Publish to ROS 2
 
-[rtcosmik_ros](https://github.com/Gepetto/rtcosmik_ros) is a ROS 2 node that
+`rtcosmik_ros`, in this repository's `ros2/rtcosmik_ros`, is a ROS 2 node that
 runs RT-COSMIK's live pipeline and publishes its results for RViz and for the
 rest of a robot's software. It is a thin wrapper: cameras, calibration,
 inverse kinematics and recording are RT-COSMIK's own, configured by the same
-`settings.py`. Its [README](https://github.com/Gepetto/rtcosmik_ros#readme) has
-the details; this page is the short version.
+`settings.py`. Its [README](https://github.com/Gepetto/rt-cosmik/tree/main/ros2/rtcosmik_ros#readme)
+has the details; this page is the short version.
 
 ## Build and run
 
-RT-COSMIK's Docker image has ROS 2 Humble. Clone `rtcosmik_ros` next to
-`rt-cosmik` before starting the container: `docker/run.sh` mounts it at
-`/root/workspace/ros_ws/src/rtcosmik_ros`. Then, in the container:
+RT-COSMIK's Docker image has ROS 2 Humble. In the container:
 
 ```bash
 cd /root/workspace/ros_ws
-colcon build --packages-select rtcosmik_ros
+colcon build --base-paths /root/workspace/rt-cosmik/ros2
 source install/setup.bash
 ros2 launch rtcosmik_ros start.launch.py
 ```
+
+`--base-paths` points colcon at `ros2/` alone: over the whole checkout it would
+stop at RT-COSMIK's own `setup.py` and never find the bridge. Outside Docker,
+build from any colcon workspace the same way, with the path of your checkout's
+`ros2/`.
 
 The node opens the cameras of `settings.cameras`, as `run_pipeline.py --online`
 does (see [Live capture](../live.md#which-cameras-are-used)), and starts RViz

@@ -50,37 +50,31 @@ docker/run.sh --build                        # rebuild the image, e.g. after a D
 docker/run.sh --cpu python3 -m pytest tests/unit  # without NVIDIA devices or drivers
 ```
 
-**Companion repositories.** Clone them next to `rt-cosmik`, and `docker/run.sh`
-mounts them as well:
+**Companion repository.** Clone `cams_calibration` next to `rt-cosmik`, and
+`docker/run.sh` mounts it as well:
 
 ```
 <your folder>/
 ├── rt-cosmik/
-├── cams_calibration/     ->  /root/workspace/cams_calibration
-└── rtcosmik_ros/         ->  /root/workspace/ros_ws/src/rtcosmik_ros
+└── cams_calibration/     ->  /root/workspace/cams_calibration
 ```
 
-The same image supports the standalone toolbox and the
-[ROS overlay](https://github.com/Gepetto/rtcosmik_ros), including RViz,
-`robot_state_publisher`, TF and the required messages. From the host:
-
-```bash
-git clone https://github.com/Gepetto/rtcosmik_ros.git ../rtcosmik_ros
-docker/run.sh
-```
-
-Then, in the container:
+The same image supports the standalone toolbox and the ROS 2 bridge, which
+comes with this repository in `ros2/rtcosmik_ros` ([Publish to ROS 2](howto/ros2.md)),
+including RViz, `robot_state_publisher`, TF and the required messages. In the
+container:
 
 ```bash
 cd /root/workspace/ros_ws
-colcon build --packages-select rtcosmik_ros
+colcon build --base-paths /root/workspace/rt-cosmik/ros2
 source install/setup.bash
 ros2 launch rtcosmik_ros start.launch.py
 ```
 
-Set `RTCOSMIK_ROS_DIR=/absolute/path/to/rtcosmik_ros` when the overlay is
-elsewhere. The overlay remains optional for standalone use. Its build and
-install directories are local to the container; rebuild it in each new session.
+`--base-paths` points colcon at `ros2/` alone: over the whole checkout it would
+stop at RT-COSMIK's own `setup.py` and never find the bridge. The bridge remains
+optional for standalone use. Its build and install directories are local to the
+container; rebuild it in each new session.
 
 ### What the image contains
 

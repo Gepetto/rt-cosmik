@@ -9,22 +9,26 @@ changes to the toolbox without being edited.
 
 ## Build and run
 
+This package lives in RT-COSMIK's repository, in `ros2/rtcosmik_ros`. Build it
+from any colcon workspace `<ws>`:
+
 ```bash
-cd <ws> && colcon build --packages-select rtcosmik_ros
+cd <ws> && colcon build --base-paths <rt-cosmik>/ros2
 source install/setup.bash
 ros2 launch rtcosmik_ros start.launch.py
 ```
+
+`--base-paths` points colcon at `ros2/` alone: over the whole checkout it would
+stop at RT-COSMIK's own `setup.py` and never find this package.
 
 RT-COSMIK must be importable (`pip install -e .` in the rt-cosmik checkout), its
 models fetched (`scripts/bash/fetch_models.sh`), and — for `ik_type = "mhe"` —
 its OCP generated (`scripts/python/core/run_ocp_codegen.py`). `ffmpeg` must be on
 `PATH`: cameras are opened through it, not OpenCV.
 
-RT-COSMIK's Docker image has all of this, and ROS 2 Humble. Clone this
-repository next to `rt-cosmik`: `rt-cosmik/docker/run.sh` mounts it at
-`/root/workspace/ros_ws/src/rtcosmik_ros`, so `<ws>` above is
-`/root/workspace/ros_ws`. See RT-COSMIK's
-[installation guide](https://github.com/Gepetto/rt-cosmik/blob/main/docs/installation.md).
+RT-COSMIK's Docker image has all of this, and ROS 2 Humble: there, `<ws>` is
+`/root/workspace/ros_ws` and `<rt-cosmik>` is `/root/workspace/rt-cosmik`. See
+RT-COSMIK's [installation guide](../../docs/installation.md).
 
 With the acados backend, `ACADOS_SOURCE_DIR` and the acados `lib/` directory
 must be visible to the node. `ros2 launch` inherits the shell environment, so a

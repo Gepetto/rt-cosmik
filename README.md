@@ -219,9 +219,8 @@ to the person on the first frame. The 3D viewer is at
 Recording starts immediately; with `record_on_start = False`, press `s` in the
 terminal to start and `q` to stop.
 
-To publish the results to other robot software, use the ROS 2 node
-[rtcosmik_ros](https://github.com/Gepetto/rtcosmik_ros), which runs this same
-pipeline.
+To publish the results to other robot software, use the ROS 2 node in
+[`ros2/rtcosmik_ros`](ros2/rtcosmik_ros), which runs this same pipeline.
 
 ## Configuration
 
@@ -278,7 +277,6 @@ thoracic and wrist joints frozen for the comparison; details are in the paper.
 | Repository | What it is for |
 |---|---|
 | [cams_calibration](https://github.com/Gepetto/cams_calibration) | Calibrates a camera rig (checkerboard, then a wand for the world frame) and installs the result here |
-| [rtcosmik_ros](https://github.com/Gepetto/rtcosmik_ros) | ROS 2 node running the live pipeline and publishing joint states, markers and collision capsules |
 | [COMFI](https://doi.org/10.5281/zenodo.17223909) | Multimodal industrial dataset used for validation: videos, motion capture, robot states, forces |
 | [comfi-examples](https://github.com/Gepetto/comfi-examples) | Scripts to download and visualize COMFI |
 

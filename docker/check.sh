@@ -3,7 +3,7 @@
 # the optional ROS overlay; GPU checks also process videos and replay ROS.
 #   docker/check.sh [--cpu | --gpu] [--no-build] [COPY_LOGS_TO]
 # Without a mode, use GPU checks when nvidia-smi detects a GPU, otherwise CPU.
-# RTCOSMIK_IMAGE selects the image; RTCOSMIK_ROS_DIR selects the ROS checkout.
+# RTCOSMIK_IMAGE selects the image.
 set -euo pipefail
 
 MODE=auto
@@ -206,11 +206,7 @@ step tests python3 -m pytest tests/unit -q -p no:cacheprovider || true
 step solver solver || true
 
 ROS_READY=0
-if [[ -d /root/workspace/ros_ws/src/rtcosmik_ros ]]; then
-  if step ros_build bash "${LOGS}/ros.sh" build "${LOGS}"; then ROS_READY=1; fi
-else
-  skip ros_build 'rtcosmik_ros is not mounted; clone it beside rt-cosmik or set RTCOSMIK_ROS_DIR'
-fi
+if step ros_build bash "${LOGS}/ros.sh" build "${LOGS}"; then ROS_READY=1; fi
 
 if [[ "${MODE}" == gpu && "${ENV_READY}" == 1 ]]; then
   if step models env BATCHES=4 scripts/bash/fetch_models.sh && step sample scripts/bash/fetch_sample.sh; then
@@ -225,7 +221,7 @@ if [[ "${MODE}" == gpu && "${ENV_READY}" == 1 ]]; then
     if [[ "${ROS_READY}" == 1 ]]; then
       step ros_replay bash "${LOGS}/ros.sh" replay "${LOGS}" || true
     else
-      skip ros_replay 'overlay is missing or its build failed'
+      skip ros_replay 'the ROS bridge build failed'
     fi
   else
     skip pipeline 'models or sample unavailable'
@@ -246,11 +242,10 @@ source /opt/ros/humble/setup.bash
 LOGS="$2"
 ROS_WS=/tmp/rt-cosmik-ros-check
 if [[ "$1" == build ]]; then
-  mkdir -p "${ROS_WS}/src"
-  # The node writes a scaled URDF into its source tree. Check a private copy.
-  cp -r /root/workspace/ros_ws/src/rtcosmik_ros "${ROS_WS}/src/rtcosmik_ros"
+  mkdir -p "${ROS_WS}"
   cd "${ROS_WS}"
-  colcon build --packages-select rtcosmik_ros
+  # Only ros2/: over the whole checkout colcon stops at its root setup.py.
+  colcon build --base-paths /root/workspace/rt-cosmik/ros2
   source install/setup.bash
   /usr/bin/python3 -c 'import rtcosmik_ros.ros2_bridge_node'
   ros2 pkg prefix rviz2
@@ -351,8 +346,6 @@ fi
 PARENT="$(dirname "${REPO_ROOT}")"
 CHECKED=("${REPO_ROOT}")
 [[ -d "${PARENT}/cams_calibration" ]] && CHECKED+=("${PARENT}/cams_calibration")
-ROS_SOURCE="${RTCOSMIK_ROS_DIR:-${PARENT}/rtcosmik_ros}"
-[[ -d "${ROS_SOURCE}" ]] && CHECKED+=("${ROS_SOURCE}")
 if find "${CHECKED[@]}" -xdev ! -user "$(id -u)" > "${LOGS}/ownership.log" 2>&1 \
   && [[ ! -s "${LOGS}/ownership.log" ]]; then
   printf 'PASS  %-12s %5ss\n' ownership 0 | tee -a "${LOGS}/summary.txt"
