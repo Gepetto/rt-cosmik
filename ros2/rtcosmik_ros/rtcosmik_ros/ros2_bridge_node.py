@@ -40,7 +40,7 @@ from rtcosmik.camera.cam_utils import (
 )
 from rtcosmik.config_loader import settings
 from rtcosmik.human_model.collision_body import LAYOUT
-from rtcosmik.pipeline.frame_pipeline import Calibration, FramePipeline, FrameStatus, NLFFrontEnd
+from rtcosmik.pipeline.frame_pipeline import Calibration, FramePipeline, FrameStatus
 from rtcosmik.saver.csv_saver import status_values
 from rtcosmik.saver.recorder import Recorder
 from rtcosmik.utils.VideoReader import OfflineVideoSource
@@ -569,13 +569,16 @@ class RTCosmikMarkerBridge(Node):
             # The per-frame chain run_pipeline.py runs too: front end, fusion,
             # world transform, filter, inverse kinematics and the frame's status
             # (docs/adr/0005-one-per-frame-pipeline-shared-by-standalone-and-ros.md).
+            # Imported here, as FramePipeline does: importing this module does
+            # not load the GPU stack.
+            from rtcosmik.front_end.estimator import EstimatorFrontEnd
             calibration = Calibration(intrinsics=self._mtxs, projections=self._projections,
                                       world_R=self._world_r1_cam, world_T=self._world_t1_cam)
             pipeline = FramePipeline(
                 settings, calibration,
-                front_end=NLFFrontEnd(settings, calibration,
-                                      image_size=(self._frame_shape[1], self._frame_shape[0]),
-                                      surface=True),
+                front_end=EstimatorFrontEnd(settings, calibration,
+                                            image_size=(self._frame_shape[1], self._frame_shape[0]),
+                                            surface=True),
                 logger=self._core_logger, collision_body=True)
 
             for frame_bundle in self._frames():

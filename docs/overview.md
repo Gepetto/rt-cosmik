@@ -130,7 +130,7 @@ written per trial, ready to be compared with motion capture. See
 | Stage | Module | Main entry points |
 |---|---|---|
 | Cameras and calibration | [`rtcosmik.camera`](https://gepetto.github.io/rt-cosmik/api/camera.html) | `select_live_cameras`, `load_camera_parameters`, `Camera` |
-| Landmarks in each view | [`rtcosmik.front_end`](https://gepetto.github.io/rt-cosmik/api/front_end.html) | `NLFEstimator`, `extract_views`; `Views`, `PrecomputedFrontEnd` |
+| Landmarks in each view | [`rtcosmik.front_end`](https://gepetto.github.io/rt-cosmik/api/front_end.html) | `EstimatorFrontEnd`, `PoseEstimator`, `NLFEstimator`; `Views`, `extract_views`, `PrecomputedFrontEnd` |
 | Fusion | [`rtcosmik.triangulation`](https://gepetto.github.io/rt-cosmik/api/triangulation.html) | `reconstruct_3d`, `triangulate_points` |
 | Filtering | [`rtcosmik.filtering`](https://gepetto.github.io/rt-cosmik/api/filtering.html) | `MarkerFilter` |
 | Model and inverse kinematics | [`rtcosmik.pipeline.solver`](https://gepetto.github.io/rt-cosmik/api/pipeline.html), [`rtcosmik.ik`](https://gepetto.github.io/rt-cosmik/api/ik.html), [`rtcosmik.human_model`](https://gepetto.github.io/rt-cosmik/api/human_model.html) | `HumanSolver` |

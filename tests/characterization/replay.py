@@ -21,7 +21,7 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(REPO_ROOT / "src"))
 
 from rtcosmik.config_loader import settings  # noqa: E402
-from rtcosmik.front_end.nlf.estimator import Views  # noqa: E402
+from rtcosmik.front_end import Views  # noqa: E402
 from rtcosmik.triangulation.triangulation import reconstruct_3d  # noqa: E402
 from rtcosmik.filtering.iir import MarkerFilter  # noqa: E402
 from rtcosmik.pipeline.solver import HumanSolver  # noqa: E402

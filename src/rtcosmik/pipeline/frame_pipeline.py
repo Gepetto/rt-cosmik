@@ -3,8 +3,9 @@
 :class:`FramePipeline` owns the per-frame chain that every entry point needs
 (docs/adr/0005-one-per-frame-pipeline-shared-by-standalone-and-ros.md):
 
-    front end (detector + NLF) -> fusion -> reference-camera-to-world transform
-    -> marker filter -> IK: calibrate on the first fused frame, step after
+    front end (detector + pose estimator) -> fusion
+    -> reference-camera-to-world transform -> marker filter
+    -> IK: calibrate on the first fused frame, step after
 
 and nothing else. Reading frames, shared memory, frame counters, recording,
 display, publishing and what to do when calibration files are missing stay
@@ -166,50 +167,6 @@ class FrameResult:
     collision_body: Optional[object] = None
 
 
-class NLFFrontEnd:
-    """The default front end: person detection, NLF, then per-view ``Views``.
-
-    With ``settings.pose_estimator = "instanthmr"``, InstantHMR estimates the
-    landmarks instead of NLF, after the same detection
-    (:class:`~rtcosmik.front_end.instanthmr.InstantHMREstimator`).
-
-    Args:
-        image_size: ``(width, height)`` of the frames; None for the settings' size.
-        surface: also locate on demand (:meth:`surface`) the person's surface:
-            True for the points of their collision body
-            (:func:`~rtcosmik.human_model.collision_body.surface_points`), or a
-            sequence of SMPL-X template vertices.
-    """
-
-    def __init__(self, settings, calibration, image_size=None, surface=False):
-        # Imported here so FramePipeline itself loads without the GPU stack.
-        from rtcosmik.model_weights import estimator_arguments, estimator_class
-        from rtcosmik.front_end.nlf.estimator import extract_views
-        self._extract_views = extract_views
-        self._num_cameras = calibration.num_cameras
-        if settings.pose_estimator != "nlf" and settings.fusion == "invvar":
-            LOGGER.info("[INFO] fusion 'invvar': %s gives no uncertainties, so the views are "
-                        "weighted equally, as fusion 'mean' weights them", settings.pose_estimator)
-        self.estimator = estimator_class(settings)(
-            **estimator_arguments(settings, self._num_cameras),
-            image_size=image_size or (settings.width, settings.height),
-            cam_Ks=calibration.intrinsics,
-            surface_indices=(surface_points()[0] if surface is True else list(surface) if surface
-                             else None),
-        )
-
-    def __call__(self, frames):
-        nlf_out, infer_ms, _, _ = self.estimator.estimate_from_frames(frames)
-        return (self._extract_views(nlf_out, self._num_cameras,
-                                    held=self.estimator.held_views),
-                dict(infer_ms))
-
-    def surface(self):
-        """The person's surface points in the last frame's views, as ``Views``."""
-        return self._extract_views(self.estimator.surface(), self._num_cameras,
-                                   held=self.estimator.held_views)
-
-
 class FramePipeline:
     """The per-frame chain from synchronized frames to joint angles.
 
@@ -218,13 +175,14 @@ class FramePipeline:
         calibration: the rig's :class:`Calibration`.
         subject: ``(height, weight, gender)``, or None for the settings' defaults.
         front_end: a callable ``frames -> (Views, timings_ms)``; None builds
-            :class:`NLFFrontEnd`.
+            :class:`~rtcosmik.front_end.estimator.EstimatorFrontEnd`.
         logger: passed to the IK solver, and used for the restarts after a gap
             and the warnings that the person may have changed.
         collision_body: also fit the person's collision body after each
             calibration, to their surface (``FrameResult.collision_body``,
             :attr:`collision_body`). The front end must locate the surface:
-            :class:`NLFFrontEnd` with ``surface``, which None builds.
+            :class:`~rtcosmik.front_end.estimator.EstimatorFrontEnd` with
+            ``surface``, which None builds.
 
     Raises:
         ValueError: ``settings.fusion`` is not one of
@@ -247,8 +205,12 @@ class FramePipeline:
         self._filter = MarkerFilter(len(settings.marker_names), settings)
         if collision_body and front_end is not None and not callable(getattr(front_end, "surface", None)):
             raise ValueError("collision_body needs a front end that locates the surface "
-                             "(NLFFrontEnd(..., surface=True))")
-        self.front_end = front_end or NLFFrontEnd(settings, calibration, surface=collision_body)
+                             "(EstimatorFrontEnd(..., surface=True))")
+        if not front_end:     # as `front_end or ...` did
+            # Imported here so FramePipeline itself loads without the GPU stack.
+            from rtcosmik.front_end.estimator import EstimatorFrontEnd
+            front_end = EstimatorFrontEnd(settings, calibration, surface=collision_body)
+        self.front_end = front_end
         # The person's collision body: None until fitted, after each calibration.
         self._fits_body = collision_body
         self._surface_owner = surface_points()[1] if collision_body else None

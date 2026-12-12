@@ -20,7 +20,8 @@ import numpy as np
 import pytest
 import torch
 
-from rtcosmik.front_end.nlf.estimator import KEYPOINT_BOX, NLFEstimator
+from rtcosmik.front_end.estimator import KEYPOINT_BOX
+from rtcosmik.front_end.nlf.estimator import NLFEstimator
 
 W, H = 1280, 720
 K = np.array([[1000.0, 0.0, 640.0], [0.0, 1000.0, 360.0], [0.0, 0.0, 1.0]])
@@ -344,7 +345,8 @@ def test_detecting_when_lost_tracks_the_sample_like_detection_on_every_frame(gpu
     import cv2
     from rtcosmik.camera.cam_utils import load_camera_parameters
     from rtcosmik.config_loader import settings
-    from rtcosmik.pipeline.frame_pipeline import Calibration, FramePipeline, NLFFrontEnd
+    from rtcosmik.front_end.estimator import EstimatorFrontEnd
+    from rtcosmik.pipeline.frame_pipeline import Calibration, FramePipeline
     root = Path(__file__).resolve().parents[4]
     sample, fixture = root / "data" / "comfi_sample", root / "data" / "fixtures" / "sample_2112_RobotWelding"
     missing = [str(p) for p in (sample, fixture, settings.nlf_path) if not Path(p).exists()]
@@ -364,7 +366,7 @@ def test_detecting_when_lost_tracks_the_sample_like_detection_on_every_frame(gpu
         chosen = copy.copy(settings)
         chosen.detection_trigger = trigger
         chosen.nlf_backend, chosen.detection_mode = "torchscript", "per_view"   # as measured
-        front_end, views = NLFFrontEnd(chosen, calibration, image_size=(W, H)), []
+        front_end, views = EstimatorFrontEnd(chosen, calibration, image_size=(W, H)), []
 
         def recorded(frame_set, front_end=front_end, views=views):
             views.append(front_end(frame_set))

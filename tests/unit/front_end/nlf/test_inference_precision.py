@@ -10,12 +10,13 @@ import multiprocessing as mp
 
 import pytest
 
+import rtcosmik.front_end.estimator as base
 import rtcosmik.front_end.nlf.estimator as nlf
 
 
 def _flags_after_setting_precision(queue):
     import torch
-    from rtcosmik.front_end.nlf.estimator import set_inference_precision
+    from rtcosmik.front_end.estimator import set_inference_precision
     set_inference_precision()
     queue.put((torch.backends.cuda.matmul.allow_tf32,
                torch.backends.cudnn.allow_tf32,
@@ -40,8 +41,8 @@ def test_the_estimator_sets_the_precision_before_loading_anything(monkeypatch):
     def spy():
         raise PrecisionSet
 
-    monkeypatch.setattr(nlf, "set_inference_precision", spy)
-    monkeypatch.setattr(nlf.torch.cuda, "is_available", lambda: True)
+    monkeypatch.setattr(base, "set_inference_precision", spy)
+    monkeypatch.setattr(base.torch.cuda, "is_available", lambda: True)
     with pytest.raises(PrecisionSet):
         nlf.NLFEstimator(yolo_path="no_detector.engine", nlf_path="no_model.torchscript",
                          cano_path="no_vertices.npy", image_size=(64, 48), cam_Ks=[], indices=[])

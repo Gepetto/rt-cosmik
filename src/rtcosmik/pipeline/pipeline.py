@@ -5,8 +5,7 @@ from multiprocessing import Process, Array, Lock, Value, Event, Queue
 from typing import List
 import time
 
-from rtcosmik.pipeline.frame_pipeline import (
-    Calibration, FramePipeline, FrameStatus, NLFFrontEnd)
+from rtcosmik.pipeline.frame_pipeline import Calibration, FramePipeline, FrameStatus
 from rtcosmik.camera.camera import NewestFrames
 from rtcosmik.saver.recorder import Recorder
 from rtcosmik.viewer.async_display import AsyncDisplay
@@ -148,13 +147,15 @@ class PipelineProcess(Process):
         (:class:`~rtcosmik.utils.mp_utils.StopRequest`), then log the timing
         summary."""
         # Front end, fusion, world transform, filter and IK (docs/adr/0005).
-        # Built here, in the child process, never pickled.
+        # Built here, in the child process, never pickled; imported here too, as
+        # FramePipeline does: importing this module does not load the GPU stack.
+        from rtcosmik.front_end.estimator import EstimatorFrontEnd
         calibration = Calibration(intrinsics=self.mtxs, projections=self.projections,
                                   world_R=self.world_R1_cam, world_T=self.world_T1_cam)
         pipeline = FramePipeline(
             self.settings, calibration, subject=self.subject,
-            front_end=NLFFrontEnd(self.settings, calibration,
-                                  image_size=(self.frame_shape[1], self.frame_shape[0])),
+            front_end=EstimatorFrontEnd(self.settings, calibration,
+                                        image_size=(self.frame_shape[1], self.frame_shape[0])),
             logger=self.logger)
         self.solver = pipeline.solver
         # Only now is there anything to finish before ending: until here, a

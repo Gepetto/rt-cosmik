@@ -4,8 +4,11 @@ A front end is a callable ``frames -> (Views, timings_ms)``, built for one
 calibration and handed to :class:`rtcosmik.pipeline.frame_pipeline.FramePipeline`
 (docs/adr/0005): fusion, filter and inverse kinematics read nothing else from
 it. :class:`Views` says what it returns, and :func:`check_views` checks it.
-Two exist: NLF, the default (:class:`rtcosmik.pipeline.frame_pipeline.NLFFrontEnd`),
-and landmarks an offline estimator computed beforehand
+Two exist: the default, a pose estimator after the person's detection
+(:class:`rtcosmik.front_end.estimator.EstimatorFrontEnd`; NLF or InstantHMR,
+by ``settings.pose_estimator``, each a
+:class:`~rtcosmik.front_end.estimator.PoseEstimator`), and landmarks an
+offline estimator computed beforehand
 (:class:`rtcosmik.front_end.precomputed.PrecomputedFrontEnd`,
 ``run_pipeline.py --landmarks``). docs/howto/pose-estimator.md shows how to add
 another.

@@ -14,7 +14,8 @@ import meshcat.geometry as g
 
 import numpy as np
 import torch
-from rtcosmik.front_end.nlf.estimator import NLFEstimator, DisplayConsumerNLF, extract_views
+from rtcosmik.front_end.nlf.estimator import NLFEstimator, DisplayConsumer
+from rtcosmik.front_end.views import extract_views
 from rtcosmik.config_loader import settings
 from rtcosmik.camera.cam_utils import (
     anchor_first, load_camera_parameters, load_world_transformation, select_live_cameras)
@@ -84,7 +85,7 @@ def main(args):
         ]
 
         # Create display consumer
-        display = DisplayConsumerNLF(
+        display = DisplayConsumer(
             settings=settings,
             frame_counters=frame_counters,
             camera_buffers=camera_buffers,
@@ -130,7 +131,7 @@ def main(args):
         try:
 
             est = NLFEstimator(
-                **estimator_arguments(settings, len(paths)),
+                **estimator_arguments(settings, len(paths), "nlf"),
                 image_size=(W, H),
                 cam_Ks=mtxs,
             )

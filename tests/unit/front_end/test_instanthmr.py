@@ -116,6 +116,10 @@ def test_the_setting_chooses_the_estimator_and_its_arguments(monkeypatch):
     args = model_weights.estimator_arguments(chosen, 4)
     assert (args["instanthmr_dir"], args["instanthmr_model"], args["marker_names"]) == (
         settings.instanthmr_dir, "medium-commercial", list(settings.marker_names))
+    assert "nlf_path" not in args          # each estimator gets its own arguments
+    # NLF's, on request: the tools that always use NLF (placing the cameras).
+    nlf_args = model_weights.estimator_arguments(chosen, 4, "nlf")
+    assert "nlf_path" in nlf_args and "instanthmr_dir" not in nlf_args
 
 
 def test_missing_files_stop_the_estimator_at_once_and_say_how_to_fetch_them(tmp_path):
@@ -123,7 +127,7 @@ def test_missing_files_stop_the_estimator_at_once_and_say_how_to_fetch_them(tmp_
     with pytest.raises(FileNotFoundError, match="fetch_instanthmr.sh"):
         InstantHMREstimator(instanthmr_dir=tmp_path, instanthmr_model="medium-commercial",
                             marker_names=settings.marker_names, yolo_path="none.engine",
-                            nlf_path="none", cano_path="none", image_size=(1280, 720),
+                            image_size=(1280, 720),
                             cam_Ks=[K] * 4, indices=settings.nlf_indices)
 
 
@@ -134,7 +138,7 @@ def test_the_estimator_on_the_sample_keeps_the_contract_near_nlf(gpu):
     import rtcosmik.model_weights as model_weights
     from rtcosmik.camera.cam_utils import load_camera_parameters
     from rtcosmik.human_model.collision_body import surface_points
-    from rtcosmik.front_end.nlf.estimator import extract_views
+    from rtcosmik.front_end.views import extract_views
     chosen = copy.copy(settings)
     chosen.pose_estimator = "instanthmr"
     try:

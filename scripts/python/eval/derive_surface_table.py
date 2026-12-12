@@ -30,7 +30,8 @@ sys.path.insert(0, str(REPO / "src"))
 from rtcosmik.config_loader import settings  # noqa: E402
 from rtcosmik.camera.cam_utils import load_camera_parameters, load_world_transformation  # noqa: E402
 from rtcosmik.human_model.collision_body import LAYOUT, vote  # noqa: E402
-from rtcosmik.pipeline.frame_pipeline import Calibration, FramePipeline, FrameStatus, NLFFrontEnd  # noqa: E402
+from rtcosmik.front_end.estimator import EstimatorFrontEnd  # noqa: E402
+from rtcosmik.pipeline.frame_pipeline import Calibration, FramePipeline, FrameStatus  # noqa: E402
 from rtcosmik.triangulation.triangulation import reconstruct_3d  # noqa: E402
 from rtcosmik.utils.dataset import add_trial_arguments, load_subject, resolve_trial  # noqa: E402
 from rtcosmik.utils.VideoReader import OfflineVideoSource  # noqa: E402
@@ -63,7 +64,7 @@ def trial_shares(dataset, trial, vertices, cameras, max_frames):
     calibration = Calibration(intrinsics=intrinsics, projections=projections, world_R=world_R,
                               world_T=world_T)
     size = (settings.width, settings.height)
-    front_end = NLFFrontEnd(settings, calibration, image_size=size, surface=vertices)
+    front_end = EstimatorFrontEnd(settings, calibration, image_size=size, surface=vertices)
     pipeline = FramePipeline(settings, calibration, subject=load_subject(subject_path), front_end=front_end)
     source = OfflineVideoSource(paths=[str(p) for p in video_paths], size_wh=size, loop=False)
     samples, calibrated, frame = [], None, -1

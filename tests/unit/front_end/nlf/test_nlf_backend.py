@@ -22,7 +22,8 @@ import pytest
 import torch
 
 from rtcosmik.config_loader import DefaultSettings, settings
-from rtcosmik.front_end.nlf.estimator import NLFEstimator, extract_views
+from rtcosmik.front_end.nlf.estimator import NLFEstimator
+from rtcosmik.front_end.views import extract_views
 
 REPO_ROOT = Path(__file__).resolve().parents[4]
 SAMPLE = REPO_ROOT / "data" / "comfi_sample"
@@ -214,7 +215,8 @@ def test_the_crops_through_torchscripts_crop_network_give_torchscripts_landmarks
 
 
 def test_the_backends_give_the_same_landmarks_and_joint_angles_on_the_sample(nlf_engine):
-    from rtcosmik.pipeline.frame_pipeline import Calibration, FramePipeline, NLFFrontEnd
+    from rtcosmik.front_end.estimator import EstimatorFrontEnd
+    from rtcosmik.pipeline.frame_pipeline import Calibration, FramePipeline
     frames, mtxs, fixture, subject = _sample(100)
     calibration = Calibration(intrinsics=mtxs, projections=fixture["projections"],
                               world_R=fixture["world_R1_cam"], world_T=fixture["world_T1_cam"])
@@ -223,7 +225,7 @@ def test_the_backends_give_the_same_landmarks_and_joint_angles_on_the_sample(nlf
         chosen = copy.copy(settings)
         chosen.nlf_backend, chosen.nlf_engine_path = backend, str(engine_path)
         chosen.detection_mode = "per_view"      # the backends compared on the same boxes
-        front_end, views = NLFFrontEnd(chosen, calibration, image_size=(W, H)), []
+        front_end, views = EstimatorFrontEnd(chosen, calibration, image_size=(W, H)), []
 
         def recorded(frame_set, front_end=front_end, views=views):
             views.append(front_end(frame_set))

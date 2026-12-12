@@ -17,7 +17,7 @@ import pytest
 SRC = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..", "..", "src"))
 sys.path.insert(0, SRC)
 
-from rtcosmik.front_end import Views, check_views  # noqa: E402
+from rtcosmik.front_end import check_views  # noqa: E402
 from rtcosmik.front_end.precomputed import (  # noqa: E402
     FILE, PrecomputedFrontEnd, read_landmarks, write_landmarks)
 
@@ -145,7 +145,3 @@ def test_replaying_landmarks_needs_neither_the_gpu_stack_nor_nlf():
                          env={**os.environ, "PYTHONPATH": SRC}, check=True)
     assert json.loads(out.stdout.strip().splitlines()[-1]) == []
 
-
-def test_nlf_still_exports_views():
-    nlf = pytest.importorskip("rtcosmik.front_end.nlf.estimator")
-    assert nlf.Views is Views

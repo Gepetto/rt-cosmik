@@ -9,12 +9,14 @@ matching the cameras in use. Tiled detection (``settings.detection_mode``) has
 one more engine, for one image of ``settings.yolo_tiled_imgsz`` holding every
 view: ``<stem>_tiled_<height>x<width><suffix>``.
 
-:func:`estimator_arguments` gathers, for every entry point that builds an
-``NLFEstimator``, what the settings say it loads: the detection mode and its detector engine, and
-NLF's backend and files.
+:func:`estimator_arguments` gathers, for every entry point that builds a pose
+estimator (:func:`estimator_class`), what the settings say it loads: the
+detection mode and its detector engine, and the model's files (NLF's backend
+and files, or InstantHMR's).
 
-Kept next to config_loader rather than under nlf/ because it resolves detector
-weights as well as NLF's, and is used by the pipeline as well.
+Kept next to config_loader rather than under front_end/ because it resolves
+detector weights as well as the estimators', and is used by the pipeline as
+well.
 """
 
 import logging
@@ -181,32 +183,34 @@ def detector_engine(settings, num_cameras):
     return resolve_detector_engine(settings.yolo_path, num_cameras, settings.yolo_imgsz)
 
 
-def estimator_arguments(settings, num_cameras):
-    """The ``NLFEstimator`` arguments that ``settings`` give for ``num_cameras``
-    cameras: all of them but the image size and the intrinsics.
+def estimator_arguments(settings, num_cameras, pose_estimator=None):
+    """The arguments that ``settings`` give the estimator of ``pose_estimator``
+    (``"nlf"`` or ``"instanthmr"``; None for ``settings.pose_estimator``) for
+    ``num_cameras`` cameras: all of them but the image size and the intrinsics.
 
     Raises:
         FileNotFoundError, RuntimeError: no usable detector engine for this
             detection and number of cameras (:func:`detector_engine`).
     """
-    return {"yolo_path": detector_engine(settings, num_cameras),
-            "detection": detection_for(settings, num_cameras),
-            "tiled_imgsz": tuple(settings.yolo_tiled_imgsz),
-            "trigger": settings.detection_trigger,
-            "nlf_path": settings.nlf_path, "cano_path": settings.cano_path,
-            "indices": settings.nlf_indices, "conf": settings.yolo_conf,
-            "imgsz": settings.yolo_imgsz, "device": settings.device,
-            "backend": settings.nlf_backend, "engine_path": settings.nlf_engine_path,
-            **({"instanthmr_dir": settings.instanthmr_dir,
+    detection = {"yolo_path": detector_engine(settings, num_cameras),
+                 "detection": detection_for(settings, num_cameras),
+                 "tiled_imgsz": tuple(settings.yolo_tiled_imgsz),
+                 "trigger": settings.detection_trigger,
+                 "indices": settings.nlf_indices, "conf": settings.yolo_conf,
+                 "imgsz": settings.yolo_imgsz, "device": settings.device}
+    if (pose_estimator or settings.pose_estimator) == "instanthmr":
+        return {**detection, "instanthmr_dir": settings.instanthmr_dir,
                 "instanthmr_model": settings.instanthmr_model,
                 "marker_names": list(settings.marker_names)}
-               if settings.pose_estimator == "instanthmr" else {})}
+    return {**detection, "nlf_path": settings.nlf_path, "cano_path": settings.cano_path,
+            "backend": settings.nlf_backend, "engine_path": settings.nlf_engine_path}
 
 
 def estimator_class(settings):
     """The estimator class of ``settings.pose_estimator``, which
     :func:`estimator_arguments` gives the arguments of: NLF's, or InstantHMR's
-    (the same detection, another model for the landmarks)."""
+    (the same detection, :class:`~rtcosmik.front_end.estimator.PoseEstimator`,
+    another model for the landmarks)."""
     if settings.pose_estimator == "instanthmr":
         from rtcosmik.front_end.instanthmr import InstantHMREstimator
         return InstantHMREstimator

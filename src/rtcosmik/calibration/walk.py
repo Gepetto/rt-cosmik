@@ -96,12 +96,14 @@ class WalkCapture(Process):
             self.save()
 
     def _front_end(self):
-        """The front end of the settings, built as for a recorded walk."""
+        """NLF's front end, built as for a recorded walk: the cameras are placed
+        with NLF, whatever ``settings.pose_estimator``."""
         from rtcosmik.model_weights import estimator_arguments
-        from rtcosmik.front_end.nlf.estimator import NLFEstimator, extract_views
+        from rtcosmik.front_end.nlf.estimator import NLFEstimator
+        from rtcosmik.front_end.views import extract_views
 
         count = len(self.intrinsics)
-        estimator = NLFEstimator(**estimator_arguments(self.settings, count),
+        estimator = NLFEstimator(**estimator_arguments(self.settings, count, "nlf"),
                                  image_size=(self.frame_shape[1], self.frame_shape[0]),
                                  cam_Ks=self.intrinsics)
         return lambda frames: extract_views(estimator.estimate_from_frames(frames)[0], count)

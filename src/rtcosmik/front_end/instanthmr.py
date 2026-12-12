@@ -1,13 +1,13 @@
-"""InstantHMR as the pose estimator: the detection of NLF's, InstantHMR's landmarks.
+"""InstantHMR as the pose estimator: the shared detection, InstantHMR's landmarks.
 
 ``settings.pose_estimator = "instanthmr"`` replaces NLF by InstantHMR
 (github.com/Naturalpad-studio/InstantHMR, vendored in
 :mod:`rtcosmik.front_end.third_party.instanthmr`). Everything around the
-landmarks is :class:`~rtcosmik.front_end.nlf.estimator.NLFEstimator`'s, inherited: the
-detection (per view or tiled), the detector only when a view loses the person,
-boxes held for a few frames, crops widened over a partly hidden person. The
-landmarks are those of :mod:`rtcosmik.front_end.mhr` on InstantHMR's MHR mesh,
-with the 2-crop kinematic fit.
+landmarks is :class:`~rtcosmik.front_end.estimator.PoseEstimator`'s, as for NLF:
+the detection (per view or tiled), the detector only when a view loses the
+person, boxes held for a few frames, crops widened over a partly hidden
+person. The landmarks are those of :mod:`rtcosmik.front_end.mhr` on
+InstantHMR's MHR mesh, with the 2-crop kinematic fit.
 
 Its fit graph takes one person per call. The crops of every view are cut at
 once on the GPU, from the images uploaded for detection; the views then go
@@ -39,7 +39,7 @@ import torch.nn.functional as F
 
 from rtcosmik.front_end.mhr import MHRLandmarks
 from rtcosmik.front_end.third_party.instanthmr import JOINT_NAMES, InstantHMR, providers_for
-from rtcosmik.front_end.nlf.estimator import NLFEstimator
+from rtcosmik.front_end.estimator import PoseEstimator
 
 FETCH = "scripts/bash/fetch_instanthmr.sh"
 
@@ -52,15 +52,15 @@ def instanthmr_files(directory, model):
             "mapping": directory / "mhr2smplx_mapping.npz"}
 
 
-class InstantHMREstimator(NLFEstimator):
-    """:class:`~rtcosmik.front_end.nlf.estimator.NLFEstimator` with InstantHMR's landmarks.
+class InstantHMREstimator(PoseEstimator):
+    """InstantHMR's landmarks in the boxes of the shared detection
+    (:class:`~rtcosmik.front_end.estimator.PoseEstimator`).
 
     Args:
         instanthmr_dir: the folder of the files (see the module).
         instanthmr_model: ``"medium-commercial"`` or ``"medium"``.
         marker_names: the landmarks' names, in the order of ``indices``.
-        **arguments: :class:`~rtcosmik.front_end.nlf.estimator.NLFEstimator`'s; its NLF ones
-            are not read.
+        **arguments: :class:`~rtcosmik.front_end.estimator.PoseEstimator`'s.
 
     Raises:
         FileNotFoundError: a file is missing, before anything loads.
@@ -71,14 +71,14 @@ class InstantHMREstimator(NLFEstimator):
         self._marker_names = list(marker_names)
         super().__init__(**arguments)
 
-    def _check_model(self, backend, engine_path, cameras):
+    def _check_model(self, cameras):
         missing = [str(path) for path in self._files.values() if not path.is_file()]
         if missing:
             raise FileNotFoundError(f"InstantHMR's files are missing: {', '.join(missing)}; "
                                     f"download them with {FETCH}")
         self._cameras = cameras
 
-    def _load_model(self, nlf_path, cano_path, backend, engine_path, surface_indices):
+    def _load_model(self):
         model, cache = self._files["model"], self._files["model"].parent / "trt_cache"
         device = self._device(model, cache)
         self.logger.info(f"[INFO] Loading InstantHMR at {model}")
@@ -96,8 +96,8 @@ class InstantHMREstimator(NLFEstimator):
         self.logger.info(f"[INFO] InstantHMR runs on {self.hmr.provider}")
         self._landmarks = MHRLandmarks(self._files["mapping"], self.hmr.faces, self.indices,
                                        self._marker_names, JOINT_NAMES)
-        self._surface = (MHRLandmarks(self._files["mapping"], self.hmr.faces, list(surface_indices))
-                         if surface_indices is not None else None)
+        self._surface = (MHRLandmarks(self._files["mapping"], self.hmr.faces, list(self.surface_indices))
+                         if self.surface_indices is not None else None)
         self._meshes = []    # per view, the last call's (vertices, keypoints) in metres, or None
 
     def _device(self, model, cache):

@@ -13,7 +13,7 @@ from pathlib import Path
 import cv2
 import numpy as np
 import torch
-from rtcosmik.front_end.nlf.estimator import NLFEstimator, DisplayConsumerNLF
+from rtcosmik.front_end.nlf.estimator import NLFEstimator, DisplayConsumer
 from rtcosmik.config_loader import settings
 from rtcosmik.camera.cam_utils import (
     load_camera_parameters, select_live_cameras)
@@ -79,7 +79,7 @@ def main(args):
         ]
 
         # Create display consumer
-        display = DisplayConsumerNLF(
+        display = DisplayConsumer(
             settings=settings,
             frame_counters=frame_counters,
             camera_buffers=camera_buffers,
@@ -105,7 +105,7 @@ def main(args):
 
 
             est = NLFEstimator(
-                **estimator_arguments(settings, len(paths)),
+                **estimator_arguments(settings, len(paths), "nlf"),
                 image_size=(W, H),
                 cam_Ks=mtxs,
             )

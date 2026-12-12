@@ -14,7 +14,7 @@ import pytest
 from replay import fixture_dir, load_views
 from test_pipeline_characterization import Q_ATOL
 
-from rtcosmik.front_end.nlf.estimator import Views
+from rtcosmik.front_end import Views
 from rtcosmik.pipeline.frame_pipeline import (
     Calibration, FramePipeline, FrameStatus)
 
@@ -476,8 +476,8 @@ def _settings_with(**values):
 
 def test_an_unknown_fusion_setting_is_refused_before_the_front_end_loads(stub_solver,
                                                                          monkeypatch):
-    import rtcosmik.pipeline.frame_pipeline as module
-    monkeypatch.setattr(module, "NLFFrontEnd",
+    import rtcosmik.front_end.estimator as module
+    monkeypatch.setattr(module, "EstimatorFrontEnd",
                         lambda *a, **k: pytest.fail("front end built despite a bad setting"))
     with pytest.raises(ValueError, match="settings.fusion is 'mode'"):
         FramePipeline(_settings_with(fusion="mode"), _calibration())
@@ -485,8 +485,8 @@ def test_an_unknown_fusion_setting_is_refused_before_the_front_end_loads(stub_so
 
 def test_a_broken_filter_setting_is_refused_before_the_front_end_loads(stub_solver,
                                                                        monkeypatch):
-    import rtcosmik.pipeline.frame_pipeline as module
-    monkeypatch.setattr(module, "NLFFrontEnd",
+    import rtcosmik.front_end.estimator as module
+    monkeypatch.setattr(module, "EstimatorFrontEnd",
                         lambda *a, **k: pytest.fail("front end built despite a bad setting"))
     broken = _settings_with(filter_type="one_euro", one_euro_min_cutoff=0.0)
     with pytest.raises(ValueError, match="One-Euro min_cutoff"):
@@ -516,21 +516,21 @@ def test_default_front_end_uses_the_given_image_size(monkeypatch):
     """PipelineProcess sizes NLF from its frame shape, not from the settings."""
     import rtcosmik.front_end.nlf.estimator as nlf
     from rtcosmik.config_loader import settings
-    from rtcosmik.pipeline.frame_pipeline import NLFFrontEnd
+    from rtcosmik.front_end.estimator import EstimatorFrontEnd
     built = {}
     monkeypatch.setattr(nlf, "NLFEstimator", lambda **kwargs: built.update(kwargs))
     monkeypatch.setattr("rtcosmik.model_weights.detector_engine", lambda settings, cameras: "detector.engine")
 
-    NLFFrontEnd(settings, _calibration(), image_size=(640, 480))
+    EstimatorFrontEnd(settings, _calibration(), image_size=(640, 480))
     assert built["image_size"] == (640, 480)
-    NLFFrontEnd(settings, _calibration())
+    EstimatorFrontEnd(settings, _calibration())
     assert built["image_size"] == (settings.width, settings.height)
 
 
 def test_the_default_front_end_passes_the_held_views_on(monkeypatch):
+    import rtcosmik.front_end.estimator as front_end
     import rtcosmik.front_end.nlf.estimator as nlf
     from rtcosmik.config_loader import settings
-    from rtcosmik.pipeline.frame_pipeline import NLFFrontEnd
 
     class StubEstimator:
         held_views = (1,)
@@ -544,9 +544,9 @@ def test_the_default_front_end_passes_the_held_views_on(monkeypatch):
     passed = {}
     monkeypatch.setattr(nlf, "NLFEstimator", StubEstimator)
     monkeypatch.setattr("rtcosmik.model_weights.detector_engine", lambda settings, cameras: "detector.engine")
-    monkeypatch.setattr(nlf, "extract_views",
+    monkeypatch.setattr(front_end, "extract_views",
                         lambda out, cameras, held=(): passed.update(held=held))
-    NLFFrontEnd(settings, _calibration())(None)
+    front_end.EstimatorFrontEnd(settings, _calibration())(None)
     assert passed["held"] == (1,)
 
 

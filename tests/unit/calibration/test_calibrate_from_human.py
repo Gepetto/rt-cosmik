@@ -123,6 +123,22 @@ def test_landmarks_are_each_views_in_metres_from_the_settings_front_end(monkeypa
                else estimator.arguments[k] == v for k, v in expected.items())
 
 
+def test_the_landmarks_come_from_nlf_whatever_the_pose_estimator(monkeypatch):
+    """Placing the cameras uses NLF; with InstantHMR chosen, NLF got InstantHMR's
+    arguments too, and stopped on the first of them."""
+    FakeSource.opened, FakeEstimator.built = [], []
+    monkeypatch.setattr(VideoReader, "OfflineVideoSource", FakeSource)
+    monkeypatch.setattr(nlf_estimator, "NLFEstimator", FakeEstimator)
+    monkeypatch.setattr(model_weights, "detector_engine", lambda *_: "detector.engine")
+    monkeypatch.setattr(settings, "pose_estimator", "instanthmr")
+
+    load_script().landmarks(Path("walk"), [0, 2], [K.astype(np.float32)] * 2)
+
+    (estimator,) = FakeEstimator.built
+    assert "nlf_path" in estimator.arguments
+    assert "instanthmr_dir" not in estimator.arguments
+
+
 # --- what the script writes -------------------------------------------------------
 
 def walk_in_cameras(path):
