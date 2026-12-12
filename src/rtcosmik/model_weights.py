@@ -196,4 +196,19 @@ def estimator_arguments(settings, num_cameras):
             "nlf_path": settings.nlf_path, "cano_path": settings.cano_path,
             "indices": settings.nlf_indices, "conf": settings.yolo_conf,
             "imgsz": settings.yolo_imgsz, "device": settings.device,
-            "backend": settings.nlf_backend, "engine_path": settings.nlf_engine_path}
+            "backend": settings.nlf_backend, "engine_path": settings.nlf_engine_path,
+            **({"instanthmr_dir": settings.instanthmr_dir,
+                "instanthmr_model": settings.instanthmr_model,
+                "marker_names": list(settings.marker_names)}
+               if settings.pose_estimator == "instanthmr" else {})}
+
+
+def estimator_class(settings):
+    """The estimator class of ``settings.pose_estimator``, which
+    :func:`estimator_arguments` gives the arguments of: NLF's, or InstantHMR's
+    (the same detection, another model for the landmarks)."""
+    if settings.pose_estimator == "instanthmr":
+        from rtcosmik.front_end.instanthmr import InstantHMREstimator
+        return InstantHMREstimator
+    from rtcosmik.nlf.nlf import NLFEstimator
+    return NLFEstimator

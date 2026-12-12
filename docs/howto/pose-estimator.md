@@ -21,8 +21,13 @@ For each camera and each frame:
 The landmarks are anatomical points, listed in
 [Outputs](../outputs.md#markerscsv). An estimator built on a body model gives
 them as vertices of its mesh: NLF is queried at the SMPL-X vertices of
-`settings.nlf_indices`. For another model, the paper picked the vertex nearest
-to each marker by a small optimization against motion capture.
+`settings.nlf_indices`. Another body model needs those vertices on its own
+mesh. For MHR, the mesh of InstantHMR and SAM 3D Body, MHR's own SMPL-X
+mapping gives them (`rtcosmik.front_end.mhr`), with the thumb, middle-finger
+and little-finger landmarks taken at the knuckles: they are fingertips, and the
+model's rigid hand would read curled fingers as a flexed wrist. InstantHMR is
+built in this way: `pose_estimator = "instanthmr"` in `settings.py`
+([Configuration](../configuration.md#pose-estimation)).
 
 ## The loop
 

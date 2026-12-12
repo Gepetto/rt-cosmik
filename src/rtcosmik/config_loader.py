@@ -52,6 +52,8 @@ CHOICES = {
     "detection_mode": ("per_view", "tiled"),
     "detection_trigger": ("every_frame", "when_lost"),
     "preset": tuple(PRESETS),
+    "pose_estimator": ("nlf", "instanthmr"),
+    "instanthmr_model": ("medium-commercial", "medium"),
 }
 
 #: The model's articulated joints, the names ``locked_joints`` may use, in the
@@ -216,6 +218,10 @@ class DefaultSettings:
     nlf_path: str = field(init=False, default=None)  # computed: NLF's TorchScript model in weights/nlf
     nlf_backend: str = "tensorrt"
     nlf_engine_path: str = field(init=False, default=None)  # computed: nlf_path with .engine
+    # NLF, or InstantHMR after the same detection (rtcosmik.front_end.instanthmr).
+    pose_estimator: str = "nlf"
+    instanthmr_model: str = "medium-commercial"
+    instanthmr_dir: str = field(init=False, default=None)  # computed: weights/instanthmr
     fusion: str = "invvar"
     # Benchmark engines, not checkpoints: the ranking inverts (4 cameras,
     # batch 4, 640: as .pt yolo11n 12.5 ms, yolov10n 14.9 ms; as .engine yolo11n
@@ -328,6 +334,8 @@ class DefaultSettings:
             self.nlf_path = str(root / "weights" / "nlf" / "nlf_s_multi_0.2.2.torchscript")
         if self.nlf_engine_path is None:
             self.nlf_engine_path = str(Path(self.nlf_path).with_suffix(".engine"))
+        if self.instanthmr_dir is None:
+            self.instanthmr_dir = str(root / "weights" / "instanthmr")
         if self.yolo_path is None:
             self.yolo_path = str(root / "weights" / "yolo" / f"{self.yolo_model}.engine")
         if self.dt is None:

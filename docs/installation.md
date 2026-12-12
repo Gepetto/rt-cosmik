@@ -205,6 +205,25 @@ longer matches: rebuild it after changing `nlf_indices` or the NLF weights,
 after upgrading TensorRT, and on another GPU model (running `fetch_models.sh`
 again does it).
 
+### InstantHMR
+
+`pose_estimator = "instanthmr"` estimates the landmarks with
+[InstantHMR](https://github.com/Naturalpad-studio/InstantHMR) instead of NLF.
+Its files are downloaded on request only:
+
+```bash
+scripts/bash/fetch_instanthmr.sh     # or: scripts/bash/fetch_models.sh --instanthmr
+```
+
+This writes into `weights/instanthmr/` (`instanthmr_dir`) its two models, its
+body model and MHR's SMPL-X mapping (which places RT-COSMIK's landmarks on its
+mesh), from pinned revisions, each checked against its sha256. The InstantHMR
+weights come under the [SAM License](https://github.com/Naturalpad-studio/InstantHMR/blob/main/LICENSE-SAM):
+`instanthmr_model = "medium"` is for non-commercial use only,
+`"medium-commercial"`, the default, has no such restriction. InstantHMR runs on
+ONNX Runtime with CUDA (`onnxruntime-gpu`, in the Docker image; natively,
+`pip install -e .[instanthmr]`).
+
 ## Inverse kinematics solver
 
 ```bash

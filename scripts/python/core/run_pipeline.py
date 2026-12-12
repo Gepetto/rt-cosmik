@@ -442,11 +442,16 @@ def main(args):
                 "videos": [str(v) for v in paths],
                 "fps": settings.fs,
                 "preset": settings.preset,
-                # The NLF fields describe the run only when NLF ran it.
+                # The NLF fields describe the run only when NLF ran it; the
+                # detection fields whenever the detector did.
                 "front_end": ({"name": "precomputed", "estimator": front_end.estimator,
                                "landmarks": str(front_end.directory)}
-                              if front_end is not None else {"name": "nlf"}),
-                "nlf_backend": settings.nlf_backend if front_end is None else None,
+                              if front_end is not None else
+                              {"name": settings.pose_estimator,
+                               **({"model": settings.instanthmr_model}
+                                  if settings.pose_estimator == "instanthmr" else {})}),
+                "nlf_backend": (settings.nlf_backend
+                                if front_end is None and settings.pose_estimator == "nlf" else None),
                 "detection_mode": (detection_for(settings, NUM_CAMERAS)
                                    if front_end is None else None),
                 "yolo_tiled_imgsz": (list(settings.yolo_tiled_imgsz)

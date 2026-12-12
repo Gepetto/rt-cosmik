@@ -1,6 +1,16 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+# --instanthmr also fetches the files of settings.pose_estimator = "instanthmr"
+# (scripts/bash/fetch_instanthmr.sh; its weights come under the SAM License).
+INSTANTHMR=0
+for arg in "$@"; do
+  case "${arg}" in
+    --instanthmr) INSTANTHMR=1 ;;
+    *) echo "usage: $0 [--instanthmr]" >&2; exit 2 ;;
+  esac
+done
+
 # -------- GitHub release asset downloader (generic) --------
 get_release_asset_url () {
   local owner="$1" repo="$2" tag="$3" asset="$4"
@@ -206,3 +216,8 @@ echo "[OK] All engines ready in ${YOLO_DIR}"
 # landmarks, TensorRT and the GPU.
 echo "[INFO] NLF engine for the landmarks of settings.nlf_indices"
 python3 "${ROOT_DIR}/scripts/python/core/export_nlf_engine.py" --if-needed
+
+# -------- InstantHMR, on request --------
+if [[ "${INSTANTHMR}" == "1" ]]; then
+  WEIGHTS_DIR="${WEIGHTS_DIR}" bash "${ROOT_DIR}/scripts/bash/fetch_instanthmr.sh"
+fi

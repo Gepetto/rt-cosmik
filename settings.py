@@ -107,6 +107,13 @@ class Settings(DefaultSettings):
     # nlf_engine_path = None            # None: nlf_path with the extension .engine
     # cano_path = None                  # None: weights/canonical_verts/smplx.npy
     # device = None                     # None: "cuda:0" with a GPU, else "cpu"
+    # "nlf", or "instanthmr": InstantHMR's landmarks after the same detection,
+    # without uncertainties (the views are averaged). Its files: run
+    # scripts/bash/fetch_instanthmr.sh. The weights come under the SAM License;
+    # "medium" is for non-commercial use only.
+    # pose_estimator = "nlf"            # "nlf" or "instanthmr"
+    # instanthmr_model = "medium-commercial"  # or "medium"
+    # instanthmr_dir = None             # None: weights/instanthmr
     # How the views' landmarks are combined: "invvar" weights each view by
     # NLF's inverse variance, "mean" is their plain mean, and "median" their
     # median per axis, which resists one outlying view out of three or more.

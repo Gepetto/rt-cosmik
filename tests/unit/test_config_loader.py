@@ -227,6 +227,8 @@ ALLOWED = {
     "detection_mode": ("per_view", "tiled"),
     "detection_trigger": ("every_frame", "when_lost"),
     "preset": ("standard", "budget"),
+    "pose_estimator": ("nlf", "instanthmr"),
+    "instanthmr_model": ("medium-commercial", "medium"),
 }
 
 #: A realistic mistake for each of them.
@@ -244,6 +246,8 @@ MISTAKES = {
     "detection_mode": "per-view",
     "detection_trigger": "every frame",
     "preset": "fast",
+    "pose_estimator": "InstantHMR",
+    "instanthmr_model": "medium_commercial",
 }
 
 

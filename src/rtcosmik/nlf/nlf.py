@@ -271,16 +271,7 @@ class NLFEstimator:
                 raise ValueError(f"tiled detection takes 2 to 4 cameras, not {len(cam_Ks)}")
             self.layout = tiling.layout(len(cam_Ks), (image_size[1], image_size[0]),
                                         tuple(tiled_imgsz))
-        if backend not in BACKENDS:
-            raise ValueError(f"nlf_backend is {backend!r}; expected one of {BACKENDS}")
-        if backend == "tensorrt":
-            from rtcosmik.nlf.crop_network import MAX_CROPS
-            if engine_path is None or not Path(engine_path).is_file():
-                raise FileNotFoundError(f"no NLF engine at {engine_path}; build it with "
-                                        "scripts/python/core/export_nlf_engine.py")
-            if len(cam_Ks) > MAX_CROPS:
-                raise ValueError(f"{len(cam_Ks)} cameras, and the NLF engine takes at most "
-                                 f"{MAX_CROPS} crops, one per camera")
+        self._check_model(backend, engine_path, len(cam_Ks))
         if not torch.cuda.is_available():
             raise RuntimeError("CUDA not available")
         # Before anything runs on the GPU, warm-up included.
@@ -297,29 +288,8 @@ class NLFEstimator:
         self.yolo = YOLO(yolo_path, task="detect")
 
         self.backend = backend
-        if backend == "tensorrt":
-            from rtcosmik.nlf.crop_network import CropEngine
-            self.logger.info(f"[INFO] Loading NLF engine at {engine_path}")
-            self.engine = CropEngine(engine_path, nlf_path, indices, device)
-        else:
-            self.logger.info(f"[INFO] Loading NLF model at {nlf_path}")
-            self.nlf0 = self.load_nlf(nlf_path)
-
-            self.logger.info(f"[INFO] Loading canonical vertices at {cano_path}")
-            cano = np.load(cano_path)
-            pts = torch.from_numpy(cano[self.indices]).float().to(self.device)
-            with torch.inference_mode():
-                self.weights = self.nlf0.get_weights_for_canonical_points(pts)
-
-        # The person's surface (surface()): the TorchScript model at those
-        # template vertices, whichever backend estimates the landmarks.
         self.surface_indices = surface_indices
-        if surface_indices is not None:
-            self._surface_model = (self.nlf0 if backend == "torchscript"
-                                   else self.load_nlf(nlf_path))
-            vertices = torch.from_numpy(np.load(cano_path)[list(surface_indices)]).float().to(self.device)
-            with torch.inference_mode():
-                self._surface_weights = self._surface_model.get_weights_for_canonical_points(vertices)
+        self._load_model(nlf_path, cano_path, backend, engine_path, surface_indices)
         self._last_query = None
 
         self.geom_dtype = torch.float32
@@ -360,6 +330,53 @@ class NLFEstimator:
             self._warmup(iters=warmup_iters)
             self.logger.info("[INFO] Models warmed up")
     
+    def _check_model(self, backend, engine_path, cameras):
+        """Refuse model arguments that cannot work, before anything loads. A
+        subclass estimating the landmarks with another model checks its own.
+
+        Raises:
+            ValueError: an unknown backend, or more cameras than the engine takes.
+            FileNotFoundError: the TensorRT backend without its engine.
+        """
+        if backend not in BACKENDS:
+            raise ValueError(f"nlf_backend is {backend!r}; expected one of {BACKENDS}")
+        if backend == "tensorrt":
+            from rtcosmik.nlf.crop_network import MAX_CROPS
+            if engine_path is None or not Path(engine_path).is_file():
+                raise FileNotFoundError(f"no NLF engine at {engine_path}; build it with "
+                                        "scripts/python/core/export_nlf_engine.py")
+            if cameras > MAX_CROPS:
+                raise ValueError(f"{cameras} cameras, and the NLF engine takes at most "
+                                 f"{MAX_CROPS} crops, one per camera")
+
+    def _load_model(self, nlf_path, cano_path, backend, engine_path, surface_indices):
+        """Load NLF for :meth:`landmarks`, and for :meth:`surface` at the
+        ``surface_indices`` vertices. A subclass estimating the landmarks with
+        another model loads its own, with :meth:`landmarks` and
+        :meth:`_surface_out` to match."""
+        if backend == "tensorrt":
+            from rtcosmik.nlf.crop_network import CropEngine
+            self.logger.info(f"[INFO] Loading NLF engine at {engine_path}")
+            self.engine = CropEngine(engine_path, nlf_path, self.indices, self.device)
+        else:
+            self.logger.info(f"[INFO] Loading NLF model at {nlf_path}")
+            self.nlf0 = self.load_nlf(nlf_path)
+
+            self.logger.info(f"[INFO] Loading canonical vertices at {cano_path}")
+            cano = np.load(cano_path)
+            pts = torch.from_numpy(cano[self.indices]).float().to(self.device)
+            with torch.inference_mode():
+                self.weights = self.nlf0.get_weights_for_canonical_points(pts)
+
+        # The person's surface (surface()): the TorchScript model at those
+        # template vertices, whichever backend estimates the landmarks.
+        if surface_indices is not None:
+            self._surface_model = (self.nlf0 if backend == "torchscript"
+                                   else self.load_nlf(nlf_path))
+            vertices = torch.from_numpy(np.load(cano_path)[list(surface_indices)]).float().to(self.device)
+            with torch.inference_mode():
+                self._surface_weights = self._surface_model.get_weights_for_canonical_points(vertices)
+
     def load_nlf(self, path: str):
         """Load the NLF TorchScript model on the device, optimized for inference."""
         model = torch.jit.load(path).eval().to(self.device)

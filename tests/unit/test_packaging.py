@@ -21,16 +21,18 @@ import pytest
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
 #: Imported under another name than the distribution's.
-DISTRIBUTIONS = {"cv2": "opencv-python", "yaml": "PyYAML"}
+DISTRIBUTIONS = {"cv2": "opencv-python", "yaml": "PyYAML", "onnxruntime": "onnxruntime-gpu"}
 #: Imported but left to docs/installation.md: built from source (a CasADi wheel
 #: would replace the one Pinocchio was built with), or tied to the CUDA version.
-NOT_DECLARED = {"pinocchio", "casadi", "example_robot_data", "acados_template", "tensorrt"}
+NOT_DECLARED = {"pinocchio", "casadi", "example_robot_data", "acados_template", "tensorrt",
+                "tensorrt_libs"}
 #: Imported only by the vendored NLF backbone, and shimmed by rtcosmik.nlf.crop_network.
 SHIMMED = {"florch", "simplepyutils"}
 #: What a checkout holds besides the sources once it has been used.
 LOCAL_FILES = ("weights/nlf/model.torchscript", "weights/yolo/detector.engine",
                "config/cam_params/cameras.yaml", "output/run/joint_angles.csv")
-LICENCES = ("rtcosmik/nlf/third_party/LICENSE.nlf", "rtcosmik/nlf/third_party/LICENSE.torchvision")
+LICENCES = ("rtcosmik/nlf/third_party/LICENSE.nlf", "rtcosmik/nlf/third_party/LICENSE.torchvision",
+            "rtcosmik/front_end/third_party/LICENSE.instanthmr")
 
 
 @pytest.fixture(scope="module")

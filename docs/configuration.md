@@ -111,6 +111,9 @@ save per frame: [Throughput](throughput.md).
 | `nlf_path`, `cano_path`, `yolo_path` | *computed* | Model files under `weights/`. |
 | `nlf_engine_path` | *computed* | The NLF engine: `nlf_path` with the extension `.engine`. |
 | `device` | *computed* | `"cuda:0"` when a GPU is available, else `"cpu"`. |
+| `pose_estimator` | `"nlf"` | What estimates the landmarks in each view, after the same detection: `"nlf"`; or `"instanthmr"`, [InstantHMR](https://github.com/Naturalpad-studio/InstantHMR), whose files `scripts/bash/fetch_instanthmr.sh` downloads ([installation](installation.md#instanthmr)). InstantHMR gives no uncertainties, so the views are averaged, and a view holding nobody is not dropped. The live pipeline, offline runs and the ROS 2 node all follow it; placing the cameras from a walking person uses NLF. |
+| `instanthmr_model` | `"medium-commercial"` | InstantHMR's model: `"medium-commercial"`; or `"medium"`, for non-commercial use only. |
+| `instanthmr_dir` | *computed*: `weights/instanthmr` | InstantHMR's files. |
 
 ## Fusion
 
