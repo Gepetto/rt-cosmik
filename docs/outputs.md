@@ -58,15 +58,15 @@ triple that describes the same arm orientation; see
 [Inverse kinematics](inverse-kinematics.md#shoulder-branch).
 
 Columns are named `<Side>_<Joint>_<motion>[rad]` (`Lumbar_...`, `Thoracic_...`,
-`Cervical_...` have no side), in the model's own order; `joint_angles_names` in
-`settings.py` lists them all. They are the column names of the COMFI dataset's
+`Cervical_...` have no side), in the model's own order; `joint_angles_names` in the
+settings lists them all. They are the column names of the COMFI dataset's
 reference, so estimates and motion capture line up without renaming.
 
 ## `markers.csv`
 
 In offline runs a `Frame` column, the frame's number in the videos counting from
 1, then `<name>_x`, `<name>_y`, `<name>_z` (m, world frame) for each of the 43
-landmarks of `marker_names` in `settings.py`, then the
+landmarks of the setting `marker_names`, then the
 [frame's status](#frame-status):
 
 | Region | Landmarks |

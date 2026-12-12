@@ -37,7 +37,7 @@ template placed where anatomical markers sit, on the pelvis,
 the spine, the limbs, the hands, the feet and the head. Positions are metric,
 in metres, in that camera's own frame, and each comes with an uncertainty. The
 landmarks are listed in [Outputs](outputs.md#markerscsv); the template points
-they correspond to are `nlf_indices` in `settings.py`.
+they correspond to are the setting `nlf_indices`.
 
 ### 2. Fusion of the views
 

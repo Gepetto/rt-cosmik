@@ -1,22 +1,48 @@
 # Configuration
 
 All configuration lives in [`settings.py`](https://github.com/Gepetto/rt-cosmik/blob/main/settings.py),
-at the root of the repository. Command-line arguments only say which data to
-process: which trial, which calibration, which cameras. Another settings file
-can be used for a run by pointing `RTCOSMIK_SETTINGS_PATH` at it. A settings file
-that cannot be loaded stops RT-COSMIK at startup with the cause: a
-`RTCOSMIK_SETTINGS_PATH` that names no file, an error in the file, no `Settings`
-class, or a `Settings()` that raises. It is never replaced by defaults. Only when
-there is no settings file at all, as when the package is used outside a checkout,
-does RT-COSMIK log a warning and use the defaults below, on the CPU.
+at the root of the repository. It lists every setting with what it does and its
+default, as a commented line. To change one, remove the `# ` in front of it and
+edit the value:
 
-The settings are also checked as they load: a missing or unknown setting, a value
-outside those listed below, or landmark lists that disagree (`nlf_indices`,
-`marker_names` and `keys_to_track_list`) stop RT-COSMIK at startup, listing every
-problem.
+```python
+class Settings(DefaultSettings):
+    ...
+    # The cameras to use, by index (/dev/video<index>), in order; the first is
+    # the reference of the triangulated points. ...
+    cameras = (0, 2)
+```
 
-Settings marked *computed* are derived from the others when the settings are
-loaded; change the ones they are derived from instead.
+The lines left commented keep their default. The defaults are in effect from
+`rtcosmik.config_loader.DefaultSettings`; the tests check that `settings.py` and
+the tables below show them. Command-line arguments only say which data to
+process: which trial, which calibration, which cameras. Another settings file,
+written the same way, can be used for a run by pointing `RTCOSMIK_SETTINGS_PATH`
+at it.
+
+At startup, RT-COSMIK prints which settings file it loaded and every setting
+that differs from its default:
+
+```
+RT-COSMIK settings from /home/me/rt-cosmik/settings.py: the defaults, except:
+  cameras = (0, 2) (default (0, 2, 4, 6))
+```
+
+A settings file that cannot be loaded stops RT-COSMIK at startup with the cause:
+a `RTCOSMIK_SETTINGS_PATH` that names no file, an error in the file, no
+`Settings` class, or a `Settings()` that raises. It is never replaced by
+defaults. Only when there is no settings file at all, as when the package is
+used outside a checkout, does RT-COSMIK log a warning and use the defaults.
+
+The settings are also checked as they load: an unknown setting (a misspelled
+name), a value outside those listed below, a `dt` that is not `1 / fs`, or
+landmark lists that disagree (`nlf_indices`, `marker_names` and
+`keys_to_track_list`) stop RT-COSMIK at startup, listing every problem.
+
+Settings marked *computed* (`None` in `settings.py`) are derived from the others
+when the settings are loaded, and follow them: with `yolo_model = "yolo11n"`,
+`yolo_path` names that detector's engine. A line can set a computed path too,
+such as `cam_calib_path = "/data/rig/calibration"`.
 
 ## Cameras
 

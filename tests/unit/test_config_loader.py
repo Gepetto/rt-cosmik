@@ -1,15 +1,21 @@
-"""Loading the settings, and the fallback settings matching settings.py.
+"""Loading the settings: the defaults, changed by the lines of settings.py.
 
+The defaults are in effect from DefaultSettings alone. They were once copied in
+settings.py too, and the copies drifted (another IK, another filter cutoff, the
+heels swapped against nlf_indices), so a broken settings.py silently ran a
+different pipeline. settings.py now lists every setting a user changes as a
+commented line showing its default, checked against DefaultSettings here; the
+lines a user uncomments, plain lines under ``class Settings``, are the changes.
 A settings file that cannot be loaded is an error, never replaced by defaults.
-DefaultSettings is used only when there is no settings file at all. Its values
-once drifted from settings.py (another IK, another filter cutoff, the heels
-swapped against nlf_indices), so a broken settings.py silently ran a different
-pipeline; test_default_settings_match_settings_py keeps the two in step.
 """
+import ast
+from dataclasses import fields
 import importlib.util
 import logging
 import os
+import re
 import sys
+import textwrap
 from pathlib import Path
 
 import pytest
@@ -24,16 +30,108 @@ SETTINGS_PY = os.path.abspath(
     os.path.join(os.path.dirname(__file__), "..", "..", "settings.py"))
 
 
-def test_default_settings_match_settings_py():
-    spec = importlib.util.spec_from_file_location("project_settings", SETTINGS_PY)
+def _settings_module(path):
+    spec = importlib.util.spec_from_file_location("project_settings", path)
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
-    project, fallback = module.Settings(), DefaultSettings()
+    return module
 
-    names = {n for n in dir(project) + dir(fallback) if not n.startswith("_")}
-    names.discard("device")  # settings.py picks CUDA; the fallback avoids torch
-    for name in sorted(names):
-        assert getattr(fallback, name, None) == getattr(project, name, None), name
+
+def test_the_checkouts_settings_change_no_default():
+    # A fresh checkout runs the defaults docs/configuration.md lists.
+    assert vars(_settings_module(SETTINGS_PY).Settings()) == vars(DefaultSettings())
+
+
+#: The settings settings.py does not list: dt follows fs, cosmik_path is the
+#: checkout, and the others describe the model.
+NOT_LISTED = {"dt", "cosmik_path", "marker_names", "nlf_indices", "joint_angles_names"}
+
+
+def _uncommented(lines):
+    return [line.replace("    # ", "    ", 1) for line in lines]
+
+
+def _listed():
+    """settings.py's lines, and its commented settings: (name, entry, line span) each.
+
+    A setting's span is its commented assignment, several lines for a list; its
+    entry adds the comments above it, back to the previous blank line or setting.
+    """
+    names = {f.name for f in fields(DefaultSettings)}
+    lines = Path(SETTINGS_PY).read_text().splitlines()
+    listed, notes, i = [], [], 0
+    while i < len(lines):
+        match = re.match(r"    # (\w+) = ", lines[i])
+        if match and match.group(1) in names:
+            j = i + 1
+            while True:
+                try:
+                    ast.parse(textwrap.dedent("\n".join(_uncommented(lines[i:j]))))
+                    break
+                except SyntaxError:
+                    assert j < len(lines), f"{match.group(1)} never ends"
+                    j += 1
+            listed.append((match.group(1), "\n".join(notes + lines[i:j]), range(i, j)))
+            notes, i = [], j
+            continue
+        notes = notes + [lines[i]] if lines[i].strip() else []
+        i += 1
+    return lines, listed
+
+
+def test_settings_py_lists_every_setting_with_its_default(tmp_path):
+    # Uncommenting every setting of settings.py changes nothing: each line
+    # shows its setting's true default, so the list cannot drift from them.
+    lines, listed = _listed()
+    names = [name for name, _, _ in listed]
+    assert len(names) == len(set(names)), "a setting is listed twice"
+    assert set(names) == {f.name for f in fields(DefaultSettings)} - NOT_LISTED
+    tail = "\n".join(lines[listed[-1][2].stop:])
+    for name in NOT_LISTED:
+        assert re.search(rf"\b{name}\b", tail), f"the closing comment does not name {name}"
+
+    for _, _, span in listed:
+        lines[span.start:span.stop] = _uncommented(lines[span.start:span.stop])
+    uncommented = tmp_path / "settings.py"
+    uncommented.write_text("\n".join(lines) + "\n")
+    assert vars(_settings_module(uncommented).Settings()) == vars(DefaultSettings())
+
+
+@pytest.mark.parametrize("name", sorted(config_loader.CHOICES))
+def test_settings_py_names_every_choice(name):
+    entry = {listed: entry for listed, entry, _ in _listed()[1]}[name]
+    for choice in config_loader.CHOICES[name]:
+        assert (str(choice) if isinstance(choice, bool) else f'"{choice}"') in entry, choice
+
+
+@pytest.mark.parametrize("doc, least", [("docs/configuration.md", 40), ("README.md", 10)])
+def test_the_documented_defaults_are_the_defaults(doc, least):
+    # The Default column of the tables of settings; computed ones are
+    # described in words.
+    defaults = vars(DefaultSettings())
+    documented, with_defaults = {}, False
+    for line in (Path(SETTINGS_PY).parent / doc).read_text().splitlines():
+        if not line.startswith("|"):
+            with_defaults = False
+        elif line.startswith("| Setting |"):
+            with_defaults = line.startswith("| Setting | Default |")
+        elif with_defaults and line.startswith("| `"):
+            cells = [cell.strip() for cell in line.strip("|").split("|")]
+            names = re.findall(r"`(\w+)`", cells[0])
+            assert set(names) <= set(defaults), line
+            if cells[1].startswith("`"):
+                values = re.findall(r"`([^`]*)`", cells[1])
+                assert len(values) == len(names), line
+                documented.update(zip(names, map(ast.literal_eval, values)))
+    assert len(documented) > least
+    assert documented == {name: defaults[name] for name in documented}
+
+
+def _changes_text(*lines):
+    """A settings file written as settings.py is: ``lines`` under ``class Settings``."""
+    body = "".join(f"    {line}\n" for line in lines) or "    pass\n"
+    return ("from rtcosmik.config_loader import DefaultSettings\n\n\n"
+            f"class Settings(DefaultSettings):\n{body}")
 
 
 def _settings_text(*statements):
@@ -176,12 +274,82 @@ def test_every_problem_is_reported_at_once(monkeypatch, tmp_path):
 
 
 def test_a_missing_setting_is_an_error(monkeypatch, tmp_path):
-    # An older settings.py, written before the fusion setting existed.
-    text = Path(SETTINGS_PY).read_text()
-    older = text.replace('    fusion: str = "invvar"\n', "")
-    assert older != text
-    _use_settings_file(monkeypatch, tmp_path, "settings.py", older)
+    # An older settings file listing every setting, written before fusion existed.
+    _use_settings_file(monkeypatch, tmp_path, "settings.py", (
+        "from rtcosmik.config_loader import DefaultSettings\n\n\n"
+        "class Settings:\n"
+        "    def __init__(self):\n"
+        "        vars(self).update(vars(DefaultSettings()))\n"
+        "        del self.fusion\n"))
     with pytest.raises(ValueError, match="missing settings: fusion$"):
+        load_settings()
+
+
+def test_plain_lines_under_class_settings_change_the_settings(monkeypatch, tmp_path):
+    # Without a type, a dataclass would silently keep the default.
+    _use_settings_file(monkeypatch, tmp_path, "settings.py", _changes_text(
+        'fusion = "median"', "cameras = (0, 2)", "yolo_conf = 0.3",
+        'keys_to_track_list = ["RASI", "LASI", "RPSI", "LPSI"]',
+        "human_height: float = 1.77"))
+    loaded = load_settings()
+    assert (loaded.fusion, loaded.cameras, loaded.yolo_conf, loaded.human_height) == (
+        "median", (0, 2), 0.3, 1.77)
+    assert loaded.keys_to_track_list == ["RASI", "LASI", "RPSI", "LPSI"]
+    assert loaded.marker_names == DefaultSettings().marker_names
+
+
+def test_what_is_computed_follows_the_lines_it_is_computed_from(monkeypatch, tmp_path):
+    runs = tmp_path / "runs"
+    _use_settings_file(monkeypatch, tmp_path, "settings.py", _changes_text(
+        "fs = 60", 'yolo_model = "yolo11n"', f"output_dir = {str(runs)!r}",
+        'no_trial = "pilot_03"'))
+    loaded = load_settings()
+    assert loaded.dt == 1 / 60
+    assert Path(loaded.yolo_path).name == "yolo11n.engine"
+    assert loaded.SAVE_DIR == str(runs / "pilot_03")
+
+
+def test_a_computed_path_can_be_set(monkeypatch, tmp_path):
+    _use_settings_file(monkeypatch, tmp_path, "settings.py", _changes_text(
+        'nlf_path = "/models/nlf_s.torchscript"', 'cam_calib_path = "/rig/calibration"'))
+    loaded = load_settings()
+    assert (loaded.nlf_engine_path, loaded.cam_calib_path) == (
+        "/models/nlf_s.engine", "/rig/calibration")
+
+
+def test_a_time_step_against_the_frame_rate_is_an_error(monkeypatch, tmp_path):
+    _use_settings_file(monkeypatch, tmp_path, "settings.py", _changes_text("dt = 0.01"))
+    with pytest.raises(ValueError, match=r"dt is 0.01 but fs is 40: dt is 1/fs, set fs instead"):
+        load_settings()
+
+
+def test_the_settings_say_what_they_change(monkeypatch, tmp_path, capsys):
+    path = _use_settings_file(monkeypatch, tmp_path, "settings.py", _changes_text(
+        'fusion = "median"', "cameras = (0, 2)", "fs = 60"))
+    load_settings()
+    said = capsys.readouterr().err
+    assert said == (f"RT-COSMIK settings from {path}: the defaults, except:\n"
+                    "  fs = 60 (default 40)\n"
+                    "  cameras = (0, 2) (default (0, 2, 4, 6))\n"
+                    "  fusion = 'median' (default 'invvar')\n")
+
+
+def test_unchanged_settings_say_so(monkeypatch, tmp_path, capsys):
+    path = _use_settings_file(monkeypatch, tmp_path, "settings.py", _changes_text())
+    load_settings()
+    assert capsys.readouterr().err == f"RT-COSMIK settings from {path}: the defaults\n"
+
+
+def test_a_spawned_child_loads_the_settings_silently(monkeypatch, tmp_path, capsys):
+    _use_settings_file(monkeypatch, tmp_path, "settings.py", _changes_text('fusion = "median"'))
+    monkeypatch.setattr(config_loader.multiprocessing, "parent_process", lambda: object())
+    assert load_settings().fusion == "median"
+    assert capsys.readouterr().err == ""
+
+
+def test_a_misspelled_line_is_an_error(monkeypatch, tmp_path):
+    _use_settings_file(monkeypatch, tmp_path, "settings.py", _changes_text('fusoin = "median"'))
+    with pytest.raises(ValueError, match=r"unknown setting 'fusoin' \(did you mean 'fusion'\?\)"):
         load_settings()
 
 

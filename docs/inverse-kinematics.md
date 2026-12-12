@@ -92,19 +92,19 @@ figures compare each with the full set on the sample recording.
   moved by up to 28° and 20° (95th percentile). With it, the whole bend goes to
   the lumbar joints, which moved by 7°.
 
-For the first example, `settings.py` reads:
+For the first example, uncomment `keys_to_track_list` and `locked_joints` in
+`settings.py` and edit them to read:
 
 ```python
-    keys_to_track_list: list = field(default_factory=lambda: [
-           "RASI", "LASI", "RPSI", "LPSI",
-           "C7", "T11", "T6", "RSHO", "LSHO", "RELB", "LELB", "RMELB", "LMELB", "RWRI", "LWRI", "RMWRI", "LMWRI",
-           "RKNE", "LKNE", "RMKNE", "LMKNE", "RANK", "LANK", "RMANK", "LMANK",
-           "R5MHD", "L5MHD", "RTOE", "LTOE", "RHEE", "LHEE",
-           "Nose", "Head", "REar", "LEar", "REye", "LEye",
-    ])
+    keys_to_track_list = [
+        "RASI", "LASI", "RPSI", "LPSI",
+        "C7", "T11", "T6", "RSHO", "LSHO", "RELB", "LELB", "RMELB", "LMELB", "RWRI", "LWRI", "RMWRI", "LMWRI",
+        "RKNE", "LKNE", "RMKNE", "LMKNE", "RANK", "LANK", "RMANK", "LMANK",
+        "R5MHD", "L5MHD", "RTOE", "LTOE", "RHEE", "LHEE",
+        "Nose", "Head", "REar", "LEar", "REye", "LEye",
+    ]
     ...
-    locked_joints: list = field(default_factory=lambda: [
-           "left_wrist_Z", "left_wrist_X", "right_wrist_Z", "right_wrist_X"])
+    locked_joints = ["left_wrist_Z", "left_wrist_X", "right_wrist_Z", "right_wrist_X"]
 ```
 
 ## Locking joints

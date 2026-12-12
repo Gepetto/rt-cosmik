@@ -221,8 +221,10 @@ To publish the results to other robot software, use the ROS 2 node in
 
 ## Configuration
 
-All configuration lives in [`settings.py`](settings.py); command-line arguments
-only say which data to process. The settings you are most likely to change:
+All configuration lives in [`settings.py`](settings.py), which lists every
+setting with what it does and its default: to change one, remove the `# ` in
+front of its line and edit the value. Command-line arguments only say which data
+to process. The settings you are most likely to change:
 
 | Setting | Default | What it does |
 |---|---|---|
@@ -236,7 +238,7 @@ only say which data to process. The settings you are most likely to change:
 | `yolo_model` | `"yolov10n"` | Person detector. Run `fetch_models.sh` again after changing it. |
 
 The solver has to be regenerated after a change to what it is built from (the
-time step `fs`, the horizon `N`, the tracked landmarks): `run_ocp_codegen.py
+time step `fs`, the horizon `N`, the estimated landmarks): `run_ocp_codegen.py
 --check` says whether it is up to date, and the pipeline refuses a stale one.
 
 ## Accuracy

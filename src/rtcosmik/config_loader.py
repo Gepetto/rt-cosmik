@@ -5,13 +5,17 @@ settings module must have a canonical import path instead of an ad-hoc dynamic
 loader identity.
 """
 
-from dataclasses import dataclass, field
+import copy
+from dataclasses import MISSING, Field, dataclass, field, fields
 import difflib
 import importlib.util
 import logging
 import math
+import multiprocessing
 import os
 from pathlib import Path
+import reprlib
+import sys
 from types import SimpleNamespace
 from types import ModuleType
 from typing import Optional
@@ -122,87 +126,107 @@ def _to_spawn_safe_settings(settings_obj):
     return SimpleNamespace(**data)
 
 
+def _default_device():
+    """The first GPU when PyTorch sees one, else the CPU."""
+    import torch
+    return "cuda:0" if torch.cuda.is_available() else "cpu"
+
+
+def _value(value):
+    """What a line of a settings subclass sets: a copy, so no two settings share a list."""
+    if isinstance(value, Field):
+        return value.default_factory() if value.default_factory is not MISSING else value.default
+    return copy.deepcopy(value)
+
+
 @dataclass
 class DefaultSettings:
-    """Fallback settings, used only when there is no settings file at all.
+    """RT-COSMIK's settings with their defaults, the one place they are written.
 
-    The defaults are those of settings.py, except ``device``;
-    tests/unit/test_config_loader.py checks that they stay in step.
+    settings.py lists every setting a user may change, with what it does and
+    its default, as a commented line; a line it uncomments, such as
+    ``fusion = "median"``, changes that setting, with or without a type, and
+    every other setting keeps its default. The settings computed from others
+    (``None`` below) follow the lines they are computed from, unless a line
+    sets them too. docs/configuration.md describes each setting.
     """
 
-    cosmik_path: str = field(init=False)
-    # settings.py picks CUDA when available; this fallback does not import torch.
-    device: str = "cpu"
+    cosmik_path: str = field(init=False, default=None)  # computed: the checkout, root of the paths
+    device: str = field(init=False, default=None)  # computed: "cuda:0" with a GPU, else "cpu"
 
-    # SAVE
+    ### WHERE RESULTS ARE SAVED ###
     no_trial: str = "test"
     SAVE_VID: bool = True
     SAVE_CSV: bool = True
     record_hotkeys: bool = False
     record_on_start: bool = True
-    output_dir: str = field(init=False)  # <repo>/output
-    SAVE_DIR: str = field(init=False)    # online trial directory
+    output_dir: str = field(init=False, default=None)  # computed: <checkout>/output
+    SAVE_DIR: str = field(init=False, default=None)    # computed: output_dir/<no_trial>
 
-    # CAMERA
-    fs: int = 40
-    dt: float = field(init=False)
+    ### CAMERAS ###
+    fs: int = 40  # Hz
+    dt: float = field(init=False, default=None)  # computed: 1 / fs
     width: int = 1280
     height: int = 720
     fourcc: str = "MJPG"
     cameras: tuple = (0, 2, 4, 6)
 
-    # HUMAN
-    human_height: float = 1.80
-    human_weight: float = 70.0
+    ### PERSON ###
+    human_height: float = 1.80  # m
+    human_weight: float = 70.0  # kg
     human_gender: str = "m"
 
-    # VIEWER
+    ### VIEWER ###
     viewer_scene: bool = True
 
-    # PATHS
-    cam_calib_path: str = field(init=False)
-    checkerboard_rows: int = 6
-    checkerboard_columns: int = 7
-    checkerboard_square_size: float = 0.108
-    wand_marker_size: float = 0.176
-    wand_tip_offset: tuple = (0.0, 0.271, 0.0)
+    ### CALIBRATION ###
+    cam_calib_path: str = field(init=False, default=None)  # computed: <checkout>/config/cam_params
+    checkerboard_rows: int = 6  # inner corners
+    checkerboard_columns: int = 7  # inner corners
+    checkerboard_square_size: float = 0.108  # m
+    wand_marker_size: float = 0.176  # m
+    wand_tip_offset: tuple = (0.0, 0.271, 0.0)  # m
 
-    # FILTER
+    ### FILTER ###
     order: int = 4
-    cutoff_freq: float = 10
-    filter_type: str = "lowpass"  # or "one_euro", which ignores order and cutoff_freq
-    one_euro_min_cutoff: float = 1.0  # Hz, cutoff at rest
-    one_euro_beta: float = 0.0  # Hz per (m/s), how fast the cutoff rises with speed
+    cutoff_freq: float = 10  # Hz
+    filter_type: str = "lowpass"
+    one_euro_min_cutoff: float = 1.0  # Hz
+    one_euro_beta: float = 0.0  # Hz per (m/s)
 
-    # MODELS
-    cano_path: str = field(init=False)
-    nlf_path: str = field(init=False)
-    nlf_backend: str = "tensorrt"  # the engine at nlf_engine_path; or "torchscript"
-    nlf_engine_path: str = field(init=False)
-    fusion: str = "invvar"  # "invvar", "mean" or "median"
+    ### POSE ESTIMATION ###
+    cano_path: str = field(init=False, default=None)  # computed: weights/canonical_verts/smplx.npy
+    nlf_path: str = field(init=False, default=None)  # computed: NLF's TorchScript model in weights/nlf
+    nlf_backend: str = "tensorrt"
+    nlf_engine_path: str = field(init=False, default=None)  # computed: nlf_path with .engine
+    fusion: str = "invvar"
+    # Benchmark engines, not checkpoints: the ranking inverts (4 cameras,
+    # batch 4, 640: as .pt yolo11n 12.5 ms, yolov10n 14.9 ms; as .engine yolo11n
+    # 15.7 ms, yolov10n 12.7 ms), and the pipeline loads engines.
     yolo_model: str = "yolov10n"
-    yolo_path: str = field(init=False)
+    yolo_path: str = field(init=False, default=None)  # computed: weights/yolo/<yolo_model>.engine
     yolo_conf: float = 0.2
     yolo_imgsz: int = 640
-    detection_mode: str = "tiled"  # 2 to 4 views in one detector image; or "per_view"
-    yolo_tiled_imgsz: tuple = (736, 1280)  # (height, width) of that image
-    detection_trigger: str = "every_frame"  # or "when_lost": keypoint boxes between detections
+    detection_mode: str = "tiled"
+    yolo_tiled_imgsz: tuple = (736, 1280)
+    detection_trigger: str = "every_frame"
 
-    # IK
+    ### INVERSE KINEMATICS ###
     ik_type: str = "mhe"
     ik_code: str = "c"
     shoulder_reseed: bool = False
-    locked_joints: list = field(default_factory=list)  # names from MODEL_JOINTS
-    restart_residual: Optional[float] = 0.020  # m; None never restarts after a gap
-    restart_interval: float = 1.0  # s between two restarts
-    mhe_backend: str = "acados"  # "acados" or "fatrop" (validated reference)
-    mhe_profile: str = "realtime"  # "realtime" or "accurate"
+    locked_joints: list = field(default_factory=list)
+    restart_residual: Optional[float] = 0.020  # m
+    restart_interval: float = 1.0  # s
+    mhe_backend: str = "acados"
+    mhe_profile: str = "realtime"
     cost_weights: list = field(default_factory=lambda: [1, 1e-3, 1e-5])
     N: int = 10
-    acados_export_dir: str = None  # default: <repo>/ocp
-    acados_source_dir: str = None  # default: read from ACADOS_SOURCE_DIR env var
+    acados_export_dir: str = None
+    acados_source_dir: str = None
 
-    # MARKERS
+    ### LANDMARKS ###
+    # The landmarks NLF estimates, with their SMPL-X vertices in nlf_indices.
     marker_names: list = field(default_factory=lambda: [
         "RASI", "LASI", "RPSI", "LPSI",
         "C7", "T11", "T6", "RSHO", "LSHO", "RELB", "LELB", "RMELB", "LMELB", "RWRI", "LWRI", "RMWRI", "LMWRI",
@@ -211,6 +235,7 @@ class DefaultSettings:
         "R5MHD", "L5MHD", "RTOE", "LTOE", "RHEE", "LHEE",
         "Nose", "Head", "REar", "LEar", "REye", "LEye",
     ])
+    # The landmarks the inverse kinematics fits, among marker_names.
     keys_to_track_list: list = field(default_factory=lambda: [
         "RASI", "LASI", "RPSI", "LPSI",
         "C7", "T11", "T6", "RSHO", "LSHO", "RELB", "LELB", "RMELB", "LMELB", "RWRI", "LWRI", "RMWRI", "LMWRI",
@@ -220,14 +245,15 @@ class DefaultSettings:
         "Nose", "Head", "REar", "LEar", "REye", "LEye",
     ])
     nlf_indices: list = field(default_factory=lambda: [
-        8421, 5727, 8371, 5677,
-        5484, 5489, 5500, 6629, 3878, 7040, 4302, 7105, 4369, 7584, 4848, 7457, 4721,
-        8079, 5361, 7794, 5058, 8022, 5286,
-        6401, 3640, 6407, 3646, 8576, 5882, 8680, 8892,
-        8474, 5780, 8463, 5770, 8635, 8846,
-        9120, 9002, 616, 6, 9929, 9448,
+        8421, 5727, 8371, 5677,  # pelvis
+        5484, 5489, 5500, 6629, 3878, 7040, 4302, 7105, 4369, 7584, 4848, 7457, 4721,  # upper body
+        8079, 5361, 7794, 5058, 8022, 5286,  # hands
+        6401, 3640, 6407, 3646, 8576, 5882, 8680, 8892,  # legs
+        8474, 5780, 8463, 5770, 8635, 8846,  # feet
+        9120, 9002, 616, 6, 9929, 9448,  # face
     ])
-
+    # The joint angle columns: COMFI's names, so that estimates and reference
+    # motion capture compare without renaming.
     joint_angles_names: list = field(default_factory=lambda: [
         'Freeflyer_X[m]', 'Freeflyer_Y[m]', 'Freeflyer_Z[m]', 'Freeflyer_quaternion_X',
         'Freeflyer_quaternion_Y', 'Freeflyer_quaternion_Z', 'Freeflyer_quaternion_W',
@@ -253,16 +279,36 @@ class DefaultSettings:
     ])
 
     def __post_init__(self):
-        root = _guess_project_root()
-        self.cosmik_path = str(root)
-        self.output_dir = str(root / "output")
-        self.SAVE_DIR = str(Path(self.output_dir) / self.no_trial)
-        self.cam_calib_path = str(root / "config" / "cam_params")
-        self.cano_path = str(root / "weights" / "canonical_verts" / "smplx.npy")
-        self.nlf_path = str(root / "weights" / "nlf" / "nlf_s_multi_0.2.2.torchscript")
-        self.nlf_engine_path = str(Path(self.nlf_path).with_suffix(".engine"))
-        self.yolo_path = str(root / "weights" / "yolo" / f"{self.yolo_model}.engine")
-        self.dt = 1 / self.fs
+        # The lines of settings.py: a dataclass would keep the default of a line
+        # written without a type, or in a subclass that is not a dataclass.
+        names = {f.name for f in fields(DefaultSettings)}
+        for cls in reversed(type(self).__mro__):
+            if cls is not DefaultSettings and issubclass(cls, DefaultSettings):
+                for name, value in vars(cls).items():
+                    if name in names:
+                        setattr(self, name, _value(value))
+        # The computed settings, unless a line set them.
+        if self.cosmik_path is None:
+            self.cosmik_path = str(_guess_project_root())
+        if self.device is None:
+            self.device = _default_device()
+        root = Path(self.cosmik_path)
+        if self.output_dir is None:
+            self.output_dir = str(root / "output")
+        if self.SAVE_DIR is None:
+            self.SAVE_DIR = str(Path(self.output_dir) / self.no_trial)
+        if self.cam_calib_path is None:
+            self.cam_calib_path = str(root / "config" / "cam_params")
+        if self.cano_path is None:
+            self.cano_path = str(root / "weights" / "canonical_verts" / "smplx.npy")
+        if self.nlf_path is None:
+            self.nlf_path = str(root / "weights" / "nlf" / "nlf_s_multi_0.2.2.torchscript")
+        if self.nlf_engine_path is None:
+            self.nlf_engine_path = str(Path(self.nlf_path).with_suffix(".engine"))
+        if self.yolo_path is None:
+            self.yolo_path = str(root / "weights" / "yolo" / f"{self.yolo_model}.engine")
+        if self.dt is None:
+            self.dt = 1 / self.fs
 
 
 def _is_number(value):
@@ -290,6 +336,11 @@ def _problems(loaded):
     for name, allowed in CHOICES.items():
         if name in values and values[name] not in allowed:
             problems.append(f"{name} is {values[name]!r}; expected one of {allowed}")
+
+    # The time step follows the frame rate; the solver is generated with it.
+    dt, fs = values.get("dt"), values.get("fs")
+    if _is_number(dt) and _is_number(fs) and fs > 0 and not math.isclose(dt * fs, 1.0):
+        problems.append(f"dt is {dt!r} but fs is {fs!r}: dt is 1/fs, set fs instead")
 
     # apply_joint_locks refuses an unknown joint too, but only on the first frame.
     locked = values.get("locked_joints", [])
@@ -392,13 +443,29 @@ def _problems(loaded):
     return problems
 
 
+def _changes(loaded):
+    """What the loaded settings change from the defaults, one ``name = value (default ...)`` each.
+
+    dt is left out, as it follows fs; lists are shortened to their first items.
+    """
+    values = vars(_to_spawn_safe_settings(loaded))
+    defaults = vars(_to_spawn_safe_settings(DefaultSettings()))
+    short = reprlib.Repr()
+    short.maxlist = short.maxtuple = 6
+    short.maxstring = short.maxother = 200
+    return [f"{name} = {short.repr(values[name])} (default {short.repr(defaults[name])})"
+            for name in (f.name for f in fields(DefaultSettings))
+            if name != "dt" and name in values and values[name] != defaults[name]]
+
+
 def load_settings():
     """Load the settings from ``RTCOSMIK_SETTINGS_PATH`` when set, else from the project's settings.py.
 
     A settings file that cannot be loaded is an error, never replaced by
     defaults. :class:`DefaultSettings` is used, with a warning, only when there
     is no settings file at all. Either way the settings are checked before they
-    are returned.
+    are returned, and the main process says on stderr which file it loaded and
+    which settings differ from their default.
 
     Raises:
         FileNotFoundError: ``RTCOSMIK_SETTINGS_PATH`` is set but names no file.
@@ -427,6 +494,13 @@ def load_settings():
     if problems:
         raise ValueError(f"invalid settings in {source}:\n"
                          + "\n".join(f"  - {problem}" for problem in problems))
+    # Once per run: each spawned child loads the settings again as it imports
+    # this module. Logging is not configured yet when the scripts import it.
+    if multiprocessing.parent_process() is None:
+        changes = _changes(loaded)
+        print(f"RT-COSMIK settings from {source}: the defaults"
+              + (", except:\n" + "\n".join(f"  {change}" for change in changes) if changes else ""),
+              file=sys.stderr)
     return loaded
 
 # Singleton instance accessible throughout the package
