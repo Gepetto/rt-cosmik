@@ -221,8 +221,11 @@ mesh), from pinned revisions, each checked against its sha256. The InstantHMR
 weights come under the [SAM License](https://github.com/Naturalpad-studio/InstantHMR/blob/main/LICENSE-SAM):
 `instanthmr_model = "medium"` is for non-commercial use only,
 `"medium-commercial"`, the default, has no such restriction. InstantHMR runs on
-ONNX Runtime with CUDA (`onnxruntime-gpu`, in the Docker image; natively,
-`pip install -e .[instanthmr]`).
+ONNX Runtime (`onnxruntime-gpu`, in the Docker image; natively,
+`pip install -e '.[instanthmr]'`), on its TensorRT provider when TensorRT is
+installed, else on CUDA, slower, as the log says. The first run builds its
+TensorRT engine for the GPU, about 2.5 minutes, and keeps it in
+`weights/instanthmr/trt_cache/`.
 
 ## Inverse kinematics solver
 

@@ -66,6 +66,29 @@ more than 0.22 deg. Its inverse kinematics fits 2 frames at a time instead of
 to the next in the joint angles (6 trials). `scripts/python/core/run_ocp_codegen.py`
 generates the solver of both presets, so switching needs nothing more.
 
+## Pose estimator
+
+`pose_estimator = "instanthmr"` estimates the landmarks with InstantHMR instead
+of NLF, after the same detection ([Installation](installation.md#instanthmr)).
+
+| Pose estimator | Preset | Turns/s | Pose ms | Joint angles | Pelvis | Markers |
+|---|---|---|---|---|---|---|
+| NLF (the default) | `"standard"` | 58 | 9.2 | 10.86 deg | 26.7 mm | 56.0 mm |
+| InstantHMR | `"standard"` | 48 | 12.8 | 11.12 deg | 22.0 mm | 58.5 mm |
+| InstantHMR | `"budget"` | 84 | 8.9 | 11.00 deg | 22.6 mm | 58.6 mm |
+
+Turns/s and pose: the sample replayed live as above, measured the same day;
+all three keep up with the cameras. Joint angles, pelvis and markers: mean
+error against COMFI's motion capture over 21 trials (4 participants, 6 tasks),
+NLF's over the same trials. InstantHMR was better than NLF on 12 of the 21
+trials, but worse by more than 1 deg on 4, three of them squats, by up to
+5.7 deg (both arms' flexion, on one).
+
+InstantHMR's fit network takes one person per call: each view runs on its own
+session, in parallel, which leaves it slower than NLF, whose network takes
+every view in one call. It gives no uncertainty, so the views are averaged and
+a view showing nobody is not dropped.
+
 ## Choosing
 
 - **A workstation GPU:** the defaults (`"standard"`), which keep up with four

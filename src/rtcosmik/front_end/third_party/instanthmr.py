@@ -15,7 +15,14 @@ Changed for RT-COSMIK:
 - ``predict`` takes ``bgr=True`` for BGR images: each crop's channels are
   swapped, not the whole frame's.
 - The model, body graph and TensorRT cache paths are given; nothing is
-  downloaded. The pose filter across frames is left out.
+  downloaded; a model built without the body graph (``body_path=None``) can
+  only ``estimate``. The pose filter across frames is left out.
+- ``predict`` is split into ``estimate`` (the network and fit, per person)
+  and ``bodies`` (the body graph, for any number of people at once), so that
+  several views' people go through the body graph in one call.
+- ``_crop``'s geometry is ``crop_geometry``; ``fit_crops`` gives it for a
+  box's fit crops and ``estimate_crops`` runs the fit on crops already cut in
+  CUDA memory (bound, not copied), so that the crops can be cut on the GPU.
 """
 from __future__ import annotations
 
@@ -104,7 +111,7 @@ class InstantHMR:
     keeps the TensorRT engines.
     """
 
-    def __init__(self, model_path: str | Path, body_path: str | Path, device: str = "cuda",
+    def __init__(self, model_path: str | Path, body_path: str | Path | None, device: str = "cuda",
                  focal: float | None = None, max_batch: int = 4, trt_cache: str | Path = "models/trt_cache"):
         import onnxruntime as ort
 
@@ -136,10 +143,12 @@ class InstantHMR:
         if self.n_crops and self.provider == "CUDAExecutionProvider":
             self._bind_cuda_graph(ort)
 
-        self.body = ort.InferenceSession(str(body_path), sess_options=options,
-                                         providers=providers_for("cuda" if device in ("cuda", "tensorrt") else "cpu"))
-        self.faces = np.frombuffer(base64.b64decode(self.body.get_modelmeta().custom_metadata_map["mesh_faces"]),
-                                   "<i4").reshape(-1, 3)
+        self.body = self.faces = None
+        if body_path is not None:
+            self.body = ort.InferenceSession(str(body_path), sess_options=options,
+                                             providers=providers_for("cuda" if device in ("cuda", "tensorrt") else "cpu"))
+            self.faces = np.frombuffer(base64.b64decode(self.body.get_modelmeta().custom_metadata_map["mesh_faces"]),
+                                       "<i4").reshape(-1, 3)
 
     def focal_px(self, h: int, w: int, focal: float | None = None) -> float:
         f = focal if focal is not None else self.focal
@@ -156,18 +165,31 @@ class InstantHMR:
             return []
         h, w = image.shape[:2]
         f = self.focal_px(h, w, focal)
-        centre = (w / 2.0, h / 2.0) if principal_point is None else tuple(map(float, principal_point))
         boxes = [np.asarray(b, np.float32) for b in bboxes]
-        outs = (self._estimate_fit(image, boxes, f, centre, bgr) if self.n_crops
-                else self._estimate(image, boxes, f, centre, bgr))
-        joints_3d, vertices = self.body.run(["joints_3d", "vertices"], {"mhr_params": outs["mhr_params"],
-                                                                        "shape_params": outs["shape_params"]})
+        outs = self.estimate(image, boxes, focal, principal_point, bgr)
+        joints_3d, vertices = self.bodies(outs["mhr_params"], outs["shape_params"])
         confidences = confidences if confidences is not None else [1.0] * len(boxes)
         return [HMRPrediction(bbox=boxes[i], confidence=float(confidences[i]), joints_2d=outs["joints_2d"][i],
                               joints_3d_local=joints_3d[i], cam_trans=outs["cam_trans"][i],
                               mhr_params=outs["mhr_params"][i], shape_params=outs["shape_params"][i],
                               focal_length=f, image_shape=(h, w), vertices_local=vertices[i])
                 for i in range(len(boxes))]
+
+    def estimate(self, image: np.ndarray, bboxes: Sequence, focal: float | None = None,
+                 principal_point: Sequence[float] | None = None, bgr: bool = False) -> dict[str, np.ndarray]:
+        """The network (and fit) outputs for the boxes of one image, one row per box: `mhr_params`,
+        `shape_params`, `cam_trans` and `joints_2d` in pixels, without the body graph (:meth:`bodies`)."""
+        h, w = image.shape[:2]
+        f = self.focal_px(h, w, focal)
+        centre = (w / 2.0, h / 2.0) if principal_point is None else tuple(map(float, principal_point))
+        boxes = [np.asarray(b, np.float32) for b in bboxes]
+        return (self._estimate_fit(image, boxes, f, centre, bgr) if self.n_crops
+                else self._estimate(image, boxes, f, centre, bgr))
+
+    def bodies(self, mhr_params: np.ndarray, shape_params: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+        """`joints_3d` (N, 70, 3) and `vertices` (N, 18439, 3), centred on the body, for N people at once."""
+        return tuple(self.body.run(["joints_3d", "vertices"], {"mhr_params": mhr_params,
+                                                               "shape_params": shape_params}))
 
     def _estimate(self, image_rgb, boxes, f, centre, bgr) -> dict[str, np.ndarray]:
         """The network graph: one crop per person, batches of up to `max_batch`; 2D in pixels."""
@@ -221,12 +243,10 @@ class InstantHMR:
         for n in sorted({1, max_batch}):
             self.predict(image, [[200, 100, 400, 450]] * n)
 
-    def _crop(self, image_rgb: np.ndarray, bbox: np.ndarray, scale: float, focal: float,
-              centre: tuple, bgr: bool = False):
-        """The square 1.2x crop of the box scaled by `scale` about its centre, as uint8, cut and resized by one
-        affine warp (the same sampling as cropping then resizing); its CLIFF vector and pixel square."""
-        h, w = image_rgb.shape[:2]
-        x1, y1, x2, y2 = bbox.astype(np.float64)
+    def crop_geometry(self, bbox: np.ndarray, scale: float, focal: float, centre: tuple, w: int, h: int):
+        """The geometry of `_crop`: the sampling map (sx, ox, sy, oy), which takes crop pixel (u, v) to image
+        pixel (sx u + ox, sy v + oy); the CLIFF vector; the pixel square (x, y, width, height)."""
+        x1, y1, x2, y2 = np.asarray(bbox, np.float64)
         cx, cy, size = (x1 + x2) / 2, (y1 + y2) / 2, max(x2 - x1, y2 - y1) * scale
         if self.cliff_focal:
             cliff = [math.atan((cx - centre[0]) / focal), math.atan((cy - centre[1]) / focal), size / focal]
@@ -237,12 +257,53 @@ class InstantHMR:
         ix2, iy2 = math.ceil(cx - side / 2 + side), math.ceil(cy - side / 2 + side)
         s = self.input_size
         sx, sy = (ix2 - ix1) / s, (iy2 - iy1) / s
-        m = np.array([[sx, 0, ix1 + 0.5 * sx - 0.5], [0, sy, iy1 + 0.5 * sy - 0.5]], np.float64)
+        return ((sx, ix1 + 0.5 * sx - 0.5, sy, iy1 + 0.5 * sy - 0.5), np.asarray(cliff, np.float32),
+                (float(ix1), float(iy1), float(ix2 - ix1), float(iy2 - iy1)))
+
+    def _crop(self, image_rgb: np.ndarray, bbox: np.ndarray, scale: float, focal: float,
+              centre: tuple, bgr: bool = False):
+        """The square 1.2x crop of the box scaled by `scale` about its centre, as uint8, cut and resized by one
+        affine warp (the same sampling as cropping then resizing); its CLIFF vector and pixel square."""
+        h, w = image_rgb.shape[:2]
+        (sx, ox, sy, oy), cliff, square = self.crop_geometry(bbox, scale, focal, centre, w, h)
+        s = self.input_size
+        m = np.array([[sx, 0, ox], [0, sy, oy]], np.float64)
         crop = cv2.warpAffine(image_rgb, m, (s, s), flags=cv2.INTER_LINEAR | cv2.WARP_INVERSE_MAP,
                               borderMode=cv2.BORDER_CONSTANT, borderValue=(0, 0, 0))
         if bgr:
             crop = np.ascontiguousarray(crop[..., ::-1])
-        return crop, np.asarray(cliff, np.float32), (float(ix1), float(iy1), float(ix2 - ix1), float(iy2 - iy1))
+        return crop, cliff, square
+
+    def fit_crops(self, bboxes: Sequence, w: int, h: int, focal: float | None = None,
+                  principal_point: Sequence[float] | None = None) -> list:
+        """For each box, the geometry of its fit crops, as `_estimate_fit` cuts them (the box enlarged, then each
+        of `scales`): (sampling maps, CLIFF vectors, pixel squares), for crops cut elsewhere (`estimate_crops`)."""
+        f = self.focal_px(h, w, focal)
+        centre = (w / 2.0, h / 2.0) if principal_point is None else tuple(map(float, principal_point))
+        out = []
+        for b in bboxes:
+            b = np.asarray(b, np.float32)
+            c, half = (b[:2] + b[2:]) / 2, (b[2:] - b[:2]) * DETECTOR_TO_GT_BOX / 2
+            gt_box = np.concatenate([c - half, c + half])
+            maps, cliffs, squares = zip(*(self.crop_geometry(gt_box, s, f, centre, w, h) for s in self.scales))
+            out.append((list(maps), np.stack(cliffs), np.asarray(squares, np.float32)))
+        return out
+
+    def estimate_crops(self, pointer: int, cliffs: np.ndarray, squares: np.ndarray, focal: float,
+                       principal_point: Sequence[float]) -> dict[str, np.ndarray]:
+        """`estimate` for one person whose fit crops are already cut: (n_crops, size, size, 3) uint8 RGB in CUDA
+        memory at `pointer` (device 0), as `fit_crops` describes them, bound to the fit graph without a copy."""
+        names = ["mhr_params", "shape_params", "cam_trans", "joints_2d"]
+        binding = self.network.io_binding()
+        binding.bind_input("image", "cuda", 0, np.uint8, (self.n_crops, self.input_size, self.input_size, 3),
+                           pointer)
+        binding.bind_cpu_input("cliff_cond", np.ascontiguousarray(cliffs, np.float32))
+        binding.bind_cpu_input("crop_box", np.ascontiguousarray(squares, np.float32))
+        binding.bind_cpu_input("cam", np.array([[focal, *principal_point]], np.float32))
+        for name in names:
+            binding.bind_output(name, "cpu")
+        self.network.run_with_iobinding(binding)
+        return dict(zip(names, binding.copy_outputs_to_cpu()))
 
 
 def _normalise(crop: np.ndarray) -> np.ndarray:
