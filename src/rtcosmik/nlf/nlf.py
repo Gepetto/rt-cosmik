@@ -20,25 +20,14 @@ import meshcat
 import meshcat.geometry as g
 import meshcat.transformations as tf
 
-from collections import namedtuple
 from multiprocessing import Process, Array, Value, Lock, Barrier, Event, Queue
 from pathlib import Path
 from rtcosmik.triangulation.triangulation import reconstruct_3d
 
 LOGGER = logging.getLogger(__name__)
 
-Views = namedtuple("Views", "keypoints poses3d uncertainties valid_cam_ids held",
-                   defaults=((),))
-"""One frame's per-camera observations, as returned by :func:`extract_views`.
-
-``keypoints`` and ``poses3d`` hold one entry per camera, in calibration order:
-(J, 2) pixel positions and (J, 3) positions in metres in that camera's frame,
-or None for a camera that saw nobody. ``uncertainties`` is a (C, J) array, NaN
-where a view reported none, or None. ``valid_cam_ids`` lists the cameras that
-saw the person. ``held`` lists those of them whose detection box was held from
-an earlier frame (see :meth:`NLFEstimator.estimate_from_frames`); it defaults
-to none.
-"""
+# Re-exported: the front-end output, defined apart so that it loads without the GPU stack.
+from rtcosmik.front_end.views import Views  # noqa: E402,F401
 
 from rtcosmik.model_weights import TILED_CAMERAS, estimator_arguments
 from rtcosmik.nlf import crops, tiling

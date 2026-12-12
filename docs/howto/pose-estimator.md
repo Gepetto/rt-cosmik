@@ -34,7 +34,7 @@ RT-COSMIK's own fusion, filter and solver. `synchronized_images` and
 from rtcosmik.camera.cam_utils import load_camera_parameters, load_world_transformation
 from rtcosmik.config_loader import settings
 from rtcosmik.filtering.iir import MarkerFilter
-from rtcosmik.nlf.nlf import Views
+from rtcosmik.front_end import Views
 from rtcosmik.pipeline.solver import HumanSolver
 from rtcosmik.triangulation.triangulation import reconstruct_3d
 
@@ -83,10 +83,62 @@ fusion does not.
 
 ## Using it in the pipeline
 
-There is no plug-in mechanism yet: `run_pipeline.py` (offline) and
-`PipelineProcess` (live) build an `NLFEstimator` and turn its output into
-`Views` with `extract_views`. To run the full pipeline with your estimator,
-replace those two calls with yours; everything after them stays as it is.
+The pipeline takes its landmarks from a *front end*: anything that turns one
+set of synchronized frames into `Views`, NLF by default. There are two ways to
+put yours there.
+
+**Offline, from files.** Run your estimator once over a recorded trial, in
+whatever environment it needs, and write each camera's landmarks with
+`write_landmarks`; then replay them through the full pipeline:
+
+```python
+from rtcosmik.front_end.precomputed import write_landmarks
+
+# landmarks: (frames, 43, 3) in metres in that camera's frame, one row per video frame
+# valid: (frames,) whether the camera saw the person in that frame
+write_landmarks("landmarks/1012_Lifting", camera, landmarks, valid,
+                settings.marker_names, estimator="my estimator v1.2",
+                uncertainties=sigma)    # optional, (frames, 43)
+```
+
+```bash
+python3 scripts/python/core/run_pipeline.py --dataset /path/to/COMFI \
+    --participant 1012 --task Lifting --cameras 0 2 4 6 --landmarks landmarks/1012_Lifting
+```
+
+There is one file per camera, `camera_<id>.npz`, named after the `--cameras`
+ids; the format is described in `rtcosmik.front_end.precomputed`. The run
+refuses files holding other landmarks than `settings.marker_names`, a camera
+without a file, or files shorter than the videos. It records the estimator in
+`run_info.json`, and the outputs and the comparison with motion capture are
+those of an NLF run. Without uncertainties, the views are averaged (the startup
+log says so when `fusion` is `"invvar"`).
+
+**In Python, as a front end.** A callable `frames -> (Views, timings_ms)`,
+given to `FramePipeline`, replaces NLF in the per-frame chain, with nothing
+else to change:
+
+```python
+from rtcosmik.front_end import Views, check_views
+from rtcosmik.pipeline.frame_pipeline import Calibration, FramePipeline
+
+class MyFrontEnd:
+    def __call__(self, frames):                # one image per camera
+        poses3d, sigma = my_estimator(frames)
+        views = Views(keypoints=[None] * len(poses3d), poses3d=poses3d, uncertainties=sigma,
+                      valid_cam_ids=[c for c, p in enumerate(poses3d) if p is not None])
+        return views, {}
+
+pipeline = FramePipeline(settings, Calibration(intrinsics=mtxs, projections=projections,
+                                               world_R=world_R, world_T=world_T),
+                         subject=(1.77, 62.0, "f"), front_end=MyFrontEnd())
+result = pipeline.process(frames)              # result.markers, result.q, result.status
+```
+
+`check_views(views, cameras, 43)` raises on output that breaks the contract
+above, such as millimetres instead of metres or a camera listed as valid
+without landmarks: worth calling in your estimator's tests. The live pipeline
+and the ROS 2 node run NLF.
 
 ## A different set of landmarks
 

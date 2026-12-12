@@ -36,6 +36,7 @@ from rtcosmik.viewer.viewer import ViewerServer
 from rtcosmik.utils.dataset import (
     TRIAL_CLI_EPILOG, add_trial_arguments, load_subject, resolve_trial, run_variant)
 from rtcosmik.pipeline.pipeline import PipelineProcess
+from rtcosmik.front_end.precomputed import PrecomputedFrontEnd
 
 from multiprocessing import set_start_method, Value, Event as MPEvent
 from collections import deque, OrderedDict
@@ -239,11 +240,15 @@ def main(args):
             frames_written = 0
 
             # Front end, fusion, world transform, filter and IK (docs/adr/0005).
+            # The front end is NLF, or landmarks an offline estimator computed.
+            calibration = Calibration(intrinsics=mtxs, projections=projections,
+                                      world_R=world_R1_cam, world_T=world_T1_cam)
+            front_end = (PrecomputedFrontEnd(settings, calibration, args.landmarks, camera_ids)
+                         if args.landmarks else None)
             pipeline = FramePipeline(
-                settings,
-                Calibration(intrinsics=mtxs, projections=projections,
-                            world_R=world_R1_cam, world_T=world_T1_cam),
+                settings, calibration,
                 subject=(subject_height, subject_weight, subject_gender),
+                front_end=front_end,
                 logger=LOGGER,
             )
             solver = pipeline.solver
@@ -420,6 +425,10 @@ def main(args):
                       f"({headless:.1f} ms/frame)")
             print("  ('ik' is the solver alone; 'pose' is YOLO + preprocess + NLF)")
 
+        if front_end is not None and frames_read != front_end.frames:
+            LOGGER.warning("[WARN] The landmark files hold %d frames, the videos %d: "
+                           "were they exported from these videos?",
+                           front_end.frames, frames_read)
         if saver is not None:
             saver.close()
             # Provenance so an evaluation can tell runs apart and align frames.
@@ -433,11 +442,17 @@ def main(args):
                 "videos": [str(v) for v in paths],
                 "fps": settings.fs,
                 "preset": settings.preset,
-                "nlf_backend": settings.nlf_backend,
-                "detection_mode": detection_for(settings, NUM_CAMERAS),
+                # The NLF fields describe the run only when NLF ran it.
+                "front_end": ({"name": "precomputed", "estimator": front_end.estimator,
+                               "landmarks": str(front_end.directory)}
+                              if front_end is not None else {"name": "nlf"}),
+                "nlf_backend": settings.nlf_backend if front_end is None else None,
+                "detection_mode": (detection_for(settings, NUM_CAMERAS)
+                                   if front_end is None else None),
                 "yolo_tiled_imgsz": (list(settings.yolo_tiled_imgsz)
-                                     if detection_for(settings, NUM_CAMERAS) == "tiled" else None),
-                "detection_trigger": settings.detection_trigger,
+                                     if front_end is None
+                                     and detection_for(settings, NUM_CAMERAS) == "tiled" else None),
+                "detection_trigger": settings.detection_trigger if front_end is None else None,
                 "ik": {
                     "type": settings.ik_type,
                     "mhe_backend": settings.mhe_backend if settings.ik_type == "mhe" else None,
@@ -496,8 +511,15 @@ if __name__ == "__main__":
     p.add_argument("--online", action="store_true",
                    help="Capture from live cameras instead of video files")
     add_trial_arguments(p)
+    p.add_argument("--landmarks", default=None, metavar="DIR",
+                   help="offline only: replay the landmarks another pose estimator "
+                        "computed for this trial (camera_<id>.npz in DIR, one per "
+                        "--cameras id; docs/howto/pose-estimator.md) instead of running NLF")
     p.add_argument("--no-save", action="store_true", help="Visualise only, write no CSV files")
     args = p.parse_args()
+    if args.landmarks and (args.online or args.replay):
+        p.error("--landmarks replays an offline run's landmarks; it does not apply with "
+                "--online or --replay")
 
     if args.online:
         set_start_method('spawn')

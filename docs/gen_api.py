@@ -29,8 +29,9 @@ PAGES = [
      ["calibration.checkerboard", "calibration.world_frame", "calibration.human",
       "calibration.walk", "calibration.files"]),
     ("nlf.md", "Pose estimation",
-     "The default front end: person detection and NLF's metric 3D landmarks, per view.",
-     ["nlf.nlf"]),
+     "What every front end returns, landmarks another estimator computed beforehand, "
+     "and the default front end: person detection and NLF's metric 3D landmarks, per view.",
+     ["front_end.views", "front_end.precomputed", "nlf.nlf"]),
     ("triangulation.md", "Multi-view fusion",
      "Turning the landmarks of every view into one set of 3D points.",
      ["triangulation.triangulation"]),

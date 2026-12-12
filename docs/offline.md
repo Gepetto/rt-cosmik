@@ -34,8 +34,8 @@ Each directory holds:
 | `markers.csv`      | the fused 3D landmarks per frame, in metres, world frame |
 
 Alongside them, `run_info.json` records the full configuration (cameras,
-subject, NLF backend, detection mode and trigger, IK type and solver settings,
-filter, frame counts, model root frame),
+subject, front end, NLF backend, detection mode and trigger, IK type and solver
+settings, filter, frame counts, model root frame),
 which the evaluation tools read. Only the discriminating knobs go in the
 directory name; everything else is recorded there. Columns, units and frames are
 detailed in [outputs.md](outputs.md).
@@ -47,6 +47,8 @@ Useful flags:
                        # a single camera works too (NLF's monocular 3D is used)
 --out DIR              # write somewhere other than output/<participant>/<task>
 --no-save              # visualise only
+--landmarks DIR        # replay another pose estimator's landmarks instead of running NLF
+                       # (docs/howto/pose-estimator.md)
 ```
 
 Meshcat prints a viewer URL at startup for live 3D inspection. When the trial
