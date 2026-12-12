@@ -154,10 +154,15 @@ Without Docker, follow [`docker/Dockerfile`](https://github.com/Gepetto/rt-cosmi
    the one Pinocchio was built with, and `pinocchio.casadi` breaks.
 5. **ffmpeg** and **v4l-utils** (`sudo apt install ffmpeg v4l-utils`), which open
    and list the cameras.
-6. **RT-COSMIK itself**: `pip install -e .` from the checkout, or
-   `scripts/bash/setup_env.sh`, which makes `rtcosmik` importable for every
-   interpreter, including ROS 2's, where the system setuptools is too old for
-   editable installs.
+6. **RT-COSMIK itself**, which runs from its checkout: `settings.py`, `weights/`,
+   `config/` and `output/` are read beside it, and the scripts are run from
+   `scripts/python/`. `pip install -e .` from the checkout makes `rtcosmik`
+   importable and installs what pip can install safely: points 1 and 2 without
+   `onnx` and `tensorrt`, with `scipy`, `PyYAML` and `matplotlib`. Install
+   PyTorch first, otherwise pip takes its default build. Points 3 and 4 and
+   TensorRT stay manual. Or `scripts/bash/setup_env.sh`, which installs nothing
+   and makes `rtcosmik` importable for every interpreter, including ROS 2's,
+   where the system setuptools is too old for editable installs.
 
 ## Models
 
