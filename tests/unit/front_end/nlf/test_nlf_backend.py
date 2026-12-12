@@ -8,7 +8,7 @@ with a stub engine, the TensorRT path hands each view's box to the engine as a
 crop and gives its landmarks back in that view's camera frame.
 
 On the GPU, opt-in (RTCOSMIK_GPU_TESTS=1, conftest.py): the crops of
-``rtcosmik.nlf.crops`` through TorchScript's own crop network give what
+``rtcosmik.front_end.nlf.crops`` through TorchScript's own crop network give what
 TorchScript gives from the whole images, and the two backends give the same
 landmarks and joint angles on the sample.
 """
@@ -22,9 +22,9 @@ import pytest
 import torch
 
 from rtcosmik.config_loader import DefaultSettings, settings
-from rtcosmik.nlf.nlf import NLFEstimator, extract_views
+from rtcosmik.front_end.nlf.estimator import NLFEstimator, extract_views
 
-REPO_ROOT = Path(__file__).resolve().parents[3]
+REPO_ROOT = Path(__file__).resolve().parents[4]
 SAMPLE = REPO_ROOT / "data" / "comfi_sample"
 FIXTURE = REPO_ROOT / "data" / "fixtures" / "sample_2112_RobotWelding"
 CAMERAS = (0, 2, 4, 6)
@@ -174,7 +174,7 @@ def _sample(frames):
 
 
 def test_the_crops_through_torchscripts_crop_network_give_torchscripts_landmarks(gpu, monkeypatch):
-    from rtcosmik.nlf import crops
+    from rtcosmik.front_end.nlf import crops
     # The release computes its sampling coordinates with matrix products, which
     # TF32 rounds (the estimator turns it on: nlf.set_inference_precision);
     # crops.py computes them in float32 regardless. Measured with TF32 on: 1.8 mm

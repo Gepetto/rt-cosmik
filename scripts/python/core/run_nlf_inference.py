@@ -13,7 +13,7 @@ from pathlib import Path
 import cv2
 import numpy as np
 import torch
-from rtcosmik.nlf.nlf import NLFEstimator, DisplayConsumerNLF
+from rtcosmik.front_end.nlf.estimator import NLFEstimator, DisplayConsumerNLF
 from rtcosmik.config_loader import settings
 from rtcosmik.camera.cam_utils import (
     load_camera_parameters, select_live_cameras)

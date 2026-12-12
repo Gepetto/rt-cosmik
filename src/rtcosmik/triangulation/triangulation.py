@@ -349,7 +349,7 @@ def reconstruct_3d(views, projections, weighting="invvar", power=2.0):
     number of cameras, one included.
 
     Args:
-        views: a :class:`~rtcosmik.nlf.nlf.Views` for this frame.
+        views: a :class:`~rtcosmik.front_end.nlf.estimator.Views` for this frame.
         projections: per-camera 3x4 ``[R | T]`` mapping reference frame to camera.
         weighting: the fusion rule, one of :data:`FUSION_RULES`. "invvar", the
             default, weights each view's landmark by ``1 / sigma**power``;

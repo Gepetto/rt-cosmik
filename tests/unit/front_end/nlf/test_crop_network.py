@@ -1,4 +1,4 @@
-"""NLF's crop network as a TensorRT engine (rtcosmik.nlf.crop_network).
+"""NLF's crop network as a TensorRT engine (rtcosmik.front_end.nlf.crop_network).
 
 On the CPU: the sidecar refuses an engine that is not the one it describes, or
 that was built for other vertices, other NLF weights, another TensorRT or another
@@ -9,7 +9,7 @@ and the sample).
 On the GPU, opt-in because building the engine takes minutes: the engine against
 TorchScript on the same crops.
 
-    RTCOSMIK_GPU_TESTS=1 python3 -m pytest tests/unit/nlf/test_crop_network.py
+    RTCOSMIK_GPU_TESTS=1 python3 -m pytest tests/unit/front_end/nlf/test_crop_network.py
 """
 import json
 from pathlib import Path
@@ -19,10 +19,10 @@ import pytest
 import torch
 
 from rtcosmik.config_loader import settings
-from rtcosmik.nlf import crop_network
-from rtcosmik.nlf.crop_network import inv3x3
+from rtcosmik.front_end.nlf import crop_network
+from rtcosmik.front_end.nlf.crop_network import inv3x3
 
-REPO_ROOT = Path(__file__).resolve().parents[3]
+REPO_ROOT = Path(__file__).resolve().parents[4]
 SAMPLE = REPO_ROOT / "data" / "comfi_sample"
 FIXTURE = REPO_ROOT / "data" / "fixtures" / "sample_2112_RobotWelding" / "frontend.npz"
 CAMERAS = (0, 2, 4, 6)

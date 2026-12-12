@@ -15,7 +15,7 @@ None for a camera that saw the person, when its pixels are not known: nothing
 downstream reads them. ``uncertainties`` is a (C, J) array, NaN where a view
 reported none, or None. ``valid_cam_ids`` lists the cameras that saw the
 person. ``held`` lists those of them whose detection box was held from an
-earlier frame (see :meth:`rtcosmik.nlf.nlf.NLFEstimator.estimate_from_frames`);
+earlier frame (see :meth:`rtcosmik.front_end.nlf.estimator.NLFEstimator.estimate_from_frames`);
 it defaults to none.
 """
 

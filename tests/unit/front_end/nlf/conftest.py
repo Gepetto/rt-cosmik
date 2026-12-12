@@ -20,7 +20,7 @@ def nlf_engine(gpu, tmp_path_factory):
     """An engine for ``settings.nlf_indices``, built once per session in a
     temporary directory; skips without RTCOSMIK_GPU_TESTS=1 or the weights."""
     from rtcosmik.config_loader import settings
-    from rtcosmik.nlf.crop_network import export_engine
+    from rtcosmik.front_end.nlf.crop_network import export_engine
     missing = [p for p in (settings.nlf_path, settings.cano_path) if not Path(p).exists()]
     if missing:
         pytest.skip(f"needs {', '.join(missing)}")

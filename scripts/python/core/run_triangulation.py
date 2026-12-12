@@ -14,7 +14,7 @@ import meshcat.geometry as g
 
 import numpy as np
 import torch
-from rtcosmik.nlf.nlf import NLFEstimator, DisplayConsumerNLF, extract_views
+from rtcosmik.front_end.nlf.estimator import NLFEstimator, DisplayConsumerNLF, extract_views
 from rtcosmik.config_loader import settings
 from rtcosmik.camera.cam_utils import (
     anchor_first, load_camera_parameters, load_world_transformation, select_live_cameras)

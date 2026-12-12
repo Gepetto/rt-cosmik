@@ -30,15 +30,16 @@ LOGGER = logging.getLogger(__name__)
 from rtcosmik.front_end.views import Views  # noqa: E402,F401
 
 from rtcosmik.model_weights import TILED_CAMERAS, estimator_arguments
-from rtcosmik.nlf import crops, tiling
+from rtcosmik.front_end import tiling
+from rtcosmik.front_end.nlf import crops
 from rtcosmik.utils.mp_utils import StopRequest
 
 #: How NLF runs (``settings.nlf_backend``): the released TorchScript model, or its
-#: crop network as a TensorRT engine (:mod:`rtcosmik.nlf.crop_network`).
+#: crop network as a TensorRT engine (:mod:`rtcosmik.front_end.nlf.crop_network`).
 BACKENDS = ("torchscript", "tensorrt")
 
 #: How the detector sees the views (``settings.detection_mode``): one image per
-#: view, or all of them tiled into one image (:mod:`rtcosmik.nlf.tiling`).
+#: view, or all of them tiled into one image (:mod:`rtcosmik.front_end.tiling`).
 DETECTION_MODES = ("per_view", "tiled")
 
 #: When the detector runs (``settings.detection_trigger``): on every frame, or
@@ -173,7 +174,7 @@ class NLFEstimator:
 
     NLF runs as the released TorchScript model, or with ``backend="tensorrt"``
     as a TensorRT engine of its crop network: each view's box is then cropped
-    on the GPU (:mod:`rtcosmik.nlf.crops`), all the crops go through the engine
+    on the GPU (:mod:`rtcosmik.front_end.nlf.crops`), all the crops go through the engine
     in one pass, and the landmarks are turned back into each camera's frame.
     The TorchScript model is then not loaded.
 
@@ -236,7 +237,7 @@ class NLFEstimator:
         FileNotFoundError: the TensorRT backend without an engine file.
         RuntimeError: no CUDA; or an engine built for other landmarks, other
             NLF weights, another TensorRT or another GPU
-            (:class:`~rtcosmik.nlf.crop_network.CropEngine`).
+            (:class:`~rtcosmik.front_end.nlf.crop_network.CropEngine`).
     """
 
     def __init__(
@@ -341,7 +342,7 @@ class NLFEstimator:
         if backend not in BACKENDS:
             raise ValueError(f"nlf_backend is {backend!r}; expected one of {BACKENDS}")
         if backend == "tensorrt":
-            from rtcosmik.nlf.crop_network import MAX_CROPS
+            from rtcosmik.front_end.nlf.crop_network import MAX_CROPS
             if engine_path is None or not Path(engine_path).is_file():
                 raise FileNotFoundError(f"no NLF engine at {engine_path}; build it with "
                                         "scripts/python/core/export_nlf_engine.py")
@@ -355,7 +356,7 @@ class NLFEstimator:
         another model loads its own, with :meth:`landmarks` and
         :meth:`_surface_out` to match."""
         if backend == "tensorrt":
-            from rtcosmik.nlf.crop_network import CropEngine
+            from rtcosmik.front_end.nlf.crop_network import CropEngine
             self.logger.info(f"[INFO] Loading NLF engine at {engine_path}")
             self.engine = CropEngine(engine_path, nlf_path, self.indices, self.device)
         else:

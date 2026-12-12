@@ -1,5 +1,5 @@
 """How the detector sees the views (``settings.detection_mode``): one image per view,
-or all of them tiled into one image (rtcosmik.nlf.tiling).
+or all of them tiled into one image (rtcosmik.front_end.tiling).
 
 Which engine each mode loads, which camera counts are detected tiled, and, with a
 stub detector, that the boxes found in the tiled image reach each view's tracking
@@ -16,8 +16,8 @@ import pytest
 import torch
 
 from rtcosmik import model_weights
-from rtcosmik.nlf import tiling
-from rtcosmik.nlf.nlf import NLFEstimator
+from rtcosmik.front_end import tiling
+from rtcosmik.front_end.nlf.estimator import NLFEstimator
 
 W, H = 1280, 720
 K = np.array([[1000.0, 0.0, 640.0], [0.0, 1000.0, 360.0], [0.0, 0.0, 1.0]])
@@ -182,7 +182,7 @@ def test_tiled_and_per_view_detection_find_the_same_person_on_the_sample(gpu):
     from ultralytics import YOLO
     from rtcosmik.camera.cam_utils import load_camera_parameters
     from rtcosmik.config_loader import settings
-    sample = Path(__file__).resolve().parents[3] / "data" / "comfi_sample"
+    sample = Path(__file__).resolve().parents[4] / "data" / "comfi_sample"
     chosen = copy.copy(settings)
     chosen.detection_mode = "tiled"
     tiled_engine = model_weights.tiled_engine_path(settings.yolo_path, settings.yolo_tiled_imgsz)

@@ -10,12 +10,12 @@ import multiprocessing as mp
 
 import pytest
 
-import rtcosmik.nlf.nlf as nlf
+import rtcosmik.front_end.nlf.estimator as nlf
 
 
 def _flags_after_setting_precision(queue):
     import torch
-    from rtcosmik.nlf.nlf import set_inference_precision
+    from rtcosmik.front_end.nlf.estimator import set_inference_precision
     set_inference_precision()
     queue.put((torch.backends.cuda.matmul.allow_tf32,
                torch.backends.cudnn.allow_tf32,

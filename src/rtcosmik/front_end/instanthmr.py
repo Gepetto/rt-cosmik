@@ -3,7 +3,7 @@
 ``settings.pose_estimator = "instanthmr"`` replaces NLF by InstantHMR
 (github.com/Naturalpad-studio/InstantHMR, vendored in
 :mod:`rtcosmik.front_end.third_party.instanthmr`). Everything around the
-landmarks is :class:`~rtcosmik.nlf.nlf.NLFEstimator`'s, inherited: the
+landmarks is :class:`~rtcosmik.front_end.nlf.estimator.NLFEstimator`'s, inherited: the
 detection (per view or tiled), the detector only when a view loses the person,
 boxes held for a few frames, crops widened over a partly hidden person. The
 landmarks are those of :mod:`rtcosmik.front_end.mhr` on InstantHMR's MHR mesh,
@@ -39,7 +39,7 @@ import torch.nn.functional as F
 
 from rtcosmik.front_end.mhr import MHRLandmarks
 from rtcosmik.front_end.third_party.instanthmr import JOINT_NAMES, InstantHMR, providers_for
-from rtcosmik.nlf.nlf import NLFEstimator
+from rtcosmik.front_end.nlf.estimator import NLFEstimator
 
 FETCH = "scripts/bash/fetch_instanthmr.sh"
 
@@ -53,13 +53,13 @@ def instanthmr_files(directory, model):
 
 
 class InstantHMREstimator(NLFEstimator):
-    """:class:`~rtcosmik.nlf.nlf.NLFEstimator` with InstantHMR's landmarks.
+    """:class:`~rtcosmik.front_end.nlf.estimator.NLFEstimator` with InstantHMR's landmarks.
 
     Args:
         instanthmr_dir: the folder of the files (see the module).
         instanthmr_model: ``"medium-commercial"`` or ``"medium"``.
         marker_names: the landmarks' names, in the order of ``indices``.
-        **arguments: :class:`~rtcosmik.nlf.nlf.NLFEstimator`'s; its NLF ones
+        **arguments: :class:`~rtcosmik.front_end.nlf.estimator.NLFEstimator`'s; its NLF ones
             are not read.
 
     Raises:

@@ -2,7 +2,7 @@
 import pytest
 import torch
 
-from rtcosmik.nlf import tiling
+from rtcosmik.front_end import tiling
 
 VIEW = (720, 1280)
 

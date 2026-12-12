@@ -1,7 +1,7 @@
 # Vendored unmodified from github.com/isarandi/nlf (nlf/pt/backbones/efficientnet.py, commit 2904673).
 # MIT licence, see LICENSE.nlf beside this file; itself adapted from torchvision
 # (BSD-3-Clause, see LICENSE.torchvision beside this file).
-# Used only when exporting the crop network (rtcosmik.nlf.crop_network).
+# Used only when exporting the crop network (rtcosmik.front_end.nlf.crop_network).
 import collections
 import copy
 import math

@@ -20,7 +20,7 @@ import numpy as np
 import pytest
 import torch
 
-from rtcosmik.nlf.nlf import KEYPOINT_BOX, NLFEstimator
+from rtcosmik.front_end.nlf.estimator import KEYPOINT_BOX, NLFEstimator
 
 W, H = 1280, 720
 K = np.array([[1000.0, 0.0, 640.0], [0.0, 1000.0, 360.0], [0.0, 0.0, 1.0]])
@@ -310,7 +310,7 @@ class _TiledDetector(_Detector):
 
 
 def test_tiled_detection_follows_the_keypoints_between_detections_too():
-    from rtcosmik.nlf import tiling
+    from rtcosmik.front_end import tiling
     estimator = _estimator(motion=10.0)
     estimator.layout = tiling.layout(2, (H, W), (736, 1280))
     estimator._canvas = torch.zeros(1, 3, 736, 1280)
@@ -345,7 +345,7 @@ def test_detecting_when_lost_tracks_the_sample_like_detection_on_every_frame(gpu
     from rtcosmik.camera.cam_utils import load_camera_parameters
     from rtcosmik.config_loader import settings
     from rtcosmik.pipeline.frame_pipeline import Calibration, FramePipeline, NLFFrontEnd
-    root = Path(__file__).resolve().parents[3]
+    root = Path(__file__).resolve().parents[4]
     sample, fixture = root / "data" / "comfi_sample", root / "data" / "fixtures" / "sample_2112_RobotWelding"
     missing = [str(p) for p in (sample, fixture, settings.nlf_path) if not Path(p).exists()]
     if missing:

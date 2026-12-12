@@ -26,13 +26,13 @@ DISTRIBUTIONS = {"cv2": "opencv-python", "yaml": "PyYAML", "onnxruntime": "onnxr
 #: would replace the one Pinocchio was built with), or tied to the CUDA version.
 NOT_DECLARED = {"pinocchio", "casadi", "example_robot_data", "acados_template", "tensorrt",
                 "tensorrt_libs"}
-#: Imported only by the vendored NLF backbone, and shimmed by rtcosmik.nlf.crop_network.
+#: Imported only by the vendored NLF backbone, and shimmed by rtcosmik.front_end.nlf.crop_network.
 SHIMMED = {"florch", "simplepyutils"}
 #: What a checkout holds besides the sources once it has been used.
 LOCAL_FILES = ("weights/nlf/model.torchscript", "weights/yolo/detector.engine",
                "config/cam_params/cameras.yaml", "output/run/joint_angles.csv")
-LICENCES = ("rtcosmik/nlf/third_party/LICENSE.nlf", "rtcosmik/nlf/third_party/LICENSE.torchvision",
-            "rtcosmik/front_end/third_party/LICENSE.instanthmr")
+LICENCES = tuple(f"rtcosmik/front_end/third_party/LICENSE.{name}"
+                 for name in ("nlf", "torchvision", "instanthmr"))
 
 
 @pytest.fixture(scope="module")

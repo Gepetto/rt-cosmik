@@ -24,8 +24,7 @@ setup(
     packages=find_packages(where="src"),
     package_dir={"": "src"},
     # The licences of the vendored NLF backbone and InstantHMR inference.
-    package_data={"rtcosmik.nlf.third_party": ["LICENSE.*"],
-                  "rtcosmik.front_end.third_party": ["LICENSE.*"]},
+    package_data={"rtcosmik.front_end.third_party": ["LICENSE.*"]},
     # What pip can install safely. Pinocchio with CasADi support,
     # example-robot-data and acados are built from source, and a CasADi wheel
     # would replace the one Pinocchio was built with; TensorRT's wheel follows

@@ -10,7 +10,7 @@ from types import SimpleNamespace
 
 import torch
 
-from rtcosmik.nlf.nlf import NLFEstimator, extract_views
+from rtcosmik.front_end.nlf.estimator import NLFEstimator, extract_views
 
 W, H = 1280, 720
 PERSON = (100.0, 100.0, 200.0, 400.0, 0.9)     # x1, y1, x2, y2, confidence

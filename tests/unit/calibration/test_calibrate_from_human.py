@@ -22,7 +22,7 @@ from rtcosmik.calibration.human import FOOT_LANDMARKS  # noqa: E402
 from rtcosmik.calibration.walk import load_walk, save_walk  # noqa: E402
 from rtcosmik.camera import cam_utils  # noqa: E402
 from rtcosmik.config_loader import settings  # noqa: E402
-from rtcosmik.nlf import nlf  # noqa: E402
+from rtcosmik.front_end.nlf import estimator as nlf_estimator  # noqa: E402
 from rtcosmik.utils import VideoReader  # noqa: E402
 
 from .test_human import CAMERAS, body, circuit, errors  # noqa: E402
@@ -100,7 +100,7 @@ class FakeEstimator:
 def test_landmarks_are_each_views_in_metres_from_the_settings_front_end(monkeypatch):
     FakeSource.opened, FakeEstimator.built = [], []
     monkeypatch.setattr(VideoReader, "OfflineVideoSource", FakeSource)
-    monkeypatch.setattr(nlf, "NLFEstimator", FakeEstimator)
+    monkeypatch.setattr(nlf_estimator, "NLFEstimator", FakeEstimator)
     monkeypatch.setattr(model_weights, "detector_engine", lambda *_: "detector.engine")
     intrinsics = [K.astype(np.float32), (K + 1.0).astype(np.float32)]
 

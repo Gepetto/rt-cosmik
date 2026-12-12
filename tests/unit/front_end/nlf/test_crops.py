@@ -1,4 +1,4 @@
-"""NLF's perspective crop, restated for the TensorRT backend (rtcosmik.nlf.crops).
+"""NLF's perspective crop, restated for the TensorRT backend (rtcosmik.front_end.nlf.crops).
 
 Each box is seen by a virtual camera turned towards its centre, whose image the
 crop is; landmarks found in the crop go back to the view's camera frame.
@@ -7,7 +7,7 @@ import numpy as np
 import pytest
 import torch
 
-from rtcosmik.nlf import crops
+from rtcosmik.front_end.nlf import crops
 
 K = np.array([[[1000.0, 0.0, 640.0], [0.0, 1000.0, 360.0], [0.0, 0.0, 1.0]]])
 CENTRED = [[540.0, 160.0, 200.0, 400.0]]     # x, y, width, height: centred on (640, 360)

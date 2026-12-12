@@ -2,7 +2,7 @@
 
 What the released NLF model does around its crop network for one pass (no
 test-time augmentation, no lens distortion), restated so that the crops can go
-through the TensorRT engine (:mod:`rtcosmik.nlf.crop_network`): the crop camera of
+through the TensorRT engine (:mod:`rtcosmik.front_end.nlf.crop_network`): the crop camera of
 each box, the crop sampled from the image, and the landmarks back in the view's
 camera frame.
 

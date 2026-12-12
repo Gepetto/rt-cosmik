@@ -28,10 +28,10 @@ PAGES = [
      "or placing the cameras from a person walking.",
      ["calibration.checkerboard", "calibration.world_frame", "calibration.human",
       "calibration.walk", "calibration.files"]),
-    ("nlf.md", "Pose estimation",
+    ("front_end.md", "Pose estimation",
      "What every front end returns, landmarks another estimator computed beforehand, "
      "and the default front end: person detection and NLF's metric 3D landmarks, per view.",
-     ["front_end.views", "front_end.precomputed", "nlf.nlf", "front_end.instanthmr",
+     ["front_end.views", "front_end.precomputed", "front_end.nlf.estimator", "front_end.instanthmr",
       "front_end.mhr"]),
     ("triangulation.md", "Multi-view fusion",
      "Turning the landmarks of every view into one set of 3D points.",

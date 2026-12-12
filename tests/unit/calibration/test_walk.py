@@ -14,7 +14,7 @@ sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "../.
 
 from rtcosmik.calibration.walk import WalkCapture, load_walk  # noqa: E402
 from rtcosmik.config_loader import settings  # noqa: E402
-from rtcosmik.nlf.nlf import Views  # noqa: E402
+from rtcosmik.front_end.nlf.estimator import Views  # noqa: E402
 from rtcosmik.utils.mp_utils import create_camera_shared_ressources  # noqa: E402
 
 SHAPE = (4, 6, 3)

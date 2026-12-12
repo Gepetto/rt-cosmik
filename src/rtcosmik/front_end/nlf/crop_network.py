@@ -4,7 +4,7 @@ The released NLF model is TorchScript. Its crop network -- one 256 x 256 crop an
 the crop camera's intrinsics in, landmarks in millimetres in the crop camera's
 frame and their uncertainties out -- is restated here in plain PyTorch
 (:class:`NLFCrop`), on NLF's own EfficientNetV2 port (vendored in
-``third_party/``). It is exported to ONNX and built into one TensorRT fp16 engine
+``front_end/third_party/``). It is exported to ONNX and built into one TensorRT fp16 engine
 for exactly the vertices of ``settings.nlf_indices``
 (``scripts/python/core/export_nlf_engine.py``). Detection, cropping and the
 rotation back to each camera's frame stay outside it.
@@ -52,7 +52,7 @@ def _efficientnet(centered_stride):
     sys.modules.update(shims)
     try:
         spec = importlib.util.spec_from_file_location(
-            "nlf_efficientnet", Path(__file__).parent / "third_party" / "nlf_efficientnet.py")
+            "nlf_efficientnet", Path(__file__).parents[1] / "third_party" / "nlf_efficientnet.py")
         module = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(module)
     finally:

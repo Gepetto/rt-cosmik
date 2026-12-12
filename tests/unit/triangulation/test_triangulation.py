@@ -126,7 +126,7 @@ def test_triangulate_points_torch_native_matches_numpy_when_available():
 # weighted median, and with inverse variance as the default (ADR-0004).
 
 def _two_views():
-    from rtcosmik.nlf.nlf import Views
+    from rtcosmik.front_end.nlf.estimator import Views
     identity = np.hstack([np.eye(3), np.zeros((3, 1))])
     poses = [np.array([[0.0, 0.0, 2.0]]), np.array([[0.3, 0.0, 2.0]])]
     sigma = np.array([[1.0], [3.0]])
@@ -169,7 +169,7 @@ def test_settings_fuse_by_inverse_variance():
 def _four_views(x_offsets, sigma=None):
     """One landmark at (0.2, -0.1, 2.5) m in the reference frame; view i reads it
     ``x_offsets[i]`` metres off along x. Views 1-3 are rotated and translated."""
-    from rtcosmik.nlf.nlf import Views
+    from rtcosmik.front_end.nlf.estimator import Views
     truth = np.array([0.2, -0.1, 2.5])
     quarter = np.array([[0.0, -1.0, 0.0], [1.0, 0.0, 0.0], [0.0, 0.0, 1.0]])
     rotations = [np.eye(3), quarter, quarter @ quarter, quarter.T]
@@ -210,7 +210,7 @@ def test_median_ignores_missing_views():
 
 def _views_losing(landmark, in_views):
     """Three landmarks seen by two views; ``landmark`` is NaN in the views listed."""
-    from rtcosmik.nlf.nlf import Views
+    from rtcosmik.front_end.nlf.estimator import Views
     identity = np.hstack([np.eye(3), np.zeros((3, 1))])
     pose = np.array([[0.0, 0.0, 2.0], [0.1, 0.2, 2.1], [0.3, -0.1, 1.9]])
     poses = [pose.copy(), pose + 0.02]
@@ -239,7 +239,7 @@ def test_a_landmark_one_view_lost_comes_from_the_others(rule):
 
 def _fusion_error_mm(rule, noise_sd, reported_sd, frames=4000, landmarks=5):
     """RMS error per axis (mm) of a rule on Gaussian views of known noise."""
-    from rtcosmik.nlf.nlf import Views
+    from rtcosmik.front_end.nlf.estimator import Views
     from rtcosmik.triangulation.triangulation import reconstruct_3d
     rng = np.random.default_rng(10)
     identity = np.hstack([np.eye(3), np.zeros((3, 1))])

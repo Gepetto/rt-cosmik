@@ -106,7 +106,7 @@ def test_the_landmarks_on_the_mesh_sit_on_its_own_keypoints(hmr, view):
 
 def test_the_setting_chooses_the_estimator_and_its_arguments(monkeypatch):
     import rtcosmik.model_weights as model_weights
-    from rtcosmik.nlf.nlf import NLFEstimator
+    from rtcosmik.front_end.nlf.estimator import NLFEstimator
     monkeypatch.setattr(model_weights, "tiled_detector_engine", lambda base, imgsz: "detector")
     chosen = copy.copy(settings)
     assert model_weights.estimator_class(chosen) is NLFEstimator
@@ -134,7 +134,7 @@ def test_the_estimator_on_the_sample_keeps_the_contract_near_nlf(gpu):
     import rtcosmik.model_weights as model_weights
     from rtcosmik.camera.cam_utils import load_camera_parameters
     from rtcosmik.human_model.collision_body import surface_points
-    from rtcosmik.nlf.nlf import extract_views
+    from rtcosmik.front_end.nlf.estimator import extract_views
     chosen = copy.copy(settings)
     chosen.pose_estimator = "instanthmr"
     try:

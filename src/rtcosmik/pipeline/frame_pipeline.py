@@ -184,7 +184,7 @@ class NLFFrontEnd:
     def __init__(self, settings, calibration, image_size=None, surface=False):
         # Imported here so FramePipeline itself loads without the GPU stack.
         from rtcosmik.model_weights import estimator_arguments, estimator_class
-        from rtcosmik.nlf.nlf import extract_views
+        from rtcosmik.front_end.nlf.estimator import extract_views
         self._extract_views = extract_views
         self._num_cameras = calibration.num_cameras
         if settings.pose_estimator != "nlf" and settings.fusion == "invvar":

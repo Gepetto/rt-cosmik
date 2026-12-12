@@ -210,5 +210,5 @@ def estimator_class(settings):
     if settings.pose_estimator == "instanthmr":
         from rtcosmik.front_end.instanthmr import InstantHMREstimator
         return InstantHMREstimator
-    from rtcosmik.nlf.nlf import NLFEstimator
+    from rtcosmik.front_end.nlf.estimator import NLFEstimator
     return NLFEstimator

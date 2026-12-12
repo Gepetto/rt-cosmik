@@ -98,7 +98,7 @@ class WalkCapture(Process):
     def _front_end(self):
         """The front end of the settings, built as for a recorded walk."""
         from rtcosmik.model_weights import estimator_arguments
-        from rtcosmik.nlf.nlf import NLFEstimator, extract_views
+        from rtcosmik.front_end.nlf.estimator import NLFEstimator, extract_views
 
         count = len(self.intrinsics)
         estimator = NLFEstimator(**estimator_arguments(self.settings, count),

@@ -22,7 +22,7 @@ import argparse
 import time
 
 from rtcosmik.config_loader import settings
-from rtcosmik.nlf.crop_network import CropEngine, checked_meta, engine_meta, export_engine
+from rtcosmik.front_end.nlf.crop_network import CropEngine, checked_meta, engine_meta, export_engine
 
 
 def main():

@@ -3,7 +3,7 @@
 
 Runs the current detector + NLF front end exactly as the offline path of
 ``run_pipeline.py`` does (same settings, same calibration, same video source),
-and stores what :func:`rtcosmik.nlf.nlf.extract_views` returns for every frame.
+and stores what :func:`rtcosmik.front_end.nlf.estimator.extract_views` returns for every frame.
 Everything downstream of the front end (fusion, world transform, filter, IK) can
 then be replayed on the CPU from this file, with no GPU and no model weights;
 see ``tests/characterization``.
@@ -38,7 +38,7 @@ import numpy as np
 import torch
 
 from rtcosmik.config_loader import settings
-from rtcosmik.nlf.nlf import NLFEstimator, extract_views
+from rtcosmik.front_end.nlf.estimator import NLFEstimator, extract_views
 from rtcosmik.camera.cam_utils import load_camera_parameters, load_world_transformation
 from rtcosmik.utils.VideoReader import OfflineVideoSource
 from rtcosmik.utils.dataset import add_trial_arguments, load_subject, resolve_trial
@@ -79,7 +79,7 @@ def _versions():
 
 
 class FrontendRecorder:
-    """Accumulates one :class:`~rtcosmik.nlf.nlf.Views` per frame into dense arrays.
+    """Accumulates one :class:`~rtcosmik.front_end.nlf.estimator.Views` per frame into dense arrays.
 
     A view that saw nobody, or a field NLF did not report, is kept as a "present"
     flag set to False, so the exact ``Views`` (None entries included) can be
@@ -148,7 +148,7 @@ class FrontendRecorder:
 
 def main(args):
     # The front end's numerics depend on the inference precision, which
-    # NLFEstimator sets itself (rtcosmik.nlf.nlf.set_inference_precision).
+    # NLFEstimator sets itself (rtcosmik.front_end.nlf.estimator.set_inference_precision).
     W, H = settings.width, settings.height
     cam_params_path, video_paths, subject_path, _ = resolve_trial(args)
     camera_ids = list(args.cameras)

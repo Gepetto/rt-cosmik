@@ -137,15 +137,15 @@ def test_the_contract_check_names_a_breach(tmp_path, breach, message):
 
 
 def test_replaying_landmarks_needs_neither_the_gpu_stack_nor_nlf():
-    # Views moved out of rtcosmik.nlf.nlf, which imports torch, ultralytics and meshcat.
+    # Views moved out of rtcosmik.front_end.nlf.estimator, which imports torch, ultralytics and meshcat.
     code = ("import sys, json; import rtcosmik.front_end.precomputed; "
             "print(json.dumps(sorted(m for m in ('torch', 'ultralytics', 'meshcat', "
-            "'rtcosmik.nlf.nlf') if m in sys.modules)))")
+            "'rtcosmik.front_end.nlf.estimator') if m in sys.modules)))")
     out = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True,
                          env={**os.environ, "PYTHONPATH": SRC}, check=True)
     assert json.loads(out.stdout.strip().splitlines()[-1]) == []
 
 
 def test_nlf_still_exports_views():
-    nlf = pytest.importorskip("rtcosmik.nlf.nlf")
+    nlf = pytest.importorskip("rtcosmik.front_end.nlf.estimator")
     assert nlf.Views is Views

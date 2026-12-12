@@ -14,7 +14,7 @@ import pytest
 from replay import fixture_dir, load_views
 from test_pipeline_characterization import Q_ATOL
 
-from rtcosmik.nlf.nlf import Views
+from rtcosmik.front_end.nlf.estimator import Views
 from rtcosmik.pipeline.frame_pipeline import (
     Calibration, FramePipeline, FrameStatus)
 
@@ -514,7 +514,7 @@ def test_the_configured_fusion_rule_is_used(stub_solver):
 
 def test_default_front_end_uses_the_given_image_size(monkeypatch):
     """PipelineProcess sizes NLF from its frame shape, not from the settings."""
-    import rtcosmik.nlf.nlf as nlf
+    import rtcosmik.front_end.nlf.estimator as nlf
     from rtcosmik.config_loader import settings
     from rtcosmik.pipeline.frame_pipeline import NLFFrontEnd
     built = {}
@@ -528,7 +528,7 @@ def test_default_front_end_uses_the_given_image_size(monkeypatch):
 
 
 def test_the_default_front_end_passes_the_held_views_on(monkeypatch):
-    import rtcosmik.nlf.nlf as nlf
+    import rtcosmik.front_end.nlf.estimator as nlf
     from rtcosmik.config_loader import settings
     from rtcosmik.pipeline.frame_pipeline import NLFFrontEnd
 
