@@ -1,8 +1,9 @@
 """calibrate_from_human.py: the landmarks it reads from a recording, and what it writes.
 
 The pose estimator and the video decoder are replaced by fakes, so no GPU, model
-or video is needed. The walk is test_human's: a body walking a circuit among
-four cameras of known extrinsics.
+or video is needed; so is the live capture, whose process test_walk covers. The
+walk is test_human's: a body walking a circuit among four cameras of known
+extrinsics.
 """
 import importlib.util
 import os
@@ -18,6 +19,7 @@ sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "../.
 from rtcosmik import model_weights  # noqa: E402
 from rtcosmik.calibration import files  # noqa: E402
 from rtcosmik.calibration.human import FOOT_LANDMARKS  # noqa: E402
+from rtcosmik.calibration.walk import load_walk, save_walk  # noqa: E402
 from rtcosmik.camera import cam_utils  # noqa: E402
 from rtcosmik.config_loader import settings  # noqa: E402
 from rtcosmik.nlf import nlf  # noqa: E402
@@ -149,18 +151,21 @@ def rig(tmp_path):
     return str(root), str(videos)
 
 
+def saved_walk(rig):
+    """Where the tests have the script save the landmarks it reads."""
+    return os.path.join(os.path.dirname(rig[1]), "walk.npz")
+
+
 def run_on(rig, poses3d, cameras=CAMERA_IDS):
     root, videos = rig
     module = load_script()
     module.landmarks = lambda *_: poses3d
-    run_main(module, "--videos", videos, "--cam-params", root,
-             "--cameras", *[str(c) for c in cameras])
+    run_main(module, "--videos", videos, "--cam-params", root, "--save-landmarks",
+             saved_walk(rig), "--cameras", *[str(c) for c in cameras])
 
 
-def test_a_walk_places_the_cameras_and_the_floor(rig):
-    root, _ = rig
-    run_on(rig, walk_in_cameras(circuit()))
-
+def assert_placed(root):
+    """The cameras and the floor of test_human's rig, as the walk gives them exactly."""
     rotations, translations = cam_utils.load_camera_parameters(root, CAMERA_IDS)[3:]
     rotation_errors, translation_errors = errors(
         [(R, np.ravel(T)) for R, T in zip(rotations, translations)])
@@ -171,10 +176,53 @@ def test_a_walk_places_the_cameras_and_the_floor(rig):
     assert position == pytest.approx([0.0, 0.0, 1.4], abs=1e-6)
 
 
+def test_a_walk_places_the_cameras_and_the_floor(rig):
+    run_on(rig, walk_in_cameras(circuit()))
+    assert_placed(rig[0])
+
+
+def test_the_landmarks_read_are_saved_to_solve_again_without_the_gpu(rig, tmp_path):
+    walk = walk_in_cameras(circuit())
+    run_on(rig, walk)
+    poses3d, stamps = load_walk(saved_walk(rig))
+    assert np.array_equal(poses3d, walk) and np.isnan(stamps).all()   # a file has no clock
+
+    again = tmp_path / "again"
+    for camera_id in CAMERA_IDS:
+        files.save_intrinsics(K, np.zeros((1, 5)), 0.2, camera_id, str(again))
+    module = load_script()
+    module.landmarks = None   # never called
+    run_main(module, "--from-landmarks", saved_walk(rig), "--cam-params", str(again),
+             "--cameras", *[str(c) for c in CAMERA_IDS])
+    assert_placed(str(again))
+
+
+@pytest.mark.parametrize("replay", [False, True], ids=["devices", "replay"])
+def test_without_videos_the_walk_is_captured_live_then_solved(rig, replay):
+    root, videos = rig
+    captured = {}
+
+    def capture_live(cameras, cam_params, intrinsics, replay_dir, path):
+        captured.update(cameras=cameras, replay=replay_dir, intrinsics=intrinsics)
+        walk = walk_in_cameras(circuit())
+        save_walk(path, walk, np.full(walk.shape[:2], 1.8e9))
+
+    module = load_script()
+    module.capture_live = capture_live
+    run_main(module, "--cam-params", root, "--save-landmarks", saved_walk(rig),
+             *(["--replay", videos] if replay else []),
+             "--cameras", *[str(c) for c in CAMERA_IDS])
+
+    assert captured["cameras"] == CAMERA_IDS
+    assert captured["replay"] == (Path(videos) if replay else None)
+    assert np.allclose(captured["intrinsics"][1], K)
+    assert_placed(root)
+
+
 def test_a_person_who_stays_in_place_is_refused_and_nothing_written(rig):
     root, _ = rig
     standing = walk_in_cameras(np.zeros((240, 2)))
-    with pytest.raises(SystemExit, match="cannot calibrate on this recording"):
+    with pytest.raises(SystemExit, match="cannot calibrate on this walk"):
         run_on(rig, standing)
     assert not os.path.exists(os.path.join(root, "extrinsics"))
 
@@ -190,3 +238,13 @@ def test_a_missing_video_is_refused_by_name(rig):
     with pytest.raises(SystemExit, match="camera_4.mp4"):
         run_on(rig, walk_in_cameras(circuit()))
     assert not os.path.exists(os.path.join(root, "extrinsics"))
+
+
+def test_a_missing_replay_is_refused_by_name_before_any_camera_opens(rig):
+    root, videos = rig
+    os.remove(os.path.join(videos, "camera_6.mp4"))
+    module = load_script()
+    module.capture_live = None   # never called
+    with pytest.raises(SystemExit, match="camera_6.mp4"):
+        run_main(module, "--cam-params", root, "--replay", videos,
+                 "--cameras", *[str(c) for c in CAMERA_IDS])

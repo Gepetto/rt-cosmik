@@ -1,7 +1,9 @@
 #!/usr/bin/env python3
 """Calibrate the cameras with a checkerboard: intrinsics, then each adjacent pair.
 
-A single camera, enough for joint angles, gets its intrinsics only.
+A single camera, enough for joint angles, gets its intrinsics only, and so do
+cameras that never see the board together with --no-pairs: facing cameras, for
+instance, which calibrate_from_human.py then places.
 
     python3 scripts/python/calibration/calibrate_cameras.py --cameras 0 2 4 6
     python3 scripts/python/calibration/calibrate_cameras.py --cameras 0 2 --from-images --no-show
@@ -103,6 +105,9 @@ def main():
                         help="skip capture and calibrate from the images on disk")
     parser.add_argument("--no-show", action="store_true",
                         help="do not open detection windows; needed without a display")
+    parser.add_argument("--no-pairs", action="store_true",
+                        help="intrinsics only: the cameras are placed by "
+                             "calibrate_from_human.py instead")
     parser.add_argument("--labels", nargs="+", default=None, metavar="ID=NAME",
                         help="names for the cameras, e.g. 0=front_left 2=front_right")
     args = parser.parse_args()
@@ -123,8 +128,12 @@ def main():
         print(f"  camera_{camera_id}: reprojection {float(reproj):.4f} px -> "
               f"{os.path.relpath(path, root)}")
 
-    print("\nStereo pairs" if len(cameras) > 1 else "\nNo stereo pair: a single camera")
-    for cam_a, cam_b in zip(cameras[:-1], cameras[1:]):
+    pairs = [] if args.no_pairs else list(zip(cameras[:-1], cameras[1:]))
+    if pairs:
+        print("\nStereo pairs")
+    else:
+        print("\nNo stereo pair: " + ("--no-pairs" if len(cameras) > 1 else "a single camera"))
+    for cam_a, cam_b in pairs:
         pattern_a, pattern_b = images_glob(args.images, cam_a), images_glob(args.images, cam_b)
         shared, total = count_shared_checkerboard_views(pattern_a, pattern_b)
         if shared < MIN_SHARED_VIEWS:
@@ -149,7 +158,10 @@ def main():
               f"{info.get('model', 'unknown')} on port {info.get('bus_info', 'unknown')}")
 
     print(f"\nWritten under {root}")
-    print("Set the world frame next: scripts/python/calibration/set_world_frame.py")
+    if args.no_pairs and len(cameras) > 1:
+        print("Place the cameras next: scripts/python/calibration/calibrate_from_human.py")
+    else:
+        print("Set the world frame next: scripts/python/calibration/set_world_frame.py")
 
 
 if __name__ == "__main__":

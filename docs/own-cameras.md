@@ -67,22 +67,32 @@ other windows.
 ### Without a checkerboard: from a person walking
 
 When a checkerboard cannot be shown to two cameras at once, for instance cameras
-that face each other across the workspace, the cameras can be placed from a
-recording of one person walking through the working area for about a minute:
+that face each other across the workspace, the cameras can be placed from one
+person walking through the working area for about a minute. Show the board to
+each camera in turn for its intrinsics, then calibrate from the walk:
 
 ```bash
-python3 scripts/python/calibration/calibrate_from_human.py \
-    --videos <recording> --cam-params <calibration> --cameras 0 2 4 6
+# checkerboard: each camera on its own
+python3 scripts/python/calibration/calibrate_cameras.py --cameras 0 2 4 6 --no-pairs
+# the person walks across the area; 'q' or Ctrl-C finishes
+python3 scripts/python/calibration/calibrate_from_human.py --cameras 0 2 4 6
 ```
 
-The recording holds one `camera_<id>.mp4` per camera, synchronized frame by
-frame, as a dataset's videos are. RT-COSMIK's own live recordings are not, so
-for now this places the cameras of a dataset, or of a rig whose cameras record
-in sync. It needs each camera's intrinsics in `--cam-params`, and replaces the
-camera pairs and the world frame there: z up from the floor, x along the first
-camera's viewing direction, origin on the floor under that camera. Run
-`set_world_frame.py` afterwards for another world frame. A recording in which
-the person does not walk across the area is refused.
+The terminal says every couple of seconds how far the person has walked, and
+when it is enough to calibrate; a walk that does not cross the area is refused.
+The walk's landmarks are saved to `output/calibration/walk.npz`
+(`--save-landmarks`), and `--from-landmarks` solves from them again, without
+the cameras or the GPU. The cameras and a world frame are written into
+`config/cam_params/` (`--cam-params`), replacing its camera pairs and world
+frame: z up from the floor, x along the first camera's viewing direction,
+origin on the floor under that camera. Run `set_world_frame.py` afterwards for
+another world frame.
+
+A recording synchronized frame by frame, as a dataset's videos are, can stand
+in for the live cameras: `--videos <dir>` reads its `camera_<id>.mp4` frame by
+frame, and `--replay <dir>` plays them through the live path, as when testing
+a rig (`q` or Ctrl-C finishes once they end). RT-COSMIK's own live recordings are not synchronized that way: calibrate
+from the live cameras rather than from them.
 
 This calibration is for joint angles. On COMFI, with the default settings, three
 participants were each calibrated from their circular walk, then two of their

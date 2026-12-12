@@ -121,6 +121,24 @@ def test_one_camera_gets_its_intrinsics_only(rig, tmp_path):
     assert mtxs[0][0, 0] == pytest.approx(600.0, rel=0.02)
 
 
+def test_cameras_that_never_share_the_board_get_their_intrinsics_without_pairs(rig, tmp_path):
+    # Cameras facing each other: the board is shown to one at a time. Their
+    # pairs come from calibrate_from_human.py instead.
+    images = write_shots(tmp_path / "images",
+                         hidden={(0, shot) for shot in range(5, 10)}
+                         | {(2, shot) for shot in range(5)})
+    root = str(tmp_path / "cam_params")
+
+    run_script("calibrate_cameras", "--cameras", "0", "2", "--no-pairs",
+               "--cam-params", root, "--images", images)
+
+    assert written(root) == ["cameras.yaml", "intrinsics/camera_0_intrinsics.yaml",
+                             "intrinsics/camera_2_intrinsics.yaml"]
+    for camera_id in (0, 2):
+        mtx, _ = cam_utils.load_cam_params(cam_utils.intrinsics_path(root, camera_id))
+        assert mtx[0, 0] == pytest.approx(600.0, rel=0.02)
+
+
 def test_a_pair_seen_together_too_rarely_is_refused(rig, tmp_path):
     # Camera 2 misses the board in half the shots: 5 shared, 6 needed.
     images = write_shots(tmp_path / "images", hidden={(2, shot) for shot in range(5)})

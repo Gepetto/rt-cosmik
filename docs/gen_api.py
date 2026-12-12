@@ -27,7 +27,7 @@ PAGES = [
      "Calibrating a rig with a checkerboard, setting the world frame with a wand, "
      "or placing the cameras from a person walking.",
      ["calibration.checkerboard", "calibration.world_frame", "calibration.human",
-      "calibration.files"]),
+      "calibration.walk", "calibration.files"]),
     ("nlf.md", "Pose estimation",
      "The default front end: person detection and NLF's metric 3D landmarks, per view.",
      ["nlf.nlf"]),
