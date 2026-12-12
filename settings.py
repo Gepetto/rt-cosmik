@@ -14,6 +14,16 @@ from rtcosmik.config_loader import DefaultSettings
 
 class Settings(DefaultSettings):
 
+    ### PRESET #################################################################
+    # Settings chosen together for a machine; a line you uncomment below still
+    # wins over the preset. Measured with four cameras at 40 fps on an RTX 4500
+    # Ada and on 36 COMFI trials (docs/throughput.md, "Presets"):
+    #   "standard": the defaults; 58 frame sets per second.
+    #   "budget": the fastest, for a GPU or CPU that cannot keep up:
+    #     detection_trigger = "when_lost" and N = 2; 124 frame sets per second,
+    #     the same joint angles, 15-25 % more jitter from frame to frame.
+    # preset = "standard"               # "standard" or "budget"
+
     ### EACH SESSION ###########################################################
     # The name of the live recording: it is saved in output/<no_trial>/, and the
     # next recording with the same name overwrites it. Offline runs save in
@@ -123,7 +133,7 @@ class Settings(DefaultSettings):
     # N = 10                            # frames the horizon fits at once
     # cost_weights = [1, 1e-3, 1e-5]    # landmarks, state, acceleration
     # fatrop only: "c" loads the solver run_ocp_codegen.py compiled into
-    # <checkout>/ocp/fatrop; "python" runs the CasADi function directly.
+    # <checkout>/ocp/fatrop/; "python" runs the CasADi function directly.
     # ik_code = "c"                     # "c" or "python"
     # Move a shoulder pinned on a joint limit to its other, equivalent angle
     # triple (docs/inverse-kinematics.md, "Shoulder branch").

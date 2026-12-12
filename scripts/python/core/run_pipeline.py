@@ -432,6 +432,7 @@ def main(args):
                 "num_cameras": NUM_CAMERAS,
                 "videos": [str(v) for v in paths],
                 "fps": settings.fs,
+                "preset": settings.preset,
                 "nlf_backend": settings.nlf_backend,
                 "detection_mode": detection_for(settings, NUM_CAMERAS),
                 "yolo_tiled_imgsz": (list(settings.yolo_tiled_imgsz)

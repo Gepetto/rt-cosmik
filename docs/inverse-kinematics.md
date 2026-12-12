@@ -181,8 +181,10 @@ python3 scripts/python/core/run_ocp_codegen.py --backend acados --profile realti
 python3 scripts/python/core/run_ocp_codegen.py --check         # up to date?
 ```
 
-Output goes to `ocp/<backend>/<profile>/`. Expect ~55 s per acados artefact and
-~4 min per fatrop one, which compiles a 26 MB C file.
+Output goes to `ocp/<backend>/<profile>/N<N>/`, one per horizon: by default the
+script generates both presets' (N = 10 and N = 2; `--preset` picks one). Expect
+~55 s per acados artefact and ~4 min per fatrop one, which compiles a 26 MB C
+file.
 
 The optimal control problem is parameterized by the subject's geometry (segment
 lengths and marker offsets), so **one generated solver serves every person**:

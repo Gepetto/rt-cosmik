@@ -422,7 +422,7 @@ class RT_SWIKA_FATROP:
         # budget silently reused an artefact built for a different one.
         if max_iter is not None:
             self._solver_options["max_iter"] = max_iter
-        self._export_dir = export_dir or ocp_model.backend_dir("fatrop")
+        self._export_dir = export_dir or ocp_model.backend_dir("fatrop", horizon=N)
 
         # Subject-dependent geometry becomes a solver input, so one generated
         # artefact serves every person. Defaults come from the model passed in,
@@ -794,7 +794,7 @@ class RT_SWIKA_ACADOS:
 
         if acados_source_dir:
             os.environ["ACADOS_SOURCE_DIR"] = str(acados_source_dir)
-        self._export_dir = export_dir or ocp_model.backend_dir("acados")
+        self._export_dir = export_dir or ocp_model.backend_dir("acados", horizon=N)
         os.makedirs(self._export_dir, exist_ok=True)
 
         # The generated identity must cover everything baked in. It previously

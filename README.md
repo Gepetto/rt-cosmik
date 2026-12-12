@@ -228,6 +228,7 @@ to process. The settings you are most likely to change:
 
 | Setting | Default | What it does |
 |---|---|---|
+| `preset` | `"standard"` | `"budget"` for a GPU or CPU that cannot keep up: twice the throughput, the same joint angles ([Throughput](docs/throughput.md#presets)). |
 | `cameras` | `(0, 2, 4, 6)` | The calibrated cameras to use. The first one is the reference. |
 | `human_height`, `human_weight`, `human_gender` | `1.80`, `70.0`, `'m'` | The person, for live runs. Offline runs read it from the dataset. |
 | `no_trial` | `"test"` | Name of the live recording: `output/<no_trial>/`. |

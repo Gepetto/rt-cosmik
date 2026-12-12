@@ -211,8 +211,10 @@ again does it).
 python3 scripts/python/core/run_ocp_codegen.py --backend acados --profile realtime
 ```
 
-Only needed for the default moving-horizon inverse kinematics. One generated
-solver serves every person; regenerate it after changing what it is built from.
+Only needed for the default moving-horizon inverse kinematics. It generates the
+solver of every preset (their horizons differ), so switching presets needs
+nothing more. One generated solver serves every person; regenerate it after
+changing what it is built from.
 See [inverse-kinematics.md](inverse-kinematics.md).
 
 ## Checking the installation

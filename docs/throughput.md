@@ -48,16 +48,34 @@ Against COMFI's motion capture:
   the detector. A partly hidden person is cropped whole with either trigger
   (see the [Overview](overview.md#1-landmarks-in-each-view)).
 
+## Presets
+
+`preset` in `settings.py` picks settings chosen together for a machine; a line
+of `settings.py` still wins over the preset.
+
+| Preset | What it sets | Turns/s | Joint angles | Markers |
+|---|---|---|---|---|
+| `"standard"` (the default) | the defaults | 58 | 10.70 deg | 56.3 mm |
+| `"budget"` | `detection_trigger = "when_lost"`, `N = 2` | 124 | 10.66 deg | 56.6 mm |
+
+Turns/s: the sample replayed live as above, both measured the same day. Joint
+angles and markers: mean error against COMFI's motion capture over 36 trials (6
+participants, 6 tasks). With `"budget"`, no trial's joint angles were worse by
+more than 0.22 deg. Its inverse kinematics fits 2 frames at a time instead of
+10: 0.8 ms per frame instead of 6, with 15 to 25 % more jitter from one frame
+to the next in the joint angles (6 trials). `scripts/python/core/run_ocp_codegen.py`
+generates the solver of both presets, so switching needs nothing more.
+
 ## Choosing
 
-- **A workstation GPU:** the defaults, which keep up with four 40 fps cameras
-  with room to spare.
-- **A GPU that does not keep up** (camera frames processed below 100 %):
-  `detection_trigger = "when_lost"`, which takes the detector off most frames.
+- **A workstation GPU:** the defaults (`"standard"`), which keep up with four
+  40 fps cameras with room to spare.
+- **A GPU or CPU that does not keep up** (camera frames processed below 100 %):
+  `preset = "budget"`.
 - **Without the NLF TensorRT engine** (more than 8 cameras, which the engine
   does not take, or no engine built for the GPU): `nlf_backend = "torchscript"`;
-  with four cameras, add `detection_trigger = "when_lost"` to keep up on a GPU
-  like the one above.
+  with four cameras, add `preset = "budget"` to keep up on a GPU like the one
+  above.
 - **Fewer cameras** mean less work per frame: each view is detected and cropped.
 
 The TensorRT engines are built for the GPU they run on, by

@@ -229,16 +229,24 @@ def artifact_root(settings=None):
     return os.path.join(base, "ocp")
 
 
-def backend_dir(backend, settings=None, profile=None):
-    """Artefact directory for one backend and speed/accuracy profile.
+def backend_dir(backend, settings=None, profile=None, horizon=None):
+    """Artefact directory for one backend, speed/accuracy profile and horizon.
 
-    The profile is part of the path because ``nlp_solver_type``, ``qp_solver``
-    and ``globalization`` are baked into the generated C -- switching profiles is
-    a different artefact, not a runtime option.
+    The profile and the horizon ``N`` are part of the path because both are
+    baked into the generated code (``nlp_solver_type``, ``qp_solver`` and
+    ``globalization``; the shooting nodes): each is a different artefact, not a
+    runtime option, and keeping them apart lets the presets' horizons coexist.
+
+    Raises:
+        ValueError: neither ``horizon`` nor ``settings`` gives the horizon.
     """
     if profile is None and settings is not None:
         profile = getattr(settings, "mhe_profile", "realtime")
-    return os.path.join(artifact_root(settings), backend, profile or "realtime")
+    if horizon is None and settings is not None:
+        horizon = getattr(settings, "N", None)
+    if horizon is None:
+        raise ValueError("backend_dir needs the horizon N: pass settings or horizon")
+    return os.path.join(artifact_root(settings), backend, profile or "realtime", f"N{int(horizon)}")
 
 
 def write_manifest(directory, description, backend, extra=None):

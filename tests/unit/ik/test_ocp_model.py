@@ -187,11 +187,19 @@ def test_artifact_root_is_absolute_and_overridable(monkeypatch):
     assert os.path.isabs(ocp_model.artifact_root(settings))
     monkeypatch.setenv("RTCOSMIK_OCP_DIR", "/tmp/some_ocp_dir")
     assert ocp_model.artifact_root(settings) == "/tmp/some_ocp_dir"
-    # The profile is part of the path: each is a separate generated artefact.
+    # The profile and the horizon are part of the path: each is a separate
+    # generated artefact, so the presets' horizons coexist.
     assert ocp_model.backend_dir("acados", settings, "realtime") == \
-        "/tmp/some_ocp_dir/acados/realtime"
+        f"/tmp/some_ocp_dir/acados/realtime/N{settings.N}"
     assert ocp_model.backend_dir("acados", settings, "accurate") == \
-        "/tmp/some_ocp_dir/acados/accurate"
+        f"/tmp/some_ocp_dir/acados/accurate/N{settings.N}"
+    assert ocp_model.backend_dir("acados", settings, "realtime", horizon=2) == \
+        "/tmp/some_ocp_dir/acados/realtime/N2"
+
+
+def test_artifact_dir_needs_the_horizon():
+    with pytest.raises(ValueError, match="horizon"):
+        ocp_model.backend_dir("acados")
 
 
 def test_profiles_are_defined_for_both_backends():

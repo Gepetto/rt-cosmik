@@ -22,6 +22,18 @@ from typing import Optional
 
 LOGGER = logging.getLogger(__name__)
 
+#: The presets: settings chosen together by ``preset``, over the defaults; a line
+#: of settings.py still wins over its preset. "budget" is the fastest
+#: configuration: on the sample replayed live (4 cameras at 40 fps, RTX 4500 Ada)
+#: 124 frame sets per second against the defaults' 58, and on 36 COMFI trials the
+#: same joint angles (-0.05 deg on average, no trial worse by more than 0.22 deg)
+#: and markers (+0.3 mm), with 15-25 % more frame-to-frame jitter
+#: (.scratch/release-next/issues/51-presets.md).
+PRESETS = {
+    "standard": {},
+    "budget": {"detection_trigger": "when_lost", "N": 2},
+}
+
 #: Settings that take one of a fixed set of values; any other value is refused
 #: when the settings load. Fusion follows triangulation.FUSION_RULES, the backend
 #: and profile ik.ocp_model.SOLVER_PROFILES (tests/unit/test_config_loader.py
@@ -39,6 +51,7 @@ CHOICES = {
     "nlf_backend": ("torchscript", "tensorrt"),
     "detection_mode": ("per_view", "tiled"),
     "detection_trigger": ("every_frame", "when_lost"),
+    "preset": tuple(PRESETS),
 }
 
 #: The model's articulated joints, the names ``locked_joints`` may use, in the
@@ -149,8 +162,12 @@ class DefaultSettings:
     every other setting keeps its default. The settings computed from others
     (``None`` below) follow the lines they are computed from, unless a line
     sets them too. docs/configuration.md describes each setting.
+
+    ``preset`` names a set of settings chosen together (:data:`PRESETS`): they
+    replace the defaults, and the lines of settings.py replace them in turn.
     """
 
+    preset: str = "standard"
     cosmik_path: str = field(init=False, default=None)  # computed: the checkout, root of the paths
     device: str = field(init=False, default=None)  # computed: "cuda:0" with a GPU, else "cpu"
 
@@ -282,11 +299,17 @@ class DefaultSettings:
         # The lines of settings.py: a dataclass would keep the default of a line
         # written without a type, or in a subclass that is not a dataclass.
         names = {f.name for f in fields(DefaultSettings)}
+        lines = {}
         for cls in reversed(type(self).__mro__):
             if cls is not DefaultSettings and issubclass(cls, DefaultSettings):
-                for name, value in vars(cls).items():
-                    if name in names:
-                        setattr(self, name, _value(value))
+                lines.update((name, value) for name, value in vars(cls).items() if name in names)
+        # The preset over the defaults, then the lines over the preset. An
+        # unknown preset changes nothing here; the checks refuse it.
+        preset = _value(lines["preset"]) if "preset" in lines else self.preset
+        for name, value in PRESETS.get(preset, {}).items():
+            setattr(self, name, copy.deepcopy(value))
+        for name, value in lines.items():
+            setattr(self, name, _value(value))
         # The computed settings, unless a line set them.
         if self.cosmik_path is None:
             self.cosmik_path = str(_guess_project_root())
@@ -446,20 +469,38 @@ def _problems(loaded):
 def _changes(loaded):
     """What the loaded settings change from the defaults, one ``name = value (default ...)`` each.
 
-    dt is left out, as it follows fs; lists are shortened to their first items.
+    A value the preset set says so. dt is left out, as it follows fs; lists are
+    shortened to their first items.
     """
     values = vars(_to_spawn_safe_settings(loaded))
     defaults = vars(_to_spawn_safe_settings(DefaultSettings()))
+    preset = PRESETS.get(values.get("preset"), {})
     short = reprlib.Repr()
     short.maxlist = short.maxtuple = 6
     short.maxstring = short.maxother = 200
-    return [f"{name} = {short.repr(values[name])} (default {short.repr(defaults[name])})"
-            for name in (f.name for f in fields(DefaultSettings))
+
+    def change(name):
+        note = f"default {short.repr(defaults[name])}"
+        if name in preset and values[name] == preset[name]:
+            note += f", set by the preset {values['preset']!r}"
+        return f"{name} = {short.repr(values[name])} ({note})"
+
+    return [change(name) for name in (f.name for f in fields(DefaultSettings))
             if name != "dt" and name in values and values[name] != defaults[name]]
 
 
-def load_settings():
+def _with_preset(settings_class, preset):
+    """``settings_class``, or a subclass whose one line names ``preset``."""
+    if preset is None:
+        return settings_class
+    return type(settings_class.__name__, (settings_class,), {"preset": preset})
+
+
+def load_settings(preset=None):
     """Load the settings from ``RTCOSMIK_SETTINGS_PATH`` when set, else from the project's settings.py.
+
+    ``preset``, when given, replaces the file's preset, as a line of the file
+    would (run_ocp_codegen.py generates the solver of every preset).
 
     A settings file that cannot be loaded is an error, never replaced by
     defaults. :class:`DefaultSettings` is used, with a warning, only when there
@@ -478,13 +519,13 @@ def load_settings():
     settings_file = _find_settings_file()
     if settings_file is None:
         LOGGER.warning("No project settings.py found; using in-file default settings.")
-        loaded, source = DefaultSettings(), "the built-in DefaultSettings"
+        loaded, source = _with_preset(DefaultSettings, preset)(), "the built-in DefaultSettings"
     else:
         settings_module = _load_module_from_file("rtcosmik_project_settings", settings_file)
         if not hasattr(settings_module, "Settings"):
             raise RuntimeError(f"{settings_file} defines no Settings class")
         try:
-            project_settings = settings_module.Settings()
+            project_settings = _with_preset(settings_module.Settings, preset)()
         except Exception as exc:
             raise RuntimeError(f"Settings() in {settings_file} failed: {exc}") from exc
         # Settings loaded from an explicit file path are not importable as a

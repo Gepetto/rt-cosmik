@@ -44,6 +44,12 @@ when the settings are loaded, and follow them: with `yolo_model = "yolo11n"`,
 `yolo_path` names that detector's engine. A line can set a computed path too,
 such as `cam_calib_path = "/data/rig/calibration"`.
 
+## Preset
+
+| Setting | Default | Meaning |
+|---|---|---|
+| `preset` | `"standard"` | Settings chosen together for a machine: `"standard"`, the defaults; or `"budget"`, the fastest, which sets `detection_trigger = "when_lost"` and `N = 2`. A line of `settings.py` still wins over the preset; the startup message says what the preset set. Measured cost of each: [Throughput](throughput.md#presets). |
+
 ## Cameras
 
 | Setting | Default | Meaning |
@@ -137,7 +143,7 @@ stop lagging.
 | `ik_type` | `"mhe"` | `"mhe"`: moving-horizon estimation; `"sbs"`: one frame at a time. See [Inverse kinematics](inverse-kinematics.md). |
 | `mhe_backend` | `"acados"` | Solver of the moving-horizon problem: `"acados"` or `"fatrop"`. |
 | `mhe_profile` | `"realtime"` | Speed/accuracy trade-off: `"realtime"` or `"accurate"`. |
-| `N` | `10` | Horizon: number of frames the moving-horizon problem fits at once. |
+| `N` | `10` | Horizon: number of frames the moving-horizon problem fits at once (2 with the `"budget"` preset). |
 | `cost_weights` | `[1, 1e-3, 1e-5]` | Weights of the landmark, state and acceleration costs. |
 | `ik_code` | `"c"` | fatrop only: `"c"` loads the generated, compiled solver; `"python"` runs the CasADi function directly. |
 | `shoulder_reseed` | `False` | Move a shoulder pinned on a joint limit to its equivalent angle triple. See [Inverse kinematics](inverse-kinematics.md#shoulder-branch). |

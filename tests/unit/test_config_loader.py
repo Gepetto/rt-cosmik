@@ -226,6 +226,7 @@ ALLOWED = {
     "nlf_backend": ("torchscript", "tensorrt"),
     "detection_mode": ("per_view", "tiled"),
     "detection_trigger": ("every_frame", "when_lost"),
+    "preset": ("standard", "budget"),
 }
 
 #: A realistic mistake for each of them.
@@ -242,6 +243,7 @@ MISTAKES = {
     "nlf_backend": "trt",
     "detection_mode": "per-view",
     "detection_trigger": "every frame",
+    "preset": "fast",
 }
 
 
@@ -347,6 +349,48 @@ def test_a_spawned_child_loads_the_settings_silently(monkeypatch, tmp_path, caps
     assert capsys.readouterr().err == ""
 
 
+def test_a_preset_sets_its_settings(monkeypatch, tmp_path):
+    _use_settings_file(monkeypatch, tmp_path, "settings.py", _changes_text('preset = "budget"'))
+    loaded = load_settings()
+    assert (loaded.preset, loaded.detection_trigger, loaded.N) == ("budget", "when_lost", 2)
+    # What the preset does not name keeps its default.
+    assert (loaded.fusion, loaded.mhe_profile) == ("invvar", "realtime")
+
+
+def test_a_line_wins_over_the_preset(monkeypatch, tmp_path):
+    _use_settings_file(monkeypatch, tmp_path, "settings.py", _changes_text(
+        'preset = "budget"', "N = 5"))
+    loaded = load_settings()
+    assert (loaded.detection_trigger, loaded.N) == ("when_lost", 5)
+
+
+def test_a_preset_given_when_loading_replaces_the_files(monkeypatch, tmp_path):
+    # As run_ocp_codegen.py loads each preset: the file's other lines still win.
+    _use_settings_file(monkeypatch, tmp_path, "settings.py", _changes_text(
+        'preset = "standard"', 'fusion = "median"'))
+    loaded = load_settings(preset="budget")
+    assert (loaded.preset, loaded.N, loaded.fusion) == ("budget", 2, "median")
+
+
+@pytest.mark.parametrize("name", sorted(config_loader.PRESETS))
+def test_every_preset_passes_the_checks(monkeypatch, name):
+    monkeypatch.delenv("RTCOSMIK_SETTINGS_PATH", raising=False)
+    loaded = load_settings(preset=name)    # the checkout's settings.py
+    for setting, value in config_loader.PRESETS[name].items():
+        assert getattr(loaded, setting) == value
+
+
+def test_the_message_says_what_the_preset_set(monkeypatch, tmp_path, capsys):
+    path = _use_settings_file(monkeypatch, tmp_path, "settings.py", _changes_text(
+        'preset = "budget"', "N = 5"))
+    load_settings()
+    assert capsys.readouterr().err == (
+        f"RT-COSMIK settings from {path}: the defaults, except:\n"
+        "  preset = 'budget' (default 'standard')\n"
+        "  detection_trigger = 'when_lost' (default 'every_frame', set by the preset 'budget')\n"
+        "  N = 5 (default 10)\n")
+
+
 def test_a_misspelled_line_is_an_error(monkeypatch, tmp_path):
     _use_settings_file(monkeypatch, tmp_path, "settings.py", _changes_text('fusoin = "median"'))
     with pytest.raises(ValueError, match=r"unknown setting 'fusoin' \(did you mean 'fusion'\?\)"):
@@ -379,6 +423,7 @@ def test_the_choices_follow_the_code():
     from rtcosmik.nlf.nlf import BACKENDS, DETECTION_MODES, DETECTION_TRIGGERS
     from rtcosmik.triangulation.triangulation import FUSION_RULES
     assert config_loader.CHOICES == ALLOWED
+    assert ALLOWED["preset"] == tuple(config_loader.PRESETS)
     assert ALLOWED["fusion"] == FUSION_RULES
     assert ALLOWED["nlf_backend"] == BACKENDS
     assert ALLOWED["detection_mode"] == DETECTION_MODES
