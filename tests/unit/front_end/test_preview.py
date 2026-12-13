@@ -1,4 +1,4 @@
-"""The previews of a rig, drawn in the viewer (ticket 74, slice 3; ticket 73).
+"""The previews of a rig, drawn in the viewer.
 
 Each set of frames is drawn as its mode says: the images, the estimator's
 landmarks over them, or the views fused in 3D. Live, the sets are read as the
@@ -56,7 +56,7 @@ def images(rows, camera_id):
 
 
 def test_a_stopped_camera_does_not_freeze_the_preview(tmp_path):
-    # Ticket 73: the previews waited for a new frame from every camera.
+    # The previews used to wait for a new frame from every camera.
     rig = Rig(2)
     recorded = Recorded(tmp_path / "preview.rrd")
     preview = Preview(recorded.stream, "images", camera_ids=[0, 2])

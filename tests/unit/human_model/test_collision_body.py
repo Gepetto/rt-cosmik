@@ -1,4 +1,4 @@
-"""The collision body fitted to a person's surface (ticket 45).
+"""The collision body fitted to a person's surface.
 
 A capsule is recovered from points on its surface; capsules placed on the model's
 limbs are recovered from points on them over several postures, and the vote over

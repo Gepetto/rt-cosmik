@@ -2,7 +2,7 @@
 
 A camera is offline once the others have published for ``timeout`` seconds
 without it, counted from when its frame counter was last seen to move
-(ticket 24). Times are given explicitly, so nothing here waits.
+Times are given explicitly, so nothing here waits.
 """
 from rtcosmik.camera.camera import NO_FRAME_TIMEOUT, CameraWatch
 

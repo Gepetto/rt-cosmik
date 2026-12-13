@@ -13,7 +13,7 @@ forearms and hands when their arms rested against their body. A capsule is the
 shape robot collision checkers take (two hemispheres on a cylinder): ``radius``,
 and the straight part between ``start`` and ``end``.
 
-Measured on COMFI (ticket 45), the capsules fitted over 2 s after calibration
+Measured on COMFI, the capsules fitted over 2 s after calibration
 lie about 19 mm (RMS) from the surface points over the rest of the trial,
 against about 26 mm for the bridge's former fixed capsules.
 """

@@ -129,7 +129,7 @@ def test_a_run_without_a_reference_joint_is_refused(trial):
         compare_to_mocap.load_run(runs["live"], joints=reference["joint_header"] + ["Head_Nod"])
 
 
-# ---- Posture REBA (ticket 68) ----
+# ---- Posture REBA ----
 
 from rtcosmik.ergonomics.reba import ANGLES  # noqa: E402
 
@@ -185,7 +185,7 @@ def test_weighted_kappa():
     assert compare_to_mocap.weighted_kappa(np.outer([1, 2, 3], [3, 2, 1])) == pytest.approx(0.0)
 
 
-# ---- The replay in the viewer (ticket 74) ----
+# ---- The replay in the viewer ----
 
 def test_the_replay_draws_every_source_in_its_colour_on_a_timeline(tmp_path):
     """Each source a body and markers in its colour, the reference near-black on

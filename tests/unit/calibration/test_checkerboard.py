@@ -147,7 +147,7 @@ def test_corner_order_must_agree_between_the_two_views():
     assert not cb.corners_consistently_ordered(forward, forward[::-1])
 
 
-# --- the views kept while the board moves (ticket 75) --------------------------
+# --- the views kept while the board moves ---------------------------------------
 
 BOARD = (6, 7)  # corners per row, rows
 IMAGE = (WIDTH, HEIGHT)

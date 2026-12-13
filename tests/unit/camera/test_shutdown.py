@@ -7,7 +7,7 @@ parent acts on it now: it sets the stop event and breaks the barrier
 (``stop_processes``). A camera also stops when its parent is gone.
 
 A camera that cannot start -- no first frame, or its source failing at once --
-stops the session, saying why, and the script exits with status 1 (slice 9h-2).
+stops the session, saying why, and the script exits with status 1.
 
 The cameras read fake devices: small writers standing in for ffmpeg.
 """
@@ -144,7 +144,7 @@ def test_stopping_wakes_the_cameras_that_wait(fake_devices):
 class _SlowToStop(logging.LoggerAdapter):
     """Takes a second to log that the session is stopping: a second signal
     then lands while the first is handled, as the pair ``timeout`` sends
-    sometimes did (ticket 70)."""
+    sometimes did."""
 
     def info(self, msg, *args, **kwargs):
         if msg.startswith("[STOP] stopping"):

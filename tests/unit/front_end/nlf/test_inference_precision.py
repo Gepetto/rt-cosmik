@@ -1,4 +1,4 @@
-"""Every process that runs NLF uses the same numeric precision (ticket 08).
+"""Every process that runs NLF uses the same numeric precision.
 
 TF32 for float32 matrix products is a process-wide torch flag, off by default.
 The offline scripts turned it on in their own process only, so the live

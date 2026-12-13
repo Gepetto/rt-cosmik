@@ -93,7 +93,7 @@ def test_checkerboard_writes_the_layout(two_cameras):
                                     "extrinsics/cam_to_cam/camera_0_to_camera_2.yaml",
                                     "intrinsics/camera_0_intrinsics.yaml",
                                     "intrinsics/camera_2_intrinsics.yaml"]
-    # From images: they say nothing of the devices attached now (ticket 72).
+    # From images: they say nothing of the devices attached now.
     manifest = cam_utils.load_camera_manifest(two_cameras)
     assert manifest[0] == {"id": 0, "label": "left"}
     assert manifest[2] == {"id": 2}
@@ -351,7 +351,7 @@ def held(images):
     return [image for image in images for _ in range(HOLD_FRAMES)]
 
 
-# --- the wand saved once held still (ticket 75b) -------------------------------
+# --- the wand saved once held still ----------------------------------------------
 
 #: The wand held at each position for WAND_HOLD_FRAMES frames, longer than the
 #: hold, and carried between positions in WAND_MOVE_FRAMES, lifted 0.3 m.
@@ -423,7 +423,7 @@ def test_the_capture_ends_by_itself_after_the_last_position(pointed):
     assert_camera_0_placed(root)
 
 
-# --- after recabling: the cameras found by their USB port (ticket 72) ----------
+# --- after recabling: the cameras found by their USB port ----------------------
 
 #: The rig as calibrated: camera 0 on port a, camera 2 on port b.
 CALIBRATED_PORTS = {0: "port-a", 2: "port-b"}
@@ -481,7 +481,7 @@ def test_calibrating_again_takes_the_cameras_the_ids_name(rig, tmp_path, monkeyp
         6: {"id": 6, "bus_info": "port-d", "label": "far"}}
 
 
-# --- capture: the views saved by themselves (ticket 75) ------------------------
+# --- capture: the views saved by themselves ------------------------------------
 
 def moving_board():
     """The board held at each of the rig's poses in turn, moved between them.

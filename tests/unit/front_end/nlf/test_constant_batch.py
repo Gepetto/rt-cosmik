@@ -3,7 +3,7 @@
 NLF compiles itself for each new number of boxes in its batch, on the second
 call with it, for seconds (measured: 3.8 s for 3 boxes out of 4). A view
 without a box -- the person out of it for more than ten frames, or its camera
-offline (ticket 24) -- gets the whole image as a placeholder box instead, and
+offline -- gets the whole image as a placeholder box instead, and
 NLF's output for it is dropped: what comes out is as if it had had no box.
 """
 from types import SimpleNamespace

@@ -1,4 +1,4 @@
-"""An offline run survives a viewer that fails (ticket 69).
+"""An offline run survives a viewer that fails.
 
 The sample trial runs from its recorded landmarks (the fixture's NLF output,
 replayed through ``--landmarks``), with a viewer whose server cannot start, one

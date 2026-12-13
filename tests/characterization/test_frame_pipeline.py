@@ -555,7 +555,7 @@ def test_the_default_front_end_passes_the_held_views_on(monkeypatch):
 
 
 
-# ---- A change of person (slice 9i): a warning, and recalibrating on request ----
+# ---- A change of person: a warning, and recalibrating on request ----
 
 FS = 40                                       # settings.fs
 CHANGED = "the tracked person may have changed"
@@ -672,7 +672,7 @@ def test_recalibrating_does_not_filter_the_previous_person_in(stub_solver):
     np.testing.assert_allclose(calibrated.markers, _person(scale=1.1).poses3d[0], atol=1e-6)
 
 
-# ---- The person's collision body (ticket 45): their surface sampled after
+# ---- The person's collision body: their surface sampled after
 # ---- calibration, then the body fitted to it ----
 
 class SurfaceFrontEnd(RecordedFrontEnd):
@@ -774,7 +774,7 @@ def test_a_front_end_that_does_not_locate_the_surface_is_refused(stub_solver):
         FramePipeline(settings, _calibration(), front_end=RecordedFrontEnd([]), collision_body=True)
 
 
-# ---- The posture REBA (ticket 68) ----
+# ---- The posture REBA ----
 
 def test_a_posture_reba_follows_each_neutral_posture(stub_solver):
     """No REBA on the neutral frames from each calibration, nor on LOST ones."""

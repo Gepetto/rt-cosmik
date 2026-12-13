@@ -1,4 +1,4 @@
-"""Ctrl-C ends an offline run cleanly (ticket 70).
+"""Ctrl-C ends an offline run cleanly.
 
 The sample trial runs from its recorded landmarks (``--landmarks``) and gets a
 SIGINT once it is processing frames, then a second one: the run must end with

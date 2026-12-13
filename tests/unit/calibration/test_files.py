@@ -74,7 +74,7 @@ def test_manifest_records_the_port_and_label_of_each_camera(tmp_path, monkeypatc
 
 def test_the_manifest_is_updated_for_the_cameras_of_a_run(tmp_path, monkeypatch):
     """Calibrating camera 2 again, captured from /dev/video5, keeps the other
-    entries and camera 2's label (ticket 72)."""
+    entries and camera 2's label."""
     monkeypatch.setattr(files, "camera_hardware_info",
                         lambda index: {"model": "Cam", "bus_info": f"port-{index}"})
     root = str(tmp_path)

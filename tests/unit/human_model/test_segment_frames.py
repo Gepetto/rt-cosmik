@@ -1,4 +1,4 @@
-"""Segment frames do not depend on the world frame's orientation (ticket 67).
+"""Segment frames do not depend on the world frame's orientation.
 
 The frames built from one set of landmarks, and the segment positions that
 scale the model, are the same whatever frame the landmarks are expressed in:

@@ -48,7 +48,7 @@ CHANGE_REPEAT = 30.0       # s between two warnings while the proportions stay o
 # The person's collision body (FramePipeline's collision_body): their surface
 # sampled every SURFACE_EVERY processed frames from calibration on, SURFACE_SAMPLES
 # times (2 s at 40 fps if every frame is tracked), then fitted. On COMFI, 20 such
-# samples fitted as well as 80 (18.8 mm RMS from the surface both; ticket 45).
+# samples fitted as well as 80 (18.8 mm RMS from the surface both).
 SURFACE_EVERY = 4
 SURFACE_SAMPLES = 20
 

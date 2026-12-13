@@ -1,4 +1,4 @@
-"""The live path's precision change when it moved onto FramePipeline (ticket 04).
+"""The live path's precision change when it moved onto FramePipeline.
 
 Until then the live loop cast the fused landmarks to float32 before the world
 transform (``p3d_np = torch.from_numpy(p3d).to(dtype=torch.float32)``); the
@@ -25,7 +25,7 @@ Q_ATOL = 1e-5        # rad for joint angles, m for the free-flyer translation
 
 
 def _former_live_chain(frontend, subject):
-    """The live loop's chain before ticket 04, float32 cast included."""
+    """The live loop's chain before it moved onto FramePipeline, float32 cast included."""
     fusion = in_reference_frame(frontend)
     world_R1_cam, world_T1_cam = frontend["world_R1_cam"], frontend["world_T1_cam"]
     marker_filter = MarkerFilter(len(settings.marker_names), settings)

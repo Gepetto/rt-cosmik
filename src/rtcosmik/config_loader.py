@@ -27,8 +27,7 @@ LOGGER = logging.getLogger(__name__)
 #: configuration: on the sample replayed live (4 cameras at 40 fps, RTX 4500 Ada)
 #: 124 frame sets per second against the defaults' 58, and on 36 COMFI trials the
 #: same joint angles (-0.05 deg on average, no trial worse by more than 0.22 deg)
-#: and markers (+0.3 mm), with 15-25 % more frame-to-frame jitter
-#: (.scratch/release-next/issues/51-presets.md).
+#: and markers (+0.3 mm), with 15-25 % more frame-to-frame jitter.
 PRESETS = {
     "standard": {},
     "budget": {"detection_trigger": "when_lost", "N": 2},

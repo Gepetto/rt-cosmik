@@ -1,4 +1,4 @@
-"""A live session draws in the viewer its parent serves (ticket 74).
+"""A live session draws in the viewer its parent serves.
 
 The sample trial is replayed through the live path (``--online --replay``), its
 cameras paced at their recorded rate, and stopped with Ctrl-C once the

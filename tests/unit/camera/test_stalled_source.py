@@ -2,7 +2,7 @@
 
 ffmpeg is replaced by a small writer that sends frames when the test lets it,
 so a stall, a frame cut in the middle and the end of the stream all happen on
-cue (ticket 24).
+cue.
 """
 import sys
 import time

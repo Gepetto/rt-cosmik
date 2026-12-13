@@ -2,7 +2,7 @@
 
 Every camera waits on a shared barrier at each frame. A frozen source used to
 hold them all there for as long as it stayed frozen; it now holds them for
-``NO_FRAME_TIMEOUT`` at most, then the others go on (ticket 24). A freeze is a
+``NO_FRAME_TIMEOUT`` at most, then the others go on. A freeze is a
 ``SIGSTOP`` of the camera's ffmpeg, the end of a source a short clip.
 
 These start real processes and take about 10 s.

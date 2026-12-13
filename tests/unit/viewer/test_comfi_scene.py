@@ -2,9 +2,9 @@
 draws, and that it degrades.
 
 The scene is logged to a recording saved in a file and read back. The dataset
-tests run on one COMFI trial when the dataset is mounted (``COMFI_ROOT``,
-default /root/workspace/COMFI) and are skipped otherwise; the camera tests on
-the sample trial's calibration (scripts/bash/fetch_sample.sh).
+tests run on one COMFI trial when ``COMFI_ROOT`` names the dataset's root, and
+are skipped otherwise; the camera tests on the sample trial's calibration
+(scripts/bash/fetch_sample.sh).
 """
 import os
 import sys
@@ -22,9 +22,10 @@ from rtcosmik.viewer.comfi_scene import ComfiScene, TrialAssets      # noqa: E40
 
 from .recording import Recorded      # noqa: E402
 
-COMFI = Path(os.environ.get("COMFI_ROOT", "/root/workspace/COMFI"))
-needs_comfi = pytest.mark.skipif(not (COMFI / "cam_params" / "1012").is_dir(),
-                                 reason="COMFI dataset not mounted")
+COMFI = Path(os.environ.get("COMFI_ROOT", ""))
+needs_comfi = pytest.mark.skipif(not os.environ.get("COMFI_ROOT")
+                                 or not (COMFI / "cam_params" / "1012").is_dir(),
+                                 reason="COMFI_ROOT does not name the COMFI dataset")
 SAMPLE_CAMERAS = Path(__file__).resolve().parents[3] / "data" / "comfi_sample" / "cam_params" / "2112"
 needs_sample = pytest.mark.skipif(not SAMPLE_CAMERAS.is_dir(), reason="sample trial not fetched")
 

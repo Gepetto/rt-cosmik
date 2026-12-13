@@ -9,7 +9,7 @@ on every 4th tracked frame; each point's nearest bone of
 The trials' shares are summed, and each point goes to its most frequent
 capsule. A template vertex lies on the same segment for everyone, so the table
 holds for anyone; deriving it from people moving keeps their arms apart from
-their body, which the 2 s after a calibration do not (ticket 45).
+their body, which the 2 s after a calibration do not.
 
 Usage::
 

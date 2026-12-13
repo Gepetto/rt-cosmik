@@ -1,4 +1,4 @@
-"""Posture REBA (ticket 68): the published sheet, the neutral posture, frame by frame.
+"""Posture REBA: the published sheet, the neutral posture, frame by frame.
 
 The scores are checked against the REBA sheet (Hignett & McAtamney, 2000) from
 angles given relative to the neutral posture; the neutral posture, the trunk's

@@ -27,8 +27,8 @@ LOGGER = logging.getLogger(__name__)
 #: The camera counts detected tiled; the others are detected one view at a time.
 #: Up to four 1280 x 720 views, a 736 x 1280 detector image keeps each view at the
 #: scale per-view detection gives it (640 x 360); five or six get 0.34 of their
-#: width, and on the sample the person was then missed in 0.56 % of the views
-#: (ticket 31). A single view is per-view detection already.
+#: width, and on the sample the person was then missed in 0.56 % of the views.
+#: A single view is per-view detection already.
 TILED_CAMERAS = (2, 3, 4)
 
 

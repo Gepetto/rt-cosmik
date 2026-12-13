@@ -177,7 +177,7 @@ def test_image_without_the_wand_is_an_error(wand, tmp_path):
         wf.wand_positions_in_camera(str(tmp_path / "*.png"), K, NO_DISTORTION, expected=1)
 
 
-# --- the wand saved once held still (ticket 75b) -------------------------------
+# --- the wand saved once held still ----------------------------------------------
 
 FRAME = 0.25  # s between frames: exact in binary, so the hold's arithmetic is too
 

@@ -1,4 +1,4 @@
-"""A camera unplugged during a session is reopened once it is plugged back in (slice 9h-3).
+"""A camera unplugged during a session is reopened once it is plugged back in.
 
 A camera is known by its USB port. Here the kernel's list of devices is a fake
 sysfs tree, and each device's ffmpeg a writer that sends small frames: it

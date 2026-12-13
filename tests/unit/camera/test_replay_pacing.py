@@ -3,7 +3,7 @@
 During calibration the replay cameras stop reading their source (they hold
 their first image). ffmpeg's ``-re`` paced against its own start time, so once
 reading resumed it caught up with the wall clock and delivered the rest of the
-recording in a burst (ticket 05: 668-741 fps after a 6 s hold). A camera never
+recording in a burst (measured: 668-741 fps after a 6 s hold). A camera never
 delivers faster than its rate; the replay now resumes where it stopped, at the
 recording's rate. These tests hold the source to that.
 """

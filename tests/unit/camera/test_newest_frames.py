@@ -1,7 +1,7 @@
 """The newest frames of a live rig, read from its cameras' shared memory.
 
 A set waits for a new frame from every camera, except one the others went on
-without for the offline timeout (ticket 24): the set then goes on without it,
+without for the offline timeout: the set then goes on without it,
 and takes it back as soon as it sends again. The standalone live process and
 the ROS 2 bridge both read here. The cameras are played by writing into real
 shared memory; the clock is given, so nothing here waits.

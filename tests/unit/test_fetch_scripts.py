@@ -1,4 +1,4 @@
-"""The fetch scripts: checked downloads, and a repository that is not a Git checkout (ticket 71).
+"""The fetch scripts: checked downloads, and a repository that is not a Git checkout.
 
 ``fetch_checked`` (scripts/bash/download.sh) is driven with local ``file://``
 URLs, so no test needs the network. The scripts are run from a copy of the

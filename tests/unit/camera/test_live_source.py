@@ -3,7 +3,7 @@
 A device keeps capturing whether it is read or not, and queues what it
 captured. Read one frame at a time, a reader that fell behind once would stay
 behind for good. The device here is a small writer standing in for ffmpeg:
-each frame is filled with its number, paced at 40 fps (ticket 24).
+each frame is filled with its number, paced at 40 fps.
 """
 import sys
 import time
