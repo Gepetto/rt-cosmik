@@ -52,6 +52,21 @@ logging.basicConfig(
 LOGGER = logging.getLogger(__name__)
 
 
+def _calibrated_kinematics(calibrated):
+    """run_info.json's model fields: the root placement's rotation, then each
+    joint's name and placement, of the last calibration's model; None when no
+    frame was calibrated, said in the log."""
+    if calibrated is None:
+        LOGGER.warning("no frame was calibrated (nobody was seen in full): "
+                       "run_info.json records no model")
+        return {"root_placement_rotation": None, "joint_names": None, "joint_placements": None}
+    model = calibrated.model
+    return {"root_placement_rotation": np.asarray(model.jointPlacements[1].rotation).tolist(),
+            "joint_names": [model.names[i] for i in range(model.njoints)],
+            "joint_placements": [np.asarray(model.jointPlacements[i].translation).tolist()
+                                 for i in range(model.njoints)]}
+
+
 
 def main(args):
     # Determine size
@@ -251,7 +266,7 @@ def main(args):
                 front_end=front_end,
                 logger=LOGGER,
             )
-            solver = pipeline.solver
+            calibrated = None   # the last calibration's model, for run_info.json
 
             display = AsyncDisplay(logger=LOGGER)
             display.__enter__()
@@ -319,7 +334,8 @@ def main(args):
                     # millisecond steady-state solves.
                     calibration_ms = frame_ms["ik"]
                     first_frame_calibration_ms = calibration_ms
-                    human_model, human_data = solver.model, solver.data
+                    calibrated = result.calibrated_model
+                    human_model = calibrated.model
 
                     # Also one-off, and also excluded: loadViewerModel uploads
                     # the whole human mesh to the meshcat server over a
@@ -335,7 +351,7 @@ def main(args):
                         try:
                             scene = ComfiScene(vis, TrialAssets.resolve(
                                 args.dataset, args.participant, args.task, args.cameras))
-                            scene.add_body("estimate", human_model, solver.visual_model)
+                            scene.add_body("estimate", human_model, calibrated.visual_model)
                         except Exception as exc:
                             LOGGER.warning("[VIZ] scene not drawn (%s: %s); body only",
                                            type(exc).__name__, exc)
@@ -343,7 +359,7 @@ def main(args):
                     if scene is None:
                         # Init meshcat viewer for human
                         viz_human = MeshcatVisualizer(
-                            human_model, solver.collision_model, solver.visual_model)
+                            human_model, calibrated.collision_model, calibrated.visual_model)
                         viz_human.initViewer(vis, open=True)
 
                         # Don't delete the whole Meshcat tree: keep '/markers' etc.
@@ -484,17 +500,12 @@ def main(args):
                 "frames_written": frames_written,
                 "joint_angles_names": list(settings.joint_angles_names),
                 "marker_names": list(settings.marker_names),
-                "root_placement_rotation":
-                    np.asarray(human_model.jointPlacements[1].rotation).tolist(),
                 # The model is rescaled from the measured markers during
                 # calibration, so record the resulting kinematics: that lets a
                 # viewer rebuild exactly the model the IK ran on rather than a
-                # nominal one built from height and weight alone.
-                "joint_names": [human_model.names[i] for i in range(human_model.njoints)],
-                "joint_placements": [
-                    np.asarray(human_model.jointPlacements[i].translation).tolist()
-                    for i in range(human_model.njoints)
-                ],
+                # nominal one built from height and weight alone. None when no
+                # frame was calibrated.
+                **_calibrated_kinematics(calibrated),
             }
             with open(Path(out_dir) / "run_info.json", "w") as handle:
                 json.dump(run_info, handle, indent=2)

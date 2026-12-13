@@ -23,7 +23,7 @@ import time
 from collections import deque
 from dataclasses import dataclass, field
 from enum import Enum
-from typing import Optional
+from typing import NamedTuple, Optional
 
 import numpy as np
 
@@ -115,6 +115,17 @@ class FrameStatus(Enum):
                                  # landmark none of them saw: nothing filtered, no IK
 
 
+class CalibratedModel(NamedTuple):
+    """The model a calibration scaled to the person: the IK's pinocchio
+    ``model`` and its ``data``, and the ``visual_model`` and
+    ``collision_model`` for drawing it. The solver keeps using them: read,
+    do not change."""
+    model: object
+    data: object
+    visual_model: object
+    collision_model: object
+
+
 @dataclass
 class FrameResult:
     """One frame's outcome. ``markers`` and ``q`` are None when the frame was
@@ -145,11 +156,17 @@ class FrameResult:
             frame with one is DEGRADED, or LOST if every view was held.
         offline_views: the cameras that gave no image for this frame, which
             were left out (see :meth:`FramePipeline.process`).
-        person_changed: on the frame that warned that the tracked person may
-            have changed, why (see :meth:`FramePipeline.process`); else None.
-        collision_body: on the frame the person's collision body was fitted,
-            that :class:`~rtcosmik.human_model.collision_body.CollisionBody`
-            (FramePipeline's ``collision_body``); else None.
+        person_changed: why the tracked person may have changed since the
+            model was calibrated (see :meth:`FramePipeline.process`), from the
+            frame that warned until the next calibration, LOST frames
+            included; else None.
+        collision_body: the person's current
+            :class:`~rtcosmik.human_model.collision_body.CollisionBody`
+            (FramePipeline's ``collision_body``), on every frame from the one
+            it was fitted on; None before, and from a recalibration until the
+            new person's is fitted.
+        calibrated_model: on a CALIBRATING frame, the :class:`CalibratedModel`
+            the calibration scaled to the person; else None.
     """
     status: FrameStatus
     fused: Optional[np.ndarray] = None
@@ -165,6 +182,7 @@ class FrameResult:
     offline_views: tuple = ()
     person_changed: Optional[str] = None
     collision_body: Optional[object] = None
+    calibrated_model: Optional[CalibratedModel] = None
 
 
 class FramePipeline:
@@ -226,6 +244,7 @@ class FramePipeline:
         self._calibrated = False
         self._lost = 0   # consecutive LOST frames up to the last one processed
         self._change = None   # why this frame warned of a change of person
+        self._person_changed = None   # why, until the next calibration
         self._logger = logger or LOGGER
         # Frames processed, LOST ones included, and the one of the last restart.
         self._frame = -1
@@ -294,7 +313,8 @@ class FramePipeline:
 
         Once calibrated, a warning says when the tracked person may have changed,
         for someone to call :meth:`recalibrate` while the new person stands
-        still; nothing changes otherwise. It comes on the first fused frame after
+        still; nothing changes otherwise, but ``FrameResult.person_changed``
+        holds why until the next calibration. It comes on the first fused frame after
         ``CHANGE_AFTER_LOST`` seconds of LOST frames, and when the person's body
         proportions over the last ``CHANGE_WINDOW`` seconds of fused frames are
         more than ``CHANGE_SCALE`` off those of the first ``CHANGE_REFERENCE``
@@ -310,7 +330,8 @@ class FramePipeline:
         if frames is not None and len(offline) == len(frames):
             self._lost += 1
             return FrameResult(FrameStatus.LOST, consecutive_lost=self._lost,
-                               offline_views=offline)
+                               offline_views=offline, person_changed=self._person_changed,
+                               collision_body=self.collision_body)
         if offline:
             black = np.zeros_like(next(frame for frame in frames if frame is not None))
             frames = [black if frame is None else frame for frame in frames]
@@ -333,14 +354,17 @@ class FramePipeline:
             self._lost += 1
             return FrameResult(FrameStatus.LOST, timings_ms=timings,
                                consecutive_lost=self._lost, held_views=held,
-                               offline_views=offline)
+                               offline_views=offline, person_changed=self._person_changed,
+                               collision_body=self.collision_body)
         valid_views = len(fused_views)
         if missing.any():
             self._lost += 1
             return FrameResult(FrameStatus.LOST, fused=fused.points, timings_ms=timings,
                                valid_views=valid_views, fused_views=fused_views,
                                consecutive_lost=self._lost, missing=missing,
-                               held_views=held, offline_views=offline)
+                               held_views=held, offline_views=offline,
+                               person_changed=self._person_changed,
+                               collision_body=self.collision_body)
         gap, self._lost = self._lost, 0
         if gap and self._calibrated:
             # Restart the filter from this frame (see the docstring).
@@ -352,10 +376,15 @@ class FramePipeline:
 
         t_ik = time.perf_counter()
         restarted = False
+        calibrated_model = None
         if not self._calibrated:
             q = self.solver.calibrate(mks_dict)
             self._calibrated = True
             status = FrameStatus.CALIBRATING
+            calibrated_model = CalibratedModel(self.solver.model, self.solver.data,
+                                               self.solver.visual_model,
+                                               self.solver.collision_model)
+            self._person_changed = None   # the model is the person's now
         else:
             q = self.solver.step(mks_dict)
             if gap:
@@ -368,34 +397,38 @@ class FramePipeline:
         timings["ik"] = (time.perf_counter() - t_ik) * 1e3
         if self._watch_proportions:
             self._check_proportions(mks_dict)
-        changed, self._change = self._change, None
-        body = self._sample_surface(status, q, offline, timings) if self._fits_body else None
+        if self._change:
+            # Held until the next calibration (see the docstring).
+            self._person_changed, self._change = self._change, None
+        if self._fits_body:
+            self._sample_surface(status, q, offline, timings)
         # A copy: the solver may return a view of a state it overwrites next frame.
         return FrameResult(status, fused=fused.points, markers=markers, q=np.array(q, copy=True),
                            timings_ms=timings, valid_views=valid_views,
                            fused_views=fused_views, missing=missing,
                            restarted=restarted, held_views=held,
-                           offline_views=offline, person_changed=changed,
-                           collision_body=body)
+                           offline_views=offline, person_changed=self._person_changed,
+                           collision_body=self.collision_body,
+                           calibrated_model=calibrated_model)
 
     def _sample_surface(self, status, q, offline, timings):
         """Sample the person's surface on this tracked frame, and fit their
-        collision body once there are enough samples (see the module's
-        SURFACE_EVERY): the body, on the frame it was fitted; else None."""
+        collision body (``collision_body``) once there are enough samples (see
+        the module's SURFACE_EVERY)."""
         if status is FrameStatus.CALIBRATING:
             self.collision_body, self._surface_samples = None, []
             self._calibrated_frame = self._frame
         if (self.collision_body is not None or self._calibrated_frame is None
                 or (self._frame - self._calibrated_frame) % SURFACE_EVERY):
-            return None
+            return
         t0 = time.perf_counter()
         surface = self._surface_fusion(self.front_end.surface(), offline)
         timings["surface"] = (time.perf_counter() - t0) * 1e3
         if not surface.views:
-            return None
+            return
         self._surface_samples.append((np.array(q, copy=True), surface.points))
         if len(self._surface_samples) < SURFACE_SAMPLES:
-            return None
+            return
         t0 = time.perf_counter()
         self.collision_body = fit_collision_body(self.solver.model, self._surface_samples,
                                                  self._surface_owner)
@@ -403,7 +436,6 @@ class FramePipeline:
         self._surface_samples = []
         self._logger.info("[IK] the person's collision body is fitted: %d capsules",
                           len(self.collision_body.capsules))
-        return self.collision_body
 
     def _check_proportions(self, mks_dict):
         """Warn when the body proportions are off the calibrated ones (see

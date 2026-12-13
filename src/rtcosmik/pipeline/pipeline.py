@@ -157,7 +157,6 @@ class PipelineProcess(Process):
             front_end=EstimatorFrontEnd(self.settings, calibration.intrinsics,
                                         image_size=(self.frame_shape[1], self.frame_shape[0])),
             logger=self.logger)
-        self.solver = pipeline.solver
         # Only now is there anything to finish before ending: until here, a
         # stop ends the loading at once.
         should_stop = StopRequest(self.stop_event)
@@ -224,9 +223,10 @@ class PipelineProcess(Process):
                         # holding their first frame while this ran.
                         if self.calibrated_event is not None:
                             self.calibrated_event.set()
-                        viewer = Viewer(self.solver.model,
-                                        self.solver.collision_model,
-                                        self.solver.visual_model,
+                        calibrated = result.calibrated_model
+                        viewer = Viewer(calibrated.model,
+                                        calibrated.collision_model,
+                                        calibrated.visual_model,
                                         self.settings.marker_names,
                                         zmq_url=self.viewer_url)
                     else:

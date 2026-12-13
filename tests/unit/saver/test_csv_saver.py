@@ -91,8 +91,17 @@ JOINTS = ["j0", "j1"]
 def test_status_header_names_every_column():
     assert status_header(2) == [
         "status", "valid_views", "consecutive_lost", "restarted", "missing",
-        "view_0", "view_1", "pose_ms", "yolo_ms", "nlf_ms", "reconstruct_ms", "ik_ms"]
-    assert status_header(2, timestamps=True)[-2:] == ["time_0", "time_1"]
+        "view_0", "view_1", "pose_ms", "yolo_ms", "nlf_ms", "reconstruct_ms", "ik_ms",
+        "person_changed"]
+    # Appended last, after the capture times too: existing columns keep their place.
+    assert status_header(2, timestamps=True)[-3:] == ["time_0", "time_1", "person_changed"]
+
+
+def test_person_changed_is_recorded_while_it_holds():
+    nobody = FrameResult(FrameStatus.LOST)
+    warned = FrameResult(FrameStatus.LOST, person_changed="nobody tracked for 3.0 s")
+    assert frame_rows(nobody, MARKERS, JOINTS, 1)[2]["person_changed"] == ""
+    assert frame_rows(warned, MARKERS, JOINTS, 1)[2]["person_changed"] == "nobody tracked for 3.0 s"
 
 
 def test_a_tracked_frame_gives_its_values_and_status():

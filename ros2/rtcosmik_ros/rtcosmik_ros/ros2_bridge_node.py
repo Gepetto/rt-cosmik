@@ -132,8 +132,6 @@ class RTCosmikMarkerBridge(Node):
         # frame processed (docs/howto/ros2.md, "The status").
         self.status_publisher_ = self.create_publisher(
             DiagnosticArray, '/rtcosmik/status', self._reliable_qos)
-        # Why the tracked person may have changed, since the last calibration.
-        self._person_changed = ''
         # Calibrates the model anew, for a new person, on the next frame they
         # are tracked in (FramePipeline.recalibrate), as 'c' in a live session.
         self._recalibrate = threading.Event()
@@ -591,15 +589,11 @@ class RTCosmikMarkerBridge(Node):
                     self._recalibrate.clear()
                     pipeline.recalibrate()
                 result = pipeline.process(frames)
-                if pipeline.collision_body is not self._collision_body:
-                    if pipeline.collision_body is None:
+                if result.collision_body is not self._collision_body:
+                    if result.collision_body is None:
                         # Recalibrated: the previous person's capsules go.
                         self._clear_collision_markers(frame_stamp)
-                    self._collision_body = pipeline.collision_body
-                if result.person_changed:
-                    self._person_changed = result.person_changed
-                elif result.status is FrameStatus.CALIBRATING:
-                    self._person_changed = ''
+                    self._collision_body = result.collision_body
                 # Every processed frame is recorded and its status published, lost ones too.
                 recorder.record(counters, capture_times, result)
                 self._publish_status(result, frame_stamp, capture_times)
@@ -607,13 +601,14 @@ class RTCosmikMarkerBridge(Node):
                     continue
 
                 if result.status is FrameStatus.CALIBRATING:
-                    human_model, human_data = pipeline.solver.model, pipeline.solver.data
+                    calibrated = result.calibrated_model
+                    human_model, human_data = calibrated.model, calibrated.data
                     self._has_freeflyer_model = self._model_has_freeflyer(human_model)
                     self._write_scaled_urdf_from_pin_model(
                         human_model,
                         self.scaled_urdf_output_path,
-                        human_visual_model=pipeline.solver.visual_model,
-                        human_collision_model=pipeline.solver.collision_model,
+                        human_visual_model=calibrated.visual_model,
+                        human_collision_model=calibrated.collision_model,
                     )
                     if self._init_done_announced:
                         self._update_robot_description()
@@ -669,9 +664,8 @@ class RTCosmikMarkerBridge(Node):
         """The frame's status on /rtcosmik/status: the status word, a level for
         monitoring tools, and the recording's status columns as values."""
         values = status_values(result, settings.marker_names, self._num_cameras, capture_times)
-        values['person_changed'] = self._person_changed
         level = STATUS_LEVELS[result.status]
-        if self._person_changed and level == DiagnosticStatus.OK:
+        if result.person_changed and level == DiagnosticStatus.OK:
             # Tracked with the model of someone who may have left.
             level = DiagnosticStatus.WARN
         status = DiagnosticStatus(

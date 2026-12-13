@@ -21,7 +21,8 @@ def status_header(num_cameras, timestamps=False):
     return (["status", "valid_views", "consecutive_lost", "restarted", "missing"]
             + [f"view_{i}" for i in range(num_cameras)]
             + [column for column, _ in _TIMINGS]
-            + ([f"time_{i}" for i in range(num_cameras)] if timestamps else []))
+            + ([f"time_{i}" for i in range(num_cameras)] if timestamps else [])
+            + ["person_changed"])
 
 
 def status_values(result, marker_names, num_cameras, timestamps=None):
@@ -53,6 +54,8 @@ def status_values(result, marker_names, num_cameras, timestamps=None):
     if timestamps is not None:
         for i, stamp in enumerate(timestamps):
             status[f"time_{i}"] = float(stamp)
+    # Why the person may have changed since calibration, while it holds.
+    status["person_changed"] = result.person_changed or ""
     return status
 
 

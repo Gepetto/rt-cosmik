@@ -55,7 +55,7 @@ message holds one `DiagnosticStatus`, named `rtcosmik: person tracking`:
   too while `person_changed` is set.
 - `values`: the recordings' status columns, by name, as text: `valid_views`,
   `consecutive_lost`, `restarted`, `missing`, each camera's `view_<i>`
-  (`fresh`, `held`, `none` or `offline`), the timings and capture times. Then
+  (`fresh`, `held`, `none` or `offline`), the timings and capture times, and
   `person_changed`: empty, or why the tracked person may have changed since the
   model was calibrated (below).
 

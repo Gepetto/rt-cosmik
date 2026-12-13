@@ -17,7 +17,7 @@ from test_pipeline_characterization import Q_ATOL
 from rtcosmik.front_end import Views
 from rtcosmik.fusion import Fusion
 from rtcosmik.pipeline.frame_pipeline import (
-    Calibration, FramePipeline, FrameStatus)
+    CalibratedModel, Calibration, FramePipeline, FrameStatus)
 
 
 class RecordedFrontEnd:
@@ -121,7 +121,8 @@ class StubSolver:
 
     instances = []
     residual = 0.0
-    model = None
+    # A calibration scales these (HumanSolver's); FrameResult.calibrated_model holds them.
+    model = data = visual_model = collision_model = None
 
     def __init__(self, *args, **kwargs):
         self.calls = []
@@ -612,14 +613,24 @@ def test_a_person_seen_again_after_3_s_with_nobody_tracked_is_warned_about(
 
 
 
-def test_the_warning_of_a_change_is_on_its_frame(stub_solver):
-    """For a consumer without the log, such as the ROS 2 bridge's status."""
-    pipeline = _pipeline([_person()] * FS + [_unseen()] * (3 * FS) + [_person()] * 3)
+def test_the_warning_of_a_change_holds_until_the_next_calibration(stub_solver):
+    """For a consumer without the log, such as the recordings' person_changed
+    column and the ROS 2 bridge's status: from the frame that warned, LOST
+    frames included, until a recalibration calibrates the new person."""
+    pipeline = _pipeline([_person()] * FS + [_unseen()] * (3 * FS) + [_person()] * 3
+                         + [_unseen()] * 2 + [_person()] * 3)
 
     changed = [pipeline.process(None).person_changed for _ in range(4 * FS + 3)]
+    assert changed[:4 * FS] == [None] * (4 * FS)
+    assert changed[4 * FS:] == ["nobody tracked for 3.0 s"] * 3
+    later = [pipeline.process(None) for _ in range(2)]
+    assert [r.status for r in later] == [FrameStatus.LOST] * 2
+    assert [r.person_changed for r in later] == ["nobody tracked for 3.0 s"] * 2
 
-    assert changed[4 * FS] == "nobody tracked for 3.0 s"
-    assert changed[:4 * FS] + changed[4 * FS + 1:] == [None] * (4 * FS + 2)
+    pipeline.recalibrate()
+    after = [pipeline.process(None) for _ in range(3)]
+    assert after[0].status is FrameStatus.CALIBRATING
+    assert [r.person_changed for r in after] == [None] * 3
 
 def test_nobody_in_view_before_the_first_calibration_is_no_change(stub_solver, caplog):
     pipeline = _pipeline([_unseen()] * (5 * FS) + [_person()] * 2)
@@ -701,8 +712,10 @@ def test_the_collision_body_is_fitted_on_20_samples_after_calibration(stub_solve
 
     bodies = [pipeline.process(None).collision_body for _ in range(100)]
 
-    # Calibrated on frame 0; sampled on frames 0, 4, ..., 76; fitted on the 20th.
-    assert [i for i, body in enumerate(bodies) if body is not None] == [76]
+    # Calibrated on frame 0; sampled on frames 0, 4, ..., 76; fitted on the
+    # 20th, and the body is on every frame from there.
+    assert [i for i, body in enumerate(bodies) if body is not None] == list(range(76, 100))
+    assert all(body is bodies[76] for body in bodies[76:])
     assert fake_fit == [20] and front_end.surface_calls == 20
     assert pipeline.collision_body is bodies[76]
 
@@ -713,7 +726,7 @@ def test_lost_frames_are_not_sampled(stub_solver, fake_fit):
     bodies = [pipeline.process(None).collision_body for _ in range(118)]
 
     # Frames 12 and 16 were lost: two more samples, on 80 and 84.
-    assert [i for i, body in enumerate(bodies) if body is not None] == [84]
+    assert [i for i, body in enumerate(bodies) if body is not None][0] == 84
     assert front_end.surface_calls == 20
 
 
@@ -727,9 +740,26 @@ def test_a_recalibration_fits_the_body_again(stub_solver, fake_fit):
     assert pipeline.collision_body is None
     bodies = [pipeline.process(None).collision_body for _ in range(80)]
 
-    # Calibrated anew on frame 80; fitted on frame 156.
-    assert [80 + i for i, body in enumerate(bodies) if body is not None] == [156]
-    assert fake_fit == [20, 20]
+    # Calibrated anew on frame 80, from which the previous person's body is
+    # gone; the new one fitted on frame 156.
+    assert [80 + i for i, body in enumerate(bodies) if body is not None] == list(range(156, 160))
+    assert bodies[-1].fit == 2 and fake_fit == [20, 20]
+
+
+def test_a_calibration_frame_carries_the_calibrated_model(stub_solver):
+    pipeline = _pipeline([_seen()] * 3)
+    solver = StubSolver.instances[-1]
+    solver.model, solver.data, solver.visual_model, solver.collision_model = (
+        object(), object(), object(), object())
+    results = [pipeline.process(None) for _ in range(2)]
+    pipeline.recalibrate()
+    again = pipeline.process(None)
+
+    for calibrated in (results[0], again):
+        assert calibrated.status is FrameStatus.CALIBRATING
+        assert calibrated.calibrated_model == CalibratedModel(
+            solver.model, solver.data, solver.visual_model, solver.collision_model)
+    assert results[1].calibrated_model is None
 
 
 def test_a_front_end_that_does_not_locate_the_surface_is_refused(stub_solver):

@@ -100,6 +100,7 @@ Both files end with the same columns, which say how each frame was estimated:
 | `view_0`, `view_1`, ... | Each camera, in the order of `--cameras`: `fresh` if its pose was fused, `held` if the detector missed the person and the box was held from an earlier frame, `none` if it did not see the person (no box, or NLF's uncertainty said its box held nobody), `offline` if it sent no frame: it sent none for more than 0.5 s while the others did, and the frame was processed without it (see [Live capture](live.md#when-a-camera-stops)) |
 | `pose_ms`, `yolo_ms`, `nlf_ms`, `reconstruct_ms`, `ik_ms` | The frame's processing times in ms: the whole pose estimation, its person detection (with `detection_trigger = "when_lost"`, near zero on frames where the boxes come from the keypoints), its NLF inference, the fusion, and the inverse kinematics; `nan` for a stage that did not run |
 | `time_0`, `time_1`, ... | Live runs only: when each camera's frame was grabbed, read from the computer's clock, in seconds since 1970-01-01 UTC; `nan` for an offline camera |
+| `person_changed` | Empty, or why the tracked person may have changed since the model was calibrated (someone tracked after 3 s with nobody, or body proportions off those calibrated), from the frame that warned until the next calibration (see [Live capture](live.md#when-the-person-changes)) |
 
 A held view is fused only next to a fresh one; a frame whose every view was held
 is lost (see [ADR-0007](adr/0007-observation-validity-contract.md)). Offline
