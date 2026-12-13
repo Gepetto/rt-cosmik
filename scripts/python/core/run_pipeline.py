@@ -18,7 +18,6 @@ import meshcat.geometry as g
 import numpy as np
 import torch
 import pinocchio as pin 
-from pinocchio.visualize import MeshcatVisualizer
 
 from rtcosmik.config_loader import settings
 from rtcosmik.model_weights import detection_for
@@ -32,7 +31,7 @@ from rtcosmik.saver.csv_saver import REBA_COLUMNS, CSVSaver, frame_rows, reba_ro
 from rtcosmik.saver.hotkeys import TerminalHotkeys
 from rtcosmik.viewer.async_display import AsyncDisplay
 from rtcosmik.viewer.comfi_scene import ComfiScene, TrialAssets
-from rtcosmik.viewer.viewer import ViewerServer
+from rtcosmik.viewer.viewer import Viewer, ViewerServer
 from rtcosmik.utils.dataset import (
     TRIAL_CLI_EPILOG, add_trial_arguments, load_subject, resolve_trial, run_variant)
 from rtcosmik.pipeline.pipeline import PipelineProcess
@@ -66,6 +65,26 @@ def _calibrated_kinematics(calibrated):
             "joint_placements": [np.asarray(model.jointPlacements[i].translation).tolist()
                                  for i in range(model.njoints)]}
 
+
+
+def _draw_person(vis, calibrated, args):
+    """Load the calibrated person into the viewer, on the calibration frame;
+    returns what poses them, ``(frame, q)``. A dataset trial is drawn in the
+    room it was recorded in (settings.viewer_scene); anything else, or a scene
+    that cannot be built, is the body alone. Run on the display thread."""
+    if settings.viewer_scene and args.dataset:
+        try:
+            scene = ComfiScene(vis, TrialAssets.resolve(
+                args.dataset, args.participant, args.task, args.cameras))
+            scene.add_body("estimate", calibrated.model, calibrated.visual_model)
+            # The robot follows the recording: its state at this video frame.
+            return lambda frame, q: scene.show(frame, {"estimate": q})
+        except Exception as exc:
+            LOGGER.warning("[VIZ] scene not drawn (%s: %s); body only",
+                           type(exc).__name__, exc)
+    body = Viewer(calibrated.model, calibrated.collision_model, calibrated.visual_model,
+                  settings.marker_names, vis=vis)
+    return lambda frame, q: body.display_q(q)
 
 
 def main(args):
@@ -215,10 +234,16 @@ def main(args):
     else: # offline mode
 
         # --- 1. INITIALISATION MESHCAT ---
-        vis = meshcat.Visualizer()
-        LOGGER.info(f"[INFO] Meshcat visualizer available here: {vis.url()}")
-
-        vis_markers = vis["markers"]
+        # Every viewer call after this one runs on the display thread
+        # (AsyncDisplay): a viewer that fails or stops answering is left
+        # behind, and the run goes on.
+        try:
+            vis = meshcat.Visualizer()
+            LOGGER.info(f"[INFO] Meshcat visualizer available here: {vis.url()}")
+        except Exception as exc:
+            vis = None
+            LOGGER.warning("[VIZ] no viewer (%s: %s); the run goes on without it",
+                           type(exc).__name__, exc)
 
         paths = video_paths
         NUM_CAMERAS = len(paths)
@@ -260,16 +285,15 @@ def main(args):
             )
             calibrated = None   # the last calibration's model, for run_info.json
 
-            display = AsyncDisplay(logger=LOGGER)
+            display = AsyncDisplay(enabled=vis is not None, logger=LOGGER)
             display.__enter__()
+            person = {}   # "pose": what draws the person, once loaded in the viewer
 
             stage_ms = {"read": [], "pose": [], "reconstruct": [], "ik": [],
                         "display": [], "save": [], "frame": []}
             # NLFEstimator already reports its own split; it was being discarded.
             pose_parts = {"yolo": [], "h2d+pre": [], "nlf": []}
             calibration_ms = None
-            viewer_setup_ms = 0.0   # subtracted from the frame it occurs in
-            viewer_total_ms = 0.0   # kept for the summary
             first_frame_calibration_ms = 0.0  # subtracted from frame 0
 
             while True:
@@ -316,8 +340,8 @@ def main(args):
                 t_disp0=time.perf_counter()
                 display.submit(
                     lambda pts=augmented_markers.T.copy(), col=colors.copy():
-                    vis_markers.set_object(g.PointCloud(position=pts, color=col,
-                                                        size=0.02)))
+                    vis["markers"].set_object(g.PointCloud(position=pts, color=col,
+                                                           size=0.02)))
                 display_ms = (time.perf_counter()-t_disp0)*1e3
 
                 if result.status is FrameStatus.CALIBRATING:
@@ -329,54 +353,17 @@ def main(args):
                     calibration_ms = frame_ms["ik"]
                     first_frame_calibration_ms = calibration_ms
                     calibrated = result.calibrated_model
-                    human_model = calibrated.model
-
-                    # Also one-off, and also excluded: loadViewerModel uploads
-                    # the whole human mesh to the meshcat server over a
-                    # websocket, which is ~1 s. Left in, it lands in the frame
-                    # statistics as a single ~1000 ms outlier that looks like a
-                    # solver stall.
-                    t_viz0=time.perf_counter()
-                    # A dataset trial is drawn in the room it was recorded in
-                    # (settings.viewer_scene); anything else, or a scene that
-                    # cannot be built, falls back to the body alone.
-                    scene = None
-                    if settings.viewer_scene and args.dataset:
-                        try:
-                            scene = ComfiScene(vis, TrialAssets.resolve(
-                                args.dataset, args.participant, args.task, args.cameras))
-                            scene.add_body("estimate", human_model, calibrated.visual_model)
-                        except Exception as exc:
-                            LOGGER.warning("[VIZ] scene not drawn (%s: %s); body only",
-                                           type(exc).__name__, exc)
-                            scene = None
-                    if scene is None:
-                        # Init meshcat viewer for human
-                        viz_human = MeshcatVisualizer(
-                            human_model, calibrated.collision_model, calibrated.visual_model)
-                        viz_human.initViewer(vis, open=True)
-
-                        # Don't delete the whole Meshcat tree: keep '/markers' etc.
-                        try:
-                            vis["ref"].delete()
-                        except Exception:
-                            pass
-                        viz_human.loadViewerModel("ref")
-
-                        viz_human.viewer["/Background"].set_property("top_color", [1, 1, 1])
-                        viz_human.viewer["/Background"].set_property("bottom_color", [0.65, 0.65, 0.65])
-                    viewer_setup_ms = (time.perf_counter()-t_viz0)*1e3
-                    viewer_total_ms = viewer_setup_ms
+                    # Loading the person in the viewer uploads the whole mesh,
+                    # about 1 s: on the display thread, it stays out of this
+                    # loop and of the frame statistics.
+                    display.submit(lambda c=calibrated: person.__setitem__(
+                        "pose", _draw_person(vis, c, args)), keep=True)
                 else:
                     stage_ms["ik"].append(frame_ms["ik"])
 
                 t_disp1=time.perf_counter()
-                if scene is not None:
-                    # The robot follows the recording: its state at this video frame.
-                    display.submit(lambda qq=np.array(q, copy=True), frame=frames_read - 1:
-                                   scene.show(frame, {"estimate": qq}))
-                else:
-                    display.submit(lambda qq=np.array(q, copy=True): viz_human.display(qq))
+                display.submit(lambda qq=np.array(q, copy=True), frame=frames_read - 1:
+                               person["pose"](frame, qq) if "pose" in person else None)
                 display_ms += (time.perf_counter()-t_disp1)*1e3
                 stage_ms["display"].append(display_ms)
                 stage_ms["save"].append(save_ms)
@@ -386,12 +373,9 @@ def main(args):
                 stage_ms["read"].append((t_read-t0)*1e3)
                 stage_ms["pose"].append(frame_ms["pose"])
                 stage_ms["reconstruct"].append(frame_ms["reconstruct"])
-                # One-off setup is charged to its own line, not to this frame. Both
-                # of them: the model build and the viewer upload happen on frame 0
-                # and together were showing up as a ~1000 ms "frame" outlier.
-                one_off = viewer_setup_ms + first_frame_calibration_ms
-                stage_ms["frame"].append((t1-t0)*1e3 - one_off)
-                viewer_setup_ms = 0.0
+                # The model's calibration is charged to its own line, not to
+                # this frame, where it showed as a ~1000 ms "frame" outlier.
+                stage_ms["frame"].append((t1-t0)*1e3 - first_frame_calibration_ms)
                 first_frame_calibration_ms = 0.0
                 if frames_read % 100 == 0:
                     print(f"  {frames_read} frames, last {(t1-t0)*1e3:.1f} ms", flush=True)
@@ -406,7 +390,7 @@ def main(args):
         if stage_ms["frame"]:
             if calibration_ms is not None:
                 print(f"\nOne-off setup, excluded below: model calibration "
-                      f"{calibration_ms/1000:.1f} s, viewer {viewer_total_ms/1000:.1f} s")
+                      f"{calibration_ms/1000:.1f} s")
             print(f"Timing over {len(stage_ms['frame'])} frames "
                   f"(median / p95 / max, ms; @ = frame of the max):")
             for name in ("read", "pose", "reconstruct", "ik", "display",

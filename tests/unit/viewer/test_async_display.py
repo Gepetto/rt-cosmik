@@ -3,6 +3,7 @@
 That is its whole reason to exist, so these check the drop behaviour rather than
 the drawing: a viewer that falls behind has to lose frames, not block.
 """
+import logging
 import os
 import sys
 import threading
@@ -52,15 +53,51 @@ def test_keeps_up_at_pipeline_rate():
     assert len(done) == 30
 
 
-def test_a_failing_update_does_not_kill_the_run():
-    """An offline sweep is about the CSV output, not the preview."""
+def test_a_failing_viewer_is_turned_off_and_the_run_goes_on(caplog):
+    """An offline sweep is about the CSV output, not the preview (ticket 69):
+    one warning, and no more calls to a viewer that failed."""
     after = []
+    with caplog.at_level(logging.WARNING):
+        with AsyncDisplay() as display:
+            display.submit(lambda: 1 / 0)
+            for _ in range(100):
+                if not display.enabled:
+                    break
+                time.sleep(0.01)
+            assert display.submit(lambda: after.append(True)) is False
+    assert after == [] and not display.enabled
+    warnings = [r.getMessage() for r in caplog.records if r.levelno >= logging.WARNING]
+    assert len(warnings) == 1 and "ZeroDivisionError" in warnings[0] and "goes on" in warnings[0]
+
+
+def test_a_viewer_that_stops_answering_holds_neither_submit_nor_close(caplog):
+    """Once meshcat's server has died, every call waits forever (ticket 69)."""
+    never = threading.Event()
+    started = time.perf_counter()
+    with caplog.at_level(logging.WARNING):
+        with AsyncDisplay() as display:
+            display.submit(never.wait)
+            for _ in range(50):
+                display.submit(lambda: None)
+    assert time.perf_counter() - started < 3.0      # close waits 2 s at most
+    assert any("stopped answering" in r.getMessage() for r in caplog.records)
+    never.set()
+
+
+def test_a_setup_replaces_a_pending_update_instead_of_being_dropped():
+    ran, busy = [], threading.Event()
     with AsyncDisplay() as display:
-        display.submit(lambda: 1 / 0)
+        display.submit(busy.wait)                       # holds the thread
         time.sleep(0.05)
-        display.submit(lambda: after.append(True))
-        time.sleep(0.1)
-    assert after == [True]
+        display.submit(lambda: ran.append("update"))    # pending
+        assert display.submit(lambda: ran.append("setup"), keep=True) is True
+        assert display.submit(lambda: ran.append("later")) is False   # the setup stays
+        busy.set()
+        for _ in range(100):
+            if ran:
+                break
+            time.sleep(0.01)
+    assert ran == ["setup"]
 
 
 def test_disabled_is_a_noop():

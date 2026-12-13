@@ -43,7 +43,8 @@ class Viewer:
     """Draw a calibrated human model and its landmarks in a Meshcat viewer.
 
     Loads the model in a Meshcat server, whose URL is logged: the one at
-    ``zmq_url`` (a :class:`ViewerServer`), or else a server of its own.
+    ``zmq_url`` (a :class:`ViewerServer`), or else a server of its own; or in
+    the viewer ``vis`` given.
 
     Args:
         model, collision_model, visual_model: the Pinocchio models of the
@@ -51,9 +52,10 @@ class Viewer:
         marker_names: names of the landmarks to draw.
         freeflyer: whether the model has a free-flyer root joint.
         zmq_url: the server to draw in; None starts one.
+        vis: a ``meshcat.Visualizer`` to draw in, instead of a server.
     """
     def __init__(self, model, collision_model, visual_model, marker_names, freeflyer=True,
-                 zmq_url=None):
+                 zmq_url=None, vis=None):
         self.model = model
         self.collision_model = collision_model 
         self.visual_model = visual_model
@@ -61,8 +63,10 @@ class Viewer:
         self.marker_names = marker_names
         self.freeflyer = freeflyer
         
-        self.vis = meshcat.Visualizer(zmq_url=zmq_url)
-        LOGGER.info(f"[INFO] Meshcat visualizer available here: {self.vis.url()}")
+        if vis is None:
+            vis = meshcat.Visualizer(zmq_url=zmq_url)
+            LOGGER.info(f"[INFO] Meshcat visualizer available here: {vis.url()}")
+        self.vis = vis
         self.vis_markers = self.vis["markers"]
 
         self.marker_colors = np.zeros((3,len(self.marker_names)))

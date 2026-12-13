@@ -17,6 +17,13 @@ import logging
 
 LOGGER = logging.getLogger(__name__)
 
+def _draw(viewer, markers, q):
+    """Draw the landmarks and the person, once the viewer is built."""
+    if viewer is not None:
+        viewer.display_markers(markers)
+        viewer.display_q(q)
+
+
 class PipelineProcess(Process):
     """Turn the images the camera processes publish into joint angles, live.
 
@@ -165,7 +172,9 @@ class PipelineProcess(Process):
                             saving_flag=self.saving_flag, logger=self.logger).start()
         display = AsyncDisplay(logger=self.logger)
         display.__enter__()
-        viewer = None
+        # "viewer": the person's Viewer, built on the display thread, where a
+        # viewer that fails or stops answering cannot stop the session.
+        person = {}
         reader = NewestFrames(self.frame_counters, self.camera_buffers, self.camera_locks,
                               self.timestamp_buffers, self.frame_shape, logger=self.logger)
 
@@ -208,21 +217,19 @@ class PipelineProcess(Process):
                         if self.calibrated_event is not None:
                             self.calibrated_event.set()
                         calibrated = result.calibrated_model
-                        viewer = Viewer(calibrated.model,
-                                        calibrated.collision_model,
-                                        calibrated.visual_model,
-                                        self.settings.marker_names,
-                                        zmq_url=self.viewer_url)
+                        person.pop("viewer", None)
+                        display.submit(lambda c=calibrated: person.__setitem__("viewer", Viewer(
+                            c.model, c.collision_model, c.visual_model,
+                            self.settings.marker_names, zmq_url=self.viewer_url)), keep=True)
                     else:
                         stage_ms["ik"].append(frame_ms["ik"])
 
                         stage_ms["record"].append(record_ms)
 
                         t_disp0 = time.perf_counter()
-                        if viewer is not None:
-                            display.submit(
-                                lambda m=dict(mks_dict), qq=np.array(q, copy=True):
-                                (viewer.display_markers(m), viewer.display_q(qq)))
+                        display.submit(
+                            lambda m=dict(mks_dict), qq=np.array(q, copy=True):
+                            _draw(person.get("viewer"), m, qq))
                         stage_ms["display"].append(
                             (time.perf_counter()-t_disp0)*1e3)
                         stage_ms["wait"].append((t_wait-t_loop0)*1e3)
