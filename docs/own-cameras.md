@@ -20,8 +20,15 @@ and two operators tracked live next to a robot.
 
 ## 1. Place the cameras
 
-Frame the whole working area in every view. Then place the cameras for what you
-measure (see [Accuracy](accuracy.md)):
+Frame the whole working area in every view: `run_cameras.py` shows every
+attached camera's live image in the viewer, at the URL it prints (Ctrl-C
+stops). Then place the cameras for what you measure (see
+[Accuracy](accuracy.md)):
+
+```bash
+python3 scripts/python/core/run_cameras.py
+```
+
 
 - **Joint angles only**, for ergonomics: one camera is almost as accurate as
   four.

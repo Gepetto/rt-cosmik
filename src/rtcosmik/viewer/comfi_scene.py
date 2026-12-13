@@ -251,14 +251,17 @@ class ComfiScene:
         calibration: the run's :class:`~rtcosmik.calibration.Calibration`: its
             cameras are drawn, with their images; None draws no camera.
         assets: a :class:`TrialAssets`, or None for a bare floor.
+        cameras: without a calibration, the ids of the cameras whose images
+            :meth:`show_images` shows, unplaced.
         table_rgba, robot_rgba: override the table and robot colours (e.g. a
             light grey so bodies stand out); None keeps the dataset's look.
     """
 
-    def __init__(self, recording, calibration=None, assets=None, table_rgba=None,
+    def __init__(self, recording, calibration=None, assets=None, cameras=None, table_rgba=None,
                  robot_rgba=None):
         self.recording = recording
         self.calibration = calibration
+        self._cameras = list(cameras or ())
         self.assets = assets or TrialAssets()
         self.bodies = {}
         self.robot = None
@@ -276,6 +279,8 @@ class ComfiScene:
     # -- static elements ---------------------------------------------------
 
     def _camera_ids(self):
+        if self.calibration is None:
+            return self._cameras
         cameras = self.calibration.cameras
         return list(cameras) if cameras is not None else list(range(self.calibration.num_cameras))
 
@@ -341,8 +346,6 @@ class ComfiScene:
     def show_images(self, images):
         """Each camera's image (BGR, in the calibration's camera order), shrunk
         to IMAGE_WIDTH px wide; None for a camera without one."""
-        if self.calibration is None:
-            return
         for index, (camera_id, image) in enumerate(zip(self._camera_ids(), images)):
             if image is None:
                 continue
@@ -350,13 +353,13 @@ class ComfiScene:
             scale = IMAGE_WIDTH / width
             size = (IMAGE_WIDTH, int(round(height * scale)))
             entity = f"world/cameras/camera_{camera_id}/image"
-            if camera_id not in self._image_scale:
+            if camera_id not in self._image_scale and self.calibration is not None:
                 K = np.array(self.calibration.intrinsics[index], dtype=float)
                 K[:2] *= scale
                 self.recording.log(entity, rr.Pinhole(
                     image_from_camera=K, resolution=list(size),
                     camera_xyz=rr.ViewCoordinates.RDF, image_plane_distance=0.4), static=True)
-                self._image_scale[camera_id] = scale
+            self._image_scale[camera_id] = scale
             small = cv2.resize(image, size, interpolation=cv2.INTER_AREA)
             _, jpeg = cv2.imencode(".jpg", small, [cv2.IMWRITE_JPEG_QUALITY, JPEG_QUALITY])
             self.recording.log(entity, rr.EncodedImage(contents=jpeg.tobytes(),
@@ -365,12 +368,16 @@ class ComfiScene:
     def set_markers(self, name, positions, rgba=(0.5, 0.5, 0.5, 1.0), radius=0.012):
         """Draw a marker set: (n, 3) world positions, non-finite rows left out,
         under ``world/markers/<name>``, and projected into each camera's image
-        once it has one (points behind a camera left out)."""
+        once it has one (points behind a camera left out). ``rgba``: one colour,
+        or one per point."""
         positions = np.asarray(positions, dtype=float).reshape(-1, 3)
-        positions = positions[np.isfinite(positions).all(axis=1)]
-        colour = _rgba8(rgba)
+        shown = np.isfinite(positions).all(axis=1)
+        positions = positions[shown]
+        rgba = np.asarray(rgba, dtype=float)
+        colours = (np.array([_rgba8(c) for c in rgba[shown]], dtype=np.uint8).reshape(-1, 4)
+                   if rgba.ndim == 2 else np.array([_rgba8(rgba)], dtype=np.uint8))
         self.recording.log(f"world/markers/{name}",
-                           rr.Points3D(positions, radii=radius, colors=[colour]))
+                           rr.Points3D(positions, radii=radius, colors=colours))
         if self.calibration is None:
             return
         reference = (positions - self.calibration.world_T) @ self.calibration.world_R
@@ -380,7 +387,8 @@ class ComfiScene:
             if scale is None:
                 continue
             R, T = self.calibration.projections[index][:, :3], self.calibration.projections[index][:, 3]
-            ahead = reference[(reference @ R.T + T)[:, 2] > 0]
+            in_front = (reference @ R.T + T)[:, 2] > 0
+            ahead = reference[in_front]
             pixels = np.empty((0, 2))
             if len(ahead):
                 K = np.array(self.calibration.intrinsics[index], dtype=float)
@@ -390,8 +398,8 @@ class ComfiScene:
                     ahead, cv2.Rodrigues(np.asarray(R, dtype=float))[0], np.asarray(T, dtype=float),
                     K, None if dist is None else np.asarray(dist, dtype=float))
                 pixels = projected.reshape(-1, 2)
-            self.recording.log(f"world/cameras/camera_{camera_id}/image/{name}",
-                               rr.Points2D(pixels, radii=2.5, colors=[colour]))
+            self.recording.log(f"world/cameras/camera_{camera_id}/image/{name}", rr.Points2D(
+                pixels, radii=2.5, colors=colours[in_front] if len(colours) > 1 else colours))
 
     def clear_markers(self, name):
         """Remove a marker set, in 3D and from the images, from now on."""

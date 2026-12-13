@@ -1,52 +1,39 @@
+#!/usr/bin/env python3
+"""Show every attached camera's live image in the viewer: to frame the cameras
+before calibrating them. Ctrl-C stops.
+
+    python3 scripts/python/core/run_cameras.py
+"""
 import sys
 from pathlib import Path
 
 SRC_ROOT = Path(__file__).resolve().parents[3] / "src"
 if str(SRC_ROOT) not in sys.path:
     sys.path.insert(0, str(SRC_ROOT))
+import logging
+from multiprocessing import set_start_method
 
 from rtcosmik.config_loader import settings
 from rtcosmik.camera.cam_utils import list_cameras
-from rtcosmik.camera.camera import Camera, DisplayConsumer
-from rtcosmik.utils.mp_utils import create_camera_shared_ressources, run_session
+from rtcosmik.front_end.preview import preview_live
+
+logging.basicConfig(
+    level=logging.INFO,
+    format="%(asctime)s | %(levelname)s | %(name)s | %(message)s",
+    force=True
+)
+
+LOGGER = logging.getLogger(__name__)
+
 
 def main():
-    cameras = list_cameras()
-    NUM_CAMERAS = len(cameras)
-    FRAME_SHAPE = (settings.height, settings.width, 3)
+    # Before a calibration, the cameras are their /dev/video numbers.
+    devices = sorted(list_cameras())
+    if not devices:
+        raise SystemExit("no camera attached (v4l2-ctl --list-devices)")
+    sys.exit(preview_live(settings, "images", devices, devices, logger=LOGGER))
 
-    camera_buffers, camera_timestamps, camera_locks, frame_counters, camera_barrier, stop_event = create_camera_shared_ressources(NUM_CAMERAS, FRAME_SHAPE)
-    
-    # Create camera processes
-    camera_processes = [
-        Camera(list(cameras.keys())[i], 
-               camera_buffers[i], 
-               camera_timestamps[i], 
-               camera_locks[i], 
-               frame_counters[i], 
-               camera_barrier, 
-               stop_event,
-               FRAME_SHAPE, 
-               settings.fs, 
-               settings.fourcc,)
-        for i in range(NUM_CAMERAS)
-    ]
-
-    # Create display consumer
-    display = DisplayConsumer(frame_counters =frame_counters,
-        camera_buffers=camera_buffers,
-        camera_locks=camera_locks,
-        timestamp_buffers=camera_timestamps,
-        stop_event=stop_event,
-        frame_shape=FRAME_SHAPE,
-        num_cameras=NUM_CAMERAS
-    )
-
-    processes = camera_processes   + [display]
-
-    status = run_session(processes, stop_event, camera_barrier)
-    if status:
-        sys.exit(status)
 
 if __name__ == "__main__":
+    set_start_method("spawn")
     main()

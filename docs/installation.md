@@ -32,8 +32,8 @@ Each call then starts a container with:
 
 - the GPU;
 - every device under `/dev`, so the cameras;
-- the host network, so the 3D viewer's URL opens in the host's browser;
-- the host's display, for the OpenCV windows of camera calibration and preview;
+- the host network, so the viewer's URL opens in the host's browser;
+- the host's display, for the OpenCV windows of camera calibration;
 - your checkout mounted at `/root/workspace/rt-cosmik`.
 
 The container is removed when you exit it. Everything worth keeping lives in

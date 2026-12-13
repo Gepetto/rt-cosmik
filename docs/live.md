@@ -209,5 +209,9 @@ python3 scripts/python/eval/frame_drops.py output/<run>/markers.csv
 
 `run_pose_estimation.py` (the pose estimator of `settings.py` only, each
 view's landmarks and box drawn over its image) and `run_triangulation.py`
-(through fusion, in 3D) accept the same trial arguments, which is handy for
-isolating a stage or checking a rig.
+(through fusion: the points in 3D, coloured by side, with the cameras and the
+points projected into their images) accept the same trial arguments, which is
+handy for isolating a stage or checking a rig and its calibration.
+`run_cameras.py` shows the attached cameras' images alone, before any
+calibration. Each serves its viewer as `run_pipeline.py` does; live, a camera
+that stops is left out once it is offline, as in a session.

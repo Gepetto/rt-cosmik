@@ -1,215 +1,252 @@
-"""A live preview of the pose estimator, to check a rig before a session.
+"""Previews of a rig in the viewer, to check it before a session.
 
-:class:`DisplayConsumer` reads the camera processes' shared memory, runs the
-front end of the settings (:class:`~rtcosmik.front_end.estimator.EstimatorFrontEnd`)
-and shows each view's landmarks over its image, or the fused points in 3D.
+As a mode says (:data:`MODES`): ``"images"``, every camera's image
+(``run_cameras.py``); ``"landmarks"``, each view with the pose estimator's
+landmarks and tracked box drawn over it (``run_pose_estimation.py``);
+``"fused"``, the views fused into 3D points, coloured by side and projected
+into the images, beside the reference camera's own (``run_triangulation.py``).
+
+:class:`Preview` draws one set of frames, the same way live and offline. Live,
+:class:`PreviewProcess` reads the cameras as the pipeline does
+(:class:`~rtcosmik.camera.camera.NewestFrames`): a camera that stops is left
+out once it is offline, and the preview goes on with the others.
+:func:`preview_live` and :func:`preview_offline` run a whole preview, with the
+viewer's server, for the scripts.
 """
 import logging
+import time
 from multiprocessing import Process
 
-import cv2
-import meshcat
-import meshcat.geometry as g
 import numpy as np
-import torch
+import rerun.blueprint as rrb
 
-from rtcosmik.front_end.estimator import EstimatorFrontEnd
-from rtcosmik.fusion import Fusion
+from rtcosmik.camera.camera import NewestFrames
 from rtcosmik.utils.mp_utils import StopRequest
+from rtcosmik.viewer.comfi_scene import ComfiScene
+from rtcosmik.viewer.server import connect_recording, keep_open, start_viewer
 
 LOGGER = logging.getLogger(__name__)
 
+MODES = ("images", "landmarks", "fused")
+#: The fused points' colours by side; the arms' medial points stand out.
+MIDLINE, RIGHT, LEFT, MEDIAL = ((0.1, 0.4, 1.0, 1.0), (0.0, 0.8, 0.0, 1.0),
+                                (0.9, 0.1, 0.1, 1.0), (0.0, 0.0, 0.0, 1.0))
+MEDIAL_NAMES = ("RMELB", "RMWRI", "LMELB", "LMWRI")
+#: The reference camera's own landmarks, beside the fused ones.
+REFERENCE_RGBA = (1.0, 0.6, 0.0, 1.0)
 
-class DisplayConsumer(Process):
-    """Run the pose estimator live on the cameras' images and show what it sees,
-    to check a rig: ``settings.pose_estimator``, as the pipeline will run it.
 
-    Without ``with_triangul``, the landmarks of every view are drawn over its
-    image in an OpenCV window. With it, the views are fused into 3D points
-    (:class:`~rtcosmik.fusion.Fusion`, by ``settings.fusion``) and drawn
-    in the 3D viewer, in the world frame: midline blue, right side green,
-    left side red, medial arm points black. Used by
-    ``run_pose_estimation.py`` and ``run_triangulation.py``.
+def side_colours(marker_names):
+    """Each landmark's colour: right side, left side, midline, or medial arm point."""
+    return np.array([MEDIAL if name in MEDIAL_NAMES
+                     else RIGHT if name.startswith(("R", "right_"))
+                     else LEFT if name.startswith(("L", "left_"))
+                     else MIDLINE for name in marker_names])
+
+
+def blueprint(camera_ids, mode):
+    """The layout: the camera images, beside the 3D view for the fused points."""
+    images = rrb.Grid(*[rrb.Spatial2DView(origin=f"world/cameras/camera_{camera_id}/image",
+                                          name=f"camera {camera_id}")
+                        for camera_id in camera_ids])
+    if mode != "fused":
+        return rrb.Blueprint(images, collapse_panels=True)
+    return rrb.Blueprint(rrb.Horizontal(rrb.Spatial3DView(origin="world", name="3D"), images,
+                                        column_shares=[3, 2]),
+                         collapse_panels=True)
+
+
+class Preview:
+    """Draw sets of frames in a recording, as ``mode`` says; the same live and offline.
+
+    Args:
+        recording: a ``rerun.RecordingStream``.
+        mode: one of :data:`MODES`.
+        camera_ids: the cameras' ids, in the order of the frames.
+        calibration: the rig's :class:`~rtcosmik.calibration.Calibration`, for
+            ``"fused"``: the cameras are placed in 3D.
+        front_end: the pose estimator, as
+            :class:`~rtcosmik.front_end.estimator.EstimatorFrontEnd`, for
+            ``"landmarks"`` and ``"fused"``.
+        settings: the settings, for ``"fused"`` (the landmarks and the fusion rule).
+    """
+
+    def __init__(self, recording, mode, camera_ids, calibration=None, front_end=None,
+                 settings=None):
+        if mode not in MODES:
+            raise ValueError(f"preview mode {mode!r}: one of {MODES}")
+        self.recording, self.mode, self.front_end = recording, mode, front_end
+        self.camera_ids = list(camera_ids)
+        recording.send_blueprint(blueprint(self.camera_ids, mode))
+        fused = mode == "fused"
+        self.scene = ComfiScene(recording, calibration if fused else None, cameras=self.camera_ids)
+        if fused:
+            from rtcosmik.fusion import Fusion
+            self.calibration = calibration
+            self.fusion = Fusion(calibration, len(settings.marker_names), settings.fusion)
+            self.colours = side_colours(settings.marker_names)
+
+    def show(self, frame, frames, time=None):
+        """Draw one set of frames (BGR, None for a camera without one); ``time``
+        is when it was captured (s since the epoch), live."""
+        self.recording.set_time("frame", sequence=frame)
+        if time is not None:
+            self.recording.set_time("time", timestamp=time)
+        if self.mode == "images":
+            self.scene.show_images(frames)
+            return
+        # As FramePipeline does: a camera without an image is a black one.
+        shape = next(image.shape for image in frames if image is not None)
+        filled = [np.zeros(shape, np.uint8) if image is None else image for image in frames]
+        views, _ = self.front_end(filled)
+        if self.mode == "landmarks":
+            drawn = self.front_end.draw(filled)
+            self.scene.show_images([None if image is None else shown
+                                    for image, shown in zip(frames, drawn)])
+            return
+        self.scene.show_images(frames)
+        offline = tuple(i for i, image in enumerate(frames) if image is None)
+        fused = self.fusion(views, offline=offline)
+        reference = f"camera_{self.camera_ids[0]}"
+        if not fused.views:
+            self.scene.clear_markers("fused")
+            self.scene.clear_markers(reference)
+            return
+        self.scene.set_markers("fused", fused.points, self.colours)
+        own = views.poses3d[0]
+        if own is None or 0 in offline:
+            self.scene.clear_markers(reference)
+        else:
+            calibration = self.calibration
+            self.scene.set_markers(reference, np.asarray(own) @ calibration.world_R.T
+                                   + calibration.world_T, REFERENCE_RGBA)
+
+
+def show_newest(reader, preview, frame):
+    """Draw the newest set of a live rig's frames (a :class:`NewestFrames`), if
+    there is one; whether one was drawn."""
+    frame_set = reader.read()
+    if frame_set is None:
+        return False
+    preview.show(frame, frame_set.frames, time=frame_set.captured)
+    return True
+
+
+class PreviewProcess(Process):
+    """A live preview of the rig, drawn in the viewer its session's parent serves.
 
     Args:
         settings: the RT-COSMIK settings object.
+        mode, camera_ids, calibration: as :class:`Preview` takes them.
         frame_counters, camera_buffers, camera_locks, timestamp_buffers: the
-            shared memory of the camera processes, one entry per camera (see
+            camera processes' shared memory, one entry per camera (see
             :func:`~rtcosmik.utils.mp_utils.create_camera_shared_ressources`).
         stop_event: set to stop the process.
-        calibration: the rig's :class:`~rtcosmik.calibration.Calibration`.
         frame_shape: ``(height, width, 3)`` of the images.
-        num_cameras: number of cameras.
-        with_triangul: fuse the views and show them in 3D, in the world frame.
+        viewer_url: the viewer's server (``RerunServer.grpc_url``).
         logger: optional logger.
     """
-    def __init__(self,
-                 settings,
-                 frame_counters,
-                 camera_buffers, 
-                 camera_locks, 
-                 timestamp_buffers, 
-                 stop_event,
-                 calibration,
-                 frame_shape: tuple = (720, 1280, 3),
-                 num_cameras: int = 2,
-                 with_triangul=False,
-                 logger=None,
-                 ):
-        super().__init__(name="display")
-        self.camera_buffers = camera_buffers
-        self.camera_locks = camera_locks
-        self.timestamp_buffers = timestamp_buffers
-        self.frame_shape = frame_shape  # (height, width, channels)
-        self.num_cameras = num_cameras
-        self.stop_event = stop_event
 
-        self.last_frame_counters = [0] * self.num_cameras
-        self.frame_counters = frame_counters
-
-        self.settings = settings
-        self.marker_names=settings.marker_names
-        self.fusion_rule = settings.fusion
-
-        self.calibration = calibration
-        self.with_triangul=with_triangul
+    def __init__(self, settings, mode, camera_ids, frame_counters, camera_buffers, camera_locks,
+                 timestamp_buffers, stop_event, frame_shape, viewer_url, calibration=None,
+                 logger=None):
+        super().__init__(name="preview")
+        self.settings, self.mode, self.camera_ids = settings, mode, list(camera_ids)
+        self.shared = (frame_counters, camera_buffers, camera_locks, timestamp_buffers)
+        self.stop_event, self.frame_shape = stop_event, frame_shape
+        self.viewer_url, self.calibration = viewer_url, calibration
         self.logger = logger or LOGGER
 
-
     def run(self):
-        """Estimate and display until the session stops
+        """Draw the newest frames until the session stops
         (:class:`~rtcosmik.utils.mp_utils.StopRequest`)."""
-        front_end = EstimatorFrontEnd(self.settings, self.calibration.intrinsics,
-                                      image_size=(self.frame_shape[1], self.frame_shape[0]))
-        # Only now is there anything to finish before ending (see
-        # PipelineProcess.run).
+        front_end = None
+        if self.mode != "images":
+            from rtcosmik.front_end.estimator import EstimatorFrontEnd
+            front_end = EstimatorFrontEnd(self.settings, self.calibration.intrinsics,
+                                          image_size=(self.frame_shape[1], self.frame_shape[0]))
+        # Only now is there anything to finish before ending (see PipelineProcess.run).
         should_stop = StopRequest(self.stop_event)
+        recording = connect_recording(self.viewer_url, self.logger)
+        if recording is None:
+            return
+        preview = Preview(recording, self.mode, self.camera_ids, self.calibration, front_end,
+                          self.settings)
+        reader = NewestFrames(*self.shared, self.frame_shape, logger=self.logger)
+        frame = 0
+        try:
+            while not should_stop():
+                if show_newest(reader, preview, frame):
+                    frame += 1
+                else:
+                    time.sleep(0.001)
+        finally:
+            recording.flush(timeout_sec=5.0)
+            recording.disconnect()
+            self.logger.info("[INFO] Preview process terminated")
 
-        if self.with_triangul:
-            
-            # --- 1. INITIALISATION MESHCAT ---
-            vis = meshcat.Visualizer()
-            self.logger.info(f"[INFO] Meshcat visualizer available here: {vis.url()}")
 
-            vis_markers = vis["markers"]
+def preview_live(settings, mode, camera_ids, devices, calibration=None, logger=LOGGER):
+    """Run a live preview on the cameras ``camera_ids``, read from the v4l2
+    ``devices`` (indices), until Ctrl-C; from a terminal, the viewer then stays
+    open until Enter. Returns the session's exit status (1 without a viewer)."""
+    from rtcosmik.camera.camera import Camera
+    from rtcosmik.utils.mp_utils import create_camera_shared_ressources, run_session
+    server = start_viewer(logger)
+    if server is None:
+        return 1
+    shape = (settings.height, settings.width, 3)
+    buffers, stamps, locks, counters, barrier, stop_event = \
+        create_camera_shared_ressources(len(camera_ids), shape)
+    cameras = [Camera(camera_id, buffers[i], stamps[i], locks[i], counters[i], barrier,
+                      stop_event, shape, settings.fs, settings.fourcc,
+                      source=f"/dev/video{devices[i]}")
+               for i, camera_id in enumerate(camera_ids)]
+    preview = PreviewProcess(settings, mode, camera_ids, counters, buffers, locks, stamps,
+                             stop_event, shape, server.grpc_url, calibration, logger=logger)
+    try:
+        status = run_session(cameras + [preview], stop_event, barrier, logger=logger)
+        keep_open(server)
+    finally:
+        server.close()
+    return status
 
-            # The fused points come in the world frame.
-            fusion = Fusion(self.calibration, len(self.marker_names), self.fusion_rule)
 
-            # Names aligned 1-to-1 with nlf_indices order
-            J = len(self.marker_names)
-
-            right_joint_ids = [i for i, n in enumerate(self.marker_names) if n.startswith("R") or n.startswith("right_")]
-            left_joint_ids  = [i for i, n in enumerate(self.marker_names) if n.startswith("L") or n.startswith("left_")]
-
-            # Arm medial points only
-            right_arm_medial_ids = [self.marker_names.index("RMELB"), self.marker_names.index("RMWRI")]
-            left_arm_medial_ids  = [self.marker_names.index("LMELB"), self.marker_names.index("LMWRI")]
-
-            try: 
-                while not should_stop():
-                    frames = []
-                    new_counters = []
-                    for i, (lock, buffer, cam_ts, frame_counter) in enumerate(zip(self.camera_locks, self.camera_buffers, self.timestamp_buffers, self.frame_counters)):
-                        with lock:
-                            #  Only accept data if this camera has produced a new frame
-                            if frame_counter.value > self.last_frame_counters[i]:
-                                # Read and copy shared data atomically
-                                arr = np.frombuffer(buffer, dtype=np.uint8)
-                                frame = arr.reshape(self.frame_shape).copy()
-                                # Get current timestamp
-                                timestamp = bytes(cam_ts[:]).decode().strip('\x00')
-
-                                if timestamp == '': # empty data
-                                    continue
-                                else:
-                                    frames.append(frame)
-                                new_counters.append(frame_counter.value)
-                    
-                    if len(frames)!=self.num_cameras:
-                        continue
-
-                    self.last_frame_counters = new_counters.copy()
-
-                    fused = fusion(front_end(frames)[0])
-                    if not fused.views:
-                        continue
-                    p3d = fused.points
-
-                    poses_triangul = torch.from_numpy(p3d).to(dtype=torch.float32)
-
-                    if poses_triangul.shape[0] > 0:
-                        points_all = poses_triangul.view(-1, 3).cpu().numpy().T  # (3, N)
-                        N = points_all.shape[1]
-
-                        # Joint id per point (works if points are flattened as [p0 joints..., p1 joints..., ...])
-                        joint_ids = np.arange(N) % J
-
-                        # Default: midline/other = blue
-                        colors = np.tile(np.array([[0.0], [0.0], [1.0]], dtype=np.float32), (1, N))
-
-                        # Right body = green
-                        mask_right = np.isin(joint_ids, right_joint_ids)
-                        colors[:, mask_right] = np.array([[0.0], [1.0], [0.0]], dtype=np.float32)
-
-                        # Left body = red
-                        mask_left = np.isin(joint_ids, left_joint_ids)
-                        colors[:, mask_left] = np.array([[1.0], [0.0], [0.0]], dtype=np.float32)
-
-                        # Tiny modification: arm medial points get a distinct color to separate medial vs lateral
-                        mask_r_med = np.isin(joint_ids, right_arm_medial_ids)
-                        mask_l_med = np.isin(joint_ids, left_arm_medial_ids)
-
-                        colors[:, mask_r_med] = np.array([[0.0], [0.0], [0.0]], dtype=np.float32)  # right medial = black
-                        colors[:, mask_l_med] = np.array([[0.0], [0.0], [0.0]], dtype=np.float32)  # left medial = black
-
-                        vis_markers.set_object(
-                            g.PointCloud(position=points_all, color=colors, size=0.02)
-                        )
-            finally:        
-                self.logger.info("[INFO] Preview process (3D) terminated")
-        else:
-            cv2.namedWindow("Visualization", cv2.WINDOW_NORMAL)
-
-            try: 
-                while not should_stop():
-                    frames = []
-                    new_counters = []
-                    for i, (lock, buffer, cam_ts, frame_counter) in enumerate(zip(self.camera_locks, self.camera_buffers, self.timestamp_buffers, self.frame_counters)):
-                        with lock:
-                            #  Only accept data if this camera has produced a new frame
-                            if frame_counter.value > self.last_frame_counters[i]:
-                                # Read and copy shared data atomically
-                                arr = np.frombuffer(buffer, dtype=np.uint8)
-                                frame = arr.reshape(self.frame_shape).copy()
-                                # Get current timestamp
-                                timestamp = bytes(cam_ts[:]).decode().strip('\x00')
-
-                                if timestamp == '': # empty data
-                                    continue
-                                else:
-                                    frames.append(frame)
-                                new_counters.append(frame_counter.value)
-                    
-                    if len(frames)!=self.num_cameras:
-                        if self.logger:
-                            self.logger.debug("[WARN] one of the camera frames is missing, skip")
-                        continue
-
-                    self.last_frame_counters = new_counters.copy()
-
-                    _, infer_ms = front_end(frames)
-
-                    print(f"Timings to perform inference = {infer_ms}")
-
-                    vis_frames = front_end.draw(frames)
-                    vis = np.hstack(vis_frames)
-
-                    cv2.imshow("Visualization", vis)
-                        
-                    # Break on 'q' key press
-                    if cv2.waitKey(1) & 0xFF == ord('q'):
-                        break
-            finally:        
-                cv2.destroyAllWindows()
-                self.logger.info("[INFO] Preview process terminated")
+def preview_offline(settings, mode, camera_ids, video_paths, calibration=None, logger=LOGGER):
+    """Run a preview over one recorded trial's videos (in ``camera_ids``' order);
+    from a terminal, the viewer then stays open until Enter. Returns the exit
+    status: 0, 130 when interrupted, 1 without a viewer."""
+    import rerun as rr
+    from rtcosmik.utils.VideoReader import OfflineVideoSource
+    server = start_viewer(logger)
+    if server is None:
+        return 1
+    status = 0
+    source = None
+    try:
+        recording = rr.RecordingStream("rtcosmik")
+        recording.connect_grpc(server.grpc_url)
+        front_end = None
+        if mode != "images":
+            from rtcosmik.front_end.estimator import EstimatorFrontEnd
+            front_end = EstimatorFrontEnd(settings, calibration.intrinsics,
+                                          image_size=(settings.width, settings.height))
+        preview = Preview(recording, mode, camera_ids, calibration, front_end, settings)
+        source = OfflineVideoSource(paths=video_paths, size_wh=(settings.width, settings.height),
+                                    loop=False)
+        frame = 0
+        while (frames := source.read()) is not None:
+            preview.show(frame, frames)
+            frame += 1
+        recording.flush(timeout_sec=5.0)
+        keep_open(server)
+        recording.disconnect()
+    except KeyboardInterrupt:
+        status = 130
+    finally:
+        # An unreleased decoder never exits on its own: it blocks on a full
+        # pipe holding GPU memory.
+        if source is not None:
+            source.release()
+        server.close()
+    return status

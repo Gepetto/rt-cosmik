@@ -1,5 +1,4 @@
 """The live pipeline: one process from the cameras' images to joint angles."""
-import math
 from dataclasses import replace
 import numpy as np
 import pinocchio as pin
@@ -11,33 +10,13 @@ from rtcosmik.pipeline.frame_pipeline import FramePipeline, FrameStatus
 from rtcosmik.camera.camera import NewestFrames
 from rtcosmik.saver.recorder import Recorder
 from rtcosmik.viewer.async_display import AsyncDisplay
+from rtcosmik.viewer.server import connect_recording
 from rtcosmik.camera.cam_utils import load_camera_parameters,load_world_transformation
 from rtcosmik.utils.mp_utils import StopRequest
 
 import logging
 
 LOGGER = logging.getLogger(__name__)
-
-def _connect_viewer(url, logger):
-    """A recording stream to the viewer's server at ``url``, or None (no viewer)."""
-    if url is None:
-        return None
-    try:
-        import rerun as rr
-        recording = rr.RecordingStream("rtcosmik")
-        recording.connect_grpc(url)
-        return recording
-    except Exception as exc:
-        logger.warning("[VIZ] no viewer (%s: %s); the session goes on without it",
-                       type(exc).__name__, exc)
-        return None
-
-
-def _capture_time(stamps):
-    """When a set of frames was captured: the reference camera's time, or the
-    first camera's that has one (s since the epoch); None if none has."""
-    return next((stamp for stamp in stamps if not math.isnan(stamp)), None)
-
 
 class PipelineProcess(Process):
     """Turn the images the camera processes publish into joint angles, live.
@@ -193,7 +172,7 @@ class PipelineProcess(Process):
 
         recorder = Recorder(self.settings, self.num_cameras,
                             saving_flag=self.saving_flag, logger=self.logger).start()
-        recording = _connect_viewer(self.viewer_url, self.logger)
+        recording = connect_recording(self.viewer_url, self.logger)
         display = AsyncDisplay(enabled=recording is not None, logger=self.logger)
         display.__enter__()
         # "run": what draws the session (RunView), set up by the first frame
@@ -237,7 +216,7 @@ class PipelineProcess(Process):
                         result, markers=None if result.markers is None else result.markers.copy(),
                         q=None if result.q is None else np.array(result.q, copy=True))
                     display.submit(lambda frame=processed, shown=shown, images=frames,
-                                   captured=_capture_time(stamps):
+                                   captured=frame_set.captured:
                                    self._show(view, recording, frame, shown, images, captured),
                                    keep=result.calibrated_model is not None)
                     display_ms = (time.perf_counter() - t_disp0) * 1e3

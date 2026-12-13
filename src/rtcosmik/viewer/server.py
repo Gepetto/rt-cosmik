@@ -100,3 +100,46 @@ class RerunServer:
         """Stop the server."""
         self._process.kill()
         self._process.wait()
+
+
+def start_viewer(logger):
+    """Start this run's viewer server, logging its URL; None when it cannot be
+    started: the run goes on without a viewer, with a warning."""
+    try:
+        server = RerunServer()
+    except Exception as exc:
+        logger.warning("[VIZ] no viewer (%s: %s); the run goes on without it",
+                       type(exc).__name__, exc)
+        return None
+    logger.info("[VIZ] viewer at %s (from another computer, forward ports %d and %d)",
+                server.web_url, server.web_port, server.grpc_port)
+    return server
+
+
+def keep_open(server):
+    """From a terminal, keep the viewer open until Enter (or Ctrl-C), to look
+    back through the run; without one, return at once."""
+    import sys
+    if not sys.stdin.isatty():
+        return
+    signal.signal(signal.SIGINT, signal.default_int_handler)
+    try:
+        input(f"\nThe viewer stays open at {server.web_url}\npress Enter to close it. ")
+    except (EOFError, KeyboardInterrupt):
+        pass
+
+
+def connect_recording(url, logger):
+    """A recording stream to the viewer's server at ``url`` (``RerunServer.grpc_url``),
+    or None: none given, or a failure, with a warning."""
+    if url is None:
+        return None
+    try:
+        import rerun as rr
+        recording = rr.RecordingStream("rtcosmik")
+        recording.connect_grpc(url)
+        return recording
+    except Exception as exc:
+        logger.warning("[VIZ] no viewer (%s: %s); going on without it",
+                       type(exc).__name__, exc)
+        return None

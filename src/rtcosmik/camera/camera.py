@@ -1,4 +1,5 @@
 """Camera processes: one per camera, publishing its latest image in shared memory."""
+import math
 import os
 import threading
 import time
@@ -58,6 +59,12 @@ class FrameSet(NamedTuple):
     counters: list    # the camera's frame counter; NaN offline
     advance: Optional[int]  # how many frames the first camera of the set moved
                             # on since the last set: 1 keeps up; None at first
+
+    @property
+    def captured(self):
+        """When the set was captured: the first camera's time that has one (the
+        reference camera's, unless it is offline), in s since the epoch."""
+        return next((stamp for stamp in self.stamps if not math.isnan(stamp)), None)
 
 
 class NewestFrames:
@@ -426,78 +433,3 @@ class Camera(Process):
         if (message, args) not in self._told:
             self._told.add((message, args))
             self.logger.warning(message, *args)
-
-
-class DisplayConsumer(Process):
-    """Show the latest image of every camera in one OpenCV window.
-
-    Reads the shared buffers the :class:`Camera` processes write; used by
-    ``run_cameras.py`` to check a rig.
-    """
-    def __init__(self, 
-                 frame_counters,
-                 camera_buffers, 
-                 camera_locks, 
-                 timestamp_buffers, 
-                 stop_event, 
-                 frame_shape, 
-                 num_cameras):
-        super().__init__(name="display")
-        self.camera_buffers = camera_buffers
-        self.camera_locks = camera_locks
-        self.timestamp_buffers = timestamp_buffers
-        self.frame_shape = frame_shape  # (height, width, channels)
-        self.num_cameras = num_cameras
-        self.stop_event = stop_event
-
-        self.last_frame_counters = [0] * self.num_cameras
-        self.frame_counters = frame_counters
-        
-    def run(self):
-        """Display the newest images until the session stops
-        (:class:`~rtcosmik.utils.mp_utils.StopRequest`)."""
-        should_stop = StopRequest(self.stop_event)
-        
-        # Optimization 1: Create a single window for all cameras
-        combined_window = "Multi-Camera View"
-        
-        try: 
-            while not should_stop():
-                frames = []
-                new_counters = []
-                for i, (lock, buffer, cam_ts, frame_counter) in enumerate(zip(self.camera_locks, self.camera_buffers, self.timestamp_buffers, self.frame_counters)):
-                    with lock:
-                        #  Only accept data if this camera has produced a new frame
-                        if frame_counter.value > self.last_frame_counters[i]:
-                            # Read and copy shared data atomically
-                            arr = np.frombuffer(buffer, dtype=np.uint8)
-                            frame = arr.reshape(self.frame_shape).copy()
-                            # Get current timestamp
-                            timestamp = bytes(cam_ts[:]).decode().strip('\x00')
-
-                            if timestamp == '': # empty data
-                                continue
-                            else:
-                                frames.append(frame)
-                            new_counters.append(frame_counter.value)
-                if len(frames)!=self.num_cameras:
-                    continue
-                self.last_frame_counters = new_counters.copy()
-            
-                print(new_counters)
-                # Optimization 1: Combine all frames into single view
-                ########################################
-                # Create a horizontal stack of frames
-                combined_frame = np.hstack(frames)
-                
-                # Show combined view
-                cv2.imshow(combined_window,  combined_frame)
-                ########################################
-                
-                # Break on 'q' key press
-                if cv2.waitKey(1) & 0xFF == ord('q'):
-                    break
-        finally:        
-            cv2.destroyAllWindows()
-            print("Display process terminated.")
-

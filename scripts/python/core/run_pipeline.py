@@ -33,7 +33,7 @@ from rtcosmik.saver.hotkeys import TerminalHotkeys
 from rtcosmik.viewer.async_display import AsyncDisplay
 from rtcosmik.viewer.comfi_scene import TrialAssets
 from rtcosmik.viewer.run_view import RunView
-from rtcosmik.viewer.server import RerunServer
+from rtcosmik.viewer.server import keep_open, start_viewer
 from rtcosmik.utils.dataset import (
     TRIAL_CLI_EPILOG, add_trial_arguments, load_subject, resolve_trial, run_variant)
 from rtcosmik.pipeline.pipeline import PipelineProcess
@@ -89,32 +89,6 @@ def _show(view, recording, calibration, args, frame, result, images):
     view["run"].show(frame, result, images)
 
 
-def _start_viewer():
-    """The run's viewer server (RerunServer), or None: the run goes on without one."""
-    try:
-        server = RerunServer()
-    except Exception as exc:
-        LOGGER.warning("[VIZ] no viewer (%s: %s); the run goes on without it",
-                       type(exc).__name__, exc)
-        return None
-    LOGGER.info("[VIZ] viewer at %s (from another computer, forward ports %d and %d)",
-                server.web_url, server.web_port, server.grpc_port)
-    return server
-
-
-def _wait_for_enter(server):
-    """From a terminal, keep the viewer open until Enter (or Ctrl-C), to look
-    back through the run."""
-    if not sys.stdin.isatty():
-        return
-    signal.signal(signal.SIGINT, signal.default_int_handler)
-    try:
-        input(f"\nThe viewer stays open at {server.web_url}\n"
-              "press Enter to close it. ")
-    except (EOFError, KeyboardInterrupt):
-        pass
-
-
 def _close_viewer(server, recording, interrupted):
     """End an offline run's viewer; after a complete run, from a terminal, it
     stays open until Enter."""
@@ -123,7 +97,7 @@ def _close_viewer(server, recording, interrupted):
     try:
         recording.flush(timeout_sec=5.0)
         if not interrupted:
-            _wait_for_enter(server)
+            keep_open(server)
         recording.disconnect()
     finally:
         server.close()
@@ -222,7 +196,7 @@ def main(args):
         # The viewer's server is this process's, not the pipeline's: it then
         # outlives a pipeline that crashes, and closes with the session. The
         # pipeline draws in it, the person once calibrated.
-        server = _start_viewer()
+        server = start_viewer(LOGGER)
         pipeline = PipelineProcess(
             settings=settings,
             subject=(online_height, online_weight, online_gender),
@@ -268,7 +242,7 @@ def main(args):
             status = run_session(processes, stop_event, camera_barrier,
                                  while_running=hotkeys_on(), logger=LOGGER)
             if server is not None:
-                _wait_for_enter(server)
+                keep_open(server)
         finally:
             if server is not None:
                 server.close()
@@ -282,7 +256,7 @@ def main(args):
         # with the run. Every viewer call after this one runs on the display
         # thread (AsyncDisplay): a viewer that fails or stops answering is left
         # behind, and the run goes on.
-        server, recording = _start_viewer(), None
+        server, recording = start_viewer(LOGGER), None
         if server is not None:
             try:
                 recording = rr.RecordingStream("rtcosmik")

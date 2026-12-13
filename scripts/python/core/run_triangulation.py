@@ -1,4 +1,9 @@
 #!/usr/bin/env python3
+"""Run the pose estimator of the settings live on the rig, or offline over one
+recorded trial, fuse the views into 3D points, and show them in the viewer, by
+side, with the cameras and their images: a check of the rig and its calibration
+before a session.
+"""
 import sys
 from pathlib import Path
 
@@ -6,27 +11,14 @@ SRC_ROOT = Path(__file__).resolve().parents[3] / "src"
 if str(SRC_ROOT) not in sys.path:
     sys.path.insert(0, str(SRC_ROOT))
 import argparse
-
-from pathlib import Path
-
-import meshcat
-import meshcat.geometry as g
-
-import numpy as np
-from rtcosmik.front_end.estimator import EstimatorFrontEnd
-from rtcosmik.front_end.preview import DisplayConsumer
-from rtcosmik.config_loader import settings
-from rtcosmik.camera.cam_utils import select_live_cameras
-from rtcosmik.camera.camera import Camera
-from rtcosmik.utils.mp_utils import create_camera_shared_ressources, run_session
-from rtcosmik.utils.VideoReader import OfflineVideoSource
-from rtcosmik.utils.dataset import TRIAL_CLI_EPILOG, add_trial_arguments, resolve_trial
-from rtcosmik.fusion import Fusion
-from rtcosmik.calibration import Calibration
-
+import logging
 from multiprocessing import set_start_method
 
-import logging
+from rtcosmik.config_loader import settings
+from rtcosmik.calibration import Calibration
+from rtcosmik.camera.cam_utils import select_live_cameras
+from rtcosmik.front_end.preview import preview_live, preview_offline
+from rtcosmik.utils.dataset import TRIAL_CLI_EPILOG, add_trial_arguments, resolve_trial
 
 logging.basicConfig(
     level=logging.INFO,
@@ -36,10 +28,8 @@ logging.basicConfig(
 
 LOGGER = logging.getLogger(__name__)
 
+
 def main(args):
-    # Determine size
-    W = settings.width
-    H = settings.height
     if args.online:
         cam_params_path = settings.cam_calib_path
         video_paths = None
@@ -62,112 +52,9 @@ def main(args):
         # The ids name calibrated cameras, not devices: open the device behind
         # each of them, and nothing else that happens to be plugged in.
         devices = select_live_cameras(cam_params_path, camera_ids)
-        NUM_CAMERAS = len(camera_ids)
-        FRAME_SHAPE = (H, W, 3)
-        camera_buffers, camera_timestamps, camera_locks, frame_counters, camera_barrier, stop_event = create_camera_shared_ressources(NUM_CAMERAS, FRAME_SHAPE)
+        sys.exit(preview_live(settings, "fused", camera_ids, devices, calibration, LOGGER))
+    sys.exit(preview_offline(settings, "fused", camera_ids, video_paths, calibration, LOGGER))
 
-        # Create camera processes
-        camera_processes = [
-            Camera(camera_ids[i],
-                camera_buffers[i],
-                camera_timestamps[i],
-                camera_locks[i],
-                frame_counters[i],
-                camera_barrier,
-                stop_event,
-                FRAME_SHAPE,
-                settings.fs,
-                settings.fourcc,
-                source=f"/dev/video{devices[i]}")
-            for i in range(NUM_CAMERAS)
-        ]
-
-        # Create display consumer
-        display = DisplayConsumer(
-            settings=settings,
-            frame_counters=frame_counters,
-            camera_buffers=camera_buffers,
-            camera_locks=camera_locks,
-            timestamp_buffers=camera_timestamps,
-            stop_event=stop_event,
-            calibration=calibration,
-            frame_shape=FRAME_SHAPE,
-            num_cameras=NUM_CAMERAS,
-            with_triangul=True,
-        )
-
-        processes = camera_processes + [display]
-
-        status = run_session(processes, stop_event, camera_barrier)
-        if status:
-            sys.exit(status)
-
-    else: # offline mode
-
-        # --- 1. INITIALISATION MESHCAT ---
-        vis = meshcat.Visualizer()
-        LOGGER.info(f"[INFO] Meshcat visualizer available here: {vis.url()}")
-
-        vis_markers = vis["markers"]
-        vis_markers2 = vis["markers2"]
-
-        # Camera 0's own pose is in its frame, the reference one; the fused
-        # points are in the world frame already.
-        world_M_cam = np.eye(4, dtype=np.float64)
-        world_M_cam[:3, :3] = calibration.world_R
-        world_M_cam[:3, 3] = calibration.world_T
-        vis_markers.set_transform(world_M_cam)
-        fusion = Fusion(calibration, len(settings.marker_names), settings.fusion)
-
-        paths = video_paths
-
-        NUM_CAMERAS = len(paths)
-
-        src = OfflineVideoSource(paths=paths, size_wh=(W, H), loop=False)
-        try:
-
-            front_end = EstimatorFrontEnd(settings, calibration.intrinsics, image_size=(W, H))
-
-            while True:
-                frames = src.read()
-                if frames is None:
-                    break
-
-                views, _ = front_end(frames)
-                fused = fusion(views)
-                if not fused.views:
-                    continue
-
-                # Camera 0's own landmarks, in metres in its frame, beside the fused ones.
-                if views.poses3d[0] is not None:
-                    points_all = np.asarray(views.poses3d[0], dtype=np.float32).T
-                
-                    colors = np.zeros_like(points_all)
-                    colors[0, :] = 1.0  # R
-                    colors[1, :] = 0.0  # G
-                    colors[2, :] = 0.0  # B
-
-                    vis_markers.set_object(
-                        g.PointCloud(position=points_all, color=colors, size=0.02)
-                    )
-
-                    points_all2 = fused.points.astype(np.float32).T
-                    colors2 = np.zeros_like(points_all2)
-                    colors2[0, :] = 0.0  # R
-                    colors2[1, :] = 0.0  # G
-                    colors2[2, :] = 1.0  # B
-
-                    vis_markers2.set_object(
-                        g.PointCloud(position=points_all2, color=colors2, size=0.02)
-                    )
-
-                else:
-                    vis_markers.delete()
-                    vis_markers2.delete()
-        finally:
-            # Explicit teardown: an unreleased decoder never exits on
-            # its own, it blocks on a full pipe holding GPU memory.
-            src.release()
 
 if __name__ == "__main__":
     p = argparse.ArgumentParser(
