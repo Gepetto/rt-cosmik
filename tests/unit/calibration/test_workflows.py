@@ -5,6 +5,7 @@ turned 20 degrees towards it, and both see the same ten board poses. The wand
 is test_world_frame's, pointed at the corners of a world frame placed about
 2 m in front of the cameras.
 """
+import glob
 import importlib.util
 import os
 import sys
@@ -91,9 +92,10 @@ def test_checkerboard_writes_the_layout(two_cameras):
                                     "extrinsics/cam_to_cam/camera_0_to_camera_2.yaml",
                                     "intrinsics/camera_0_intrinsics.yaml",
                                     "intrinsics/camera_2_intrinsics.yaml"]
+    # From images: they say nothing of the devices attached now (ticket 72).
     manifest = cam_utils.load_camera_manifest(two_cameras)
-    assert manifest[0] == {"id": 0, "label": "left", "bus_info": "port-0"}
-    assert manifest[2] == {"id": 2, "bus_info": "port-2"}
+    assert manifest[0] == {"id": 0, "label": "left"}
+    assert manifest[2] == {"id": 2}
 
 
 def test_checkerboard_places_the_second_camera(two_cameras):
@@ -331,3 +333,67 @@ def test_capture_saves_and_finishes_without_the_check_window(rig, calibrated, tm
         assert sorted(os.listdir(os.path.join(images, f"images_world_cam_{camera_id}", "color"))) \
             == [f"img_{index}.png" for index in range(4)]
     assert_camera_0_placed(calibrated)
+
+
+# --- after recabling: the cameras found by their USB port (ticket 72) ----------
+
+#: The rig as calibrated: camera 0 on port a, camera 2 on port b.
+CALIBRATED_PORTS = {0: "port-a", 2: "port-b"}
+#: Recabled: camera 2 is now /dev/video4, and /dev/video2 another camera, on port c.
+RECABLED = {0: "port-a", 2: "port-c", 4: "port-b"}
+
+
+def recabled(monkeypatch, root, device_shots, keys):
+    """``root``'s cameras.yaml as calibrated, the devices as recabled; returns the fake rig."""
+    import yaml
+    with open(os.path.join(root, "cameras.yaml"), "w") as handle:
+        yaml.safe_dump({"cameras": [{"id": i, "bus_info": port}
+                                    for i, port in CALIBRATED_PORTS.items()]}, handle)
+    fake = FakeRig(device_shots, keys)
+    monkeypatch.setattr(cam_utils, "list_cameras", lambda: {i: "fake" for i in RECABLED})
+    monkeypatch.setattr(cam_utils, "camera_bus_info", RECABLED.get)
+    monkeypatch.setattr(files, "camera_hardware_info", lambda index: {"bus_info": RECABLED[index]})
+    monkeypatch.setattr(cv2, "VideoCapture", fake.device)
+    monkeypatch.setattr(cv2, "imshow", fake.imshow)
+    monkeypatch.setattr(cv2, "waitKey", fake.wait_key)
+    monkeypatch.setattr(cv2, "destroyAllWindows", lambda: None)
+    return fake
+
+
+def test_the_world_frame_pairs_each_view_with_its_intrinsics_after_recabling(
+        rig, calibrated, tmp_path, monkeypatch):
+    shots = wand_shots(ROBOT_POSITIONS)
+    other = [np.full_like(image, 255) for image in shots[2]]
+    recabled(monkeypatch, calibrated, {0: shots[0], 2: other, 4: shots[2]},
+             keys=[32] * 4 + [ord("q")])
+    images = str(tmp_path / "images")
+
+    run_script("set_world_frame", "--cameras", "0", "2", "--robot",
+               "--cam-params", calibrated, "--images", images, live=True)
+
+    saved = cv2.imread(os.path.join(images, "images_world_cam_2", "color", "img_0.png"))
+    assert np.array_equal(saved, shots[2][0])          # /dev/video4's view, not /dev/video2's
+    assert_camera_0_placed(calibrated)
+
+
+def test_calibrating_again_takes_the_cameras_the_ids_name(rig, tmp_path, monkeypatch):
+    """And records the device each was captured from, keeping the other entries."""
+    shots = {camera_id: [cv2.imread(path) for path in sorted(
+        glob.glob(os.path.join(rig, f"images_calib_cam_{camera_id}", "color", "*.png")),
+        key=lambda path: int(os.path.basename(path)[4:-4]))] for camera_id in PLACEMENTS}
+    root = str(tmp_path / "cam_params")
+    os.makedirs(root)
+    recabled(monkeypatch, root, {0: shots[0], 2: [np.full_like(i, 255) for i in shots[2]],
+                                 4: shots[2]},
+             keys=[32] * len(shots[0]) + [ord("q")])
+    with open(os.path.join(root, "cameras.yaml"), "a") as handle:
+        handle.write("- {id: 6, bus_info: port-d, label: far}\n")
+
+    run_script("calibrate_cameras", "--cameras", "0", "2", "--cam-params", root,
+               "--images", str(tmp_path / "images"), live=True)
+
+    _, _, _, _, translations = cam_utils.load_camera_parameters(root, camera_ids=[0, 2])
+    assert np.linalg.norm(translations[1]) == pytest.approx(BASELINE, abs=0.005)
+    assert cam_utils.load_camera_manifest(root) == {
+        0: {"id": 0, "bus_info": "port-a"}, 2: {"id": 2, "bus_info": "port-b"},
+        6: {"id": 6, "bus_info": "port-d", "label": "far"}}

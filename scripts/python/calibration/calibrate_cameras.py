@@ -21,11 +21,11 @@ import cv2
 import numpy as np
 
 from rtcosmik.config_loader import settings
-from rtcosmik.camera.cam_utils import intrinsics_path, list_cameras, load_cam_params
+from rtcosmik.camera.cam_utils import (
+    intrinsics_path, load_cam_params, load_camera_manifest, select_live_cameras)
 from rtcosmik.calibration.checkerboard import (
     calibrate_intrinsics, calibrate_stereo_pair, count_shared_checkerboard_views)
-from rtcosmik.calibration.files import (
-    camera_hardware_info, save_camera_manifest, save_intrinsics, save_stereo_pose)
+from rtcosmik.calibration.files import save_camera_manifest, save_intrinsics, save_stereo_pose
 
 # A pair with fewer shared views is not solved.
 MIN_SHARED_VIEWS = 6
@@ -35,14 +35,17 @@ def images_glob(images_root, camera_id):
     return os.path.join(images_root, f"images_calib_cam_{camera_id}", "color", "*.png")
 
 
-def capture(camera_ids, images_root):
-    """Show the live views; SPACE saves one image per camera."""
-    available = list(list_cameras())
-    missing = [c for c in camera_ids if c not in available]
-    if missing:
-        raise RuntimeError(f"cameras {missing} not found; v4l2 lists {available}")
+def capture(root, camera_ids, images_root):
+    """Show the live views; SPACE saves one image per camera.
 
-    captures = [cv2.VideoCapture(index, cv2.CAP_V4L2) for index in camera_ids]
+    Each camera is the device behind its id (select_live_cameras): by its USB
+    port when the calibration in ``root`` records one, so calibrating some
+    cameras again takes the same cameras; by its v4l2 index otherwise, which a
+    first calibration thereby makes the id. Returns the v4l2 index of each
+    camera, by id.
+    """
+    devices = dict(zip(camera_ids, select_live_cameras(root, camera_ids)))
+    captures = [cv2.VideoCapture(devices[camera_id], cv2.CAP_V4L2) for camera_id in camera_ids]
     for cap in captures:
         cap.set(cv2.CAP_PROP_FOURCC, cv2.VideoWriter_fourcc(*settings.fourcc))
         cap.set(cv2.CAP_PROP_FRAME_WIDTH, settings.width)
@@ -79,6 +82,7 @@ def capture(camera_ids, images_root):
         for cap in captures:
             cap.release()
         cv2.destroyAllWindows()
+    return devices
 
 
 def parse_labels(items):
@@ -115,8 +119,7 @@ def main():
     cameras, root = args.cameras, args.cam_params
     labels = parse_labels(args.labels)
 
-    if not args.from_images:
-        capture(cameras, args.images)
+    devices = {} if args.from_images else capture(root, cameras, args.images)
 
     print("\nIntrinsics")
     for camera_id in cameras:
@@ -150,12 +153,13 @@ def main():
               f"rmse {float(rmse):.4f}, baseline {np.linalg.norm(T):.4f} m "
               f"-> {os.path.relpath(path, root)}")
 
-    manifest = save_camera_manifest(root, cameras, labels)
+    manifest = save_camera_manifest(root, cameras, labels, devices)
     print(f"\nRecorded the rig in {os.path.relpath(manifest, root)}:")
+    entries = load_camera_manifest(root)
     for camera_id in cameras:
-        info = camera_hardware_info(camera_id)
-        print(f"  {labels.get(camera_id, f'camera_{camera_id}')}: "
-              f"{info.get('model', 'unknown')} on port {info.get('bus_info', 'unknown')}")
+        entry = entries[camera_id]
+        print(f"  {entry.get('label', f'camera_{camera_id}')}: "
+              f"{entry.get('model', 'unknown')} on port {entry.get('bus_info', 'unknown')}")
 
     print(f"\nWritten under {root}")
     if args.no_pairs and len(cameras) > 1:

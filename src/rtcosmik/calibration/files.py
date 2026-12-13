@@ -8,7 +8,8 @@ import yaml
 
 # The layout's paths are the reader's, so that writing and reading never disagree.
 from rtcosmik.camera.cam_utils import (
-    camera_bus_info, camera_manifest_path, intrinsics_path, stereo_pose_path, world_pose_path)
+    camera_bus_info, camera_manifest_path, intrinsics_path, load_camera_manifest, stereo_pose_path,
+    world_pose_path)
 
 
 def _write_opencv(path, values):
@@ -93,19 +94,36 @@ def camera_hardware_info(index):
     return {key: value for key, value in info.items() if value}
 
 
-def save_camera_manifest(root, camera_ids, labels=None):
-    """Write ``cameras.yaml``: the hardware, and optional label, behind each camera id."""
-    labels = labels or {}
-    entries = []
+def save_camera_manifest(root, camera_ids, labels=None, devices=None):
+    """Update ``cameras.yaml``: the hardware, and optional label, behind each camera id.
+
+    The entries of cameras outside ``camera_ids`` are kept. A camera's hardware,
+    its USB port above all, is recorded from the device it was captured from in
+    this run, ``devices[camera_id]`` (a v4l2 index). A camera calibrated from
+    images keeps the hardware already recorded, or gets its id and label only:
+    the images say nothing of the devices attached now.
+
+    Args:
+        root: the calibration directory.
+        camera_ids: the cameras of this run.
+        labels: optional names, by camera id; a camera without one keeps its own.
+        devices: the v4l2 index each camera was captured from, by camera id.
+
+    Returns:
+        str: the manifest's path.
+    """
+    labels, devices = labels or {}, devices or {}
+    entries = load_camera_manifest(root) or {}
     for camera_id in camera_ids:
-        entry = {"id": int(camera_id)}
-        if camera_id in labels:
-            entry["label"] = labels[camera_id]
-        entry.update(camera_hardware_info(camera_id))
-        entries.append(entry)
+        old = entries.get(camera_id, {})
+        hardware = (camera_hardware_info(devices[camera_id]) if camera_id in devices
+                    else {key: value for key, value in old.items() if key not in ("id", "label")})
+        label = labels.get(camera_id, old.get("label"))
+        entries[camera_id] = {"id": int(camera_id), **({"label": label} if label else {}),
+                              **hardware}
     path = camera_manifest_path(root)
     os.makedirs(os.path.dirname(path), exist_ok=True)
     with open(path, "w") as handle:
-        yaml.safe_dump({"cameras": entries}, handle,
+        yaml.safe_dump({"cameras": [entries[camera_id] for camera_id in sorted(entries)]}, handle,
                        default_flow_style=False, sort_keys=False)
     return path

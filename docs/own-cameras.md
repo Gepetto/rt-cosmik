@@ -64,6 +64,12 @@ both against the room. The images are kept in `output/calibration/`; add
 `--from-images` to calibrate from them again, and `--no-show` to leave out the
 other windows.
 
+`calibrate_cameras.py` records the USB port behind each camera in
+`cameras.yaml`, and both scripts find the cameras by it, as live runs do: after
+recabling or a reboot, `set_world_frame.py` still pairs each view with its own
+intrinsics, and calibrating some cameras again (`--cameras 2`) takes the same
+cameras and keeps the others' entries.
+
 ### Without a checkerboard: from a person walking
 
 When a checkerboard cannot be shown to two cameras at once, for instance cameras

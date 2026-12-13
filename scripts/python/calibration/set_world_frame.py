@@ -25,7 +25,7 @@ import numpy as np
 
 from rtcosmik.config_loader import settings
 from rtcosmik.camera.cam_utils import (
-    chain_relative_poses, intrinsics_path, list_cameras, load_cam_params)
+    chain_relative_poses, intrinsics_path, load_cam_params, select_live_cameras)
 from rtcosmik.calibration.files import save_world_pose
 from rtcosmik.calibration.world_frame import (
     fuse_world_anchor, ground_frame, invert_pose, robot_frame, wand_detector,
@@ -69,18 +69,16 @@ def draw_wand_overlay(shown, corners, camera_matrix, dist_coeffs):
                 cv2.FONT_HERSHEY_SIMPLEX, 1.2, (0, 0, 255), 3)
 
 
-def capture(camera_ids, images_root, required_images, intrinsics):
+def capture(root, camera_ids, images_root, required_images, intrinsics):
     """SPACE saves one image per camera, once per pointed position.
 
-    The live views are always shown: the keys reach the script only through
-    its window.
+    Each camera is the device behind its id (select_live_cameras): by its USB
+    port when the calibration in ``root`` records one, so a recabled or
+    rebooted rig still pairs each view with its own intrinsics. The live views
+    are always shown: the keys reach the script only through its window.
     """
-    available = list(list_cameras())
-    missing = [c for c in camera_ids if c not in available]
-    if missing:
-        raise RuntimeError(f"cameras {missing} not found; v4l2 lists {available}")
-
-    captures = [cv2.VideoCapture(index, cv2.CAP_V4L2) for index in camera_ids]
+    captures = [cv2.VideoCapture(index, cv2.CAP_V4L2)
+                for index in select_live_cameras(root, camera_ids)]
     for cap in captures:
         cap.set(cv2.CAP_PROP_FOURCC, cv2.VideoWriter_fourcc(*settings.fourcc))
         cap.set(cv2.CAP_PROP_FRAME_WIDTH, settings.width)
@@ -204,7 +202,7 @@ def main():
         intrinsics[camera_id] = load_cam_params(path)
 
     if not args.from_images:
-        capture(cameras, args.images, required_images, intrinsics)
+        capture(root, cameras, args.images, required_images, intrinsics)
 
     reference = cameras[0]
 

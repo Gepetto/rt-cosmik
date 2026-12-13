@@ -62,7 +62,8 @@ def test_manifest_records_the_port_and_label_of_each_camera(tmp_path, monkeypatc
     monkeypatch.setattr(files, "camera_bus_info", lambda index: ports.get(index))
     monkeypatch.setattr(cam_utils, "camera_bus_info", lambda index: ports.get(index))
 
-    path = files.save_camera_manifest(str(tmp_path), [0, 2], labels={2: "front_right"})
+    path = files.save_camera_manifest(str(tmp_path), [0, 2], labels={2: "front_right"},
+                                      devices={0: 0, 2: 2})
 
     assert path == str(tmp_path / "cameras.yaml")
     manifest = cam_utils.load_camera_manifest(str(tmp_path))
@@ -72,6 +73,35 @@ def test_manifest_records_the_port_and_label_of_each_camera(tmp_path, monkeypatc
     # Recabled: the device now at index 0 is on camera 2's port.
     ports.update({0: "usb-0000:00:14.0-8.1", 2: "usb-0000:00:14.0-7.1"})
     assert cam_utils.resolve_camera_ids(str(tmp_path), [0, 2]) == {0: 2, 2: 0}
+
+
+def test_the_manifest_is_updated_for_the_cameras_of_a_run(tmp_path, monkeypatch):
+    """Calibrating camera 2 again, captured from /dev/video5, keeps the other
+    entries and camera 2's label (ticket 72)."""
+    monkeypatch.setattr(files, "camera_hardware_info",
+                        lambda index: {"model": "Cam", "bus_info": f"port-{index}"})
+    root = str(tmp_path)
+    files.save_camera_manifest(root, [0, 2, 4], labels={2: "right"}, devices={0: 0, 2: 2, 4: 4})
+
+    files.save_camera_manifest(root, [2], devices={2: 5})
+
+    assert cam_utils.load_camera_manifest(root) == {
+        0: {"id": 0, "model": "Cam", "bus_info": "port-0"},
+        2: {"id": 2, "label": "right", "model": "Cam", "bus_info": "port-5"},
+        4: {"id": 4, "model": "Cam", "bus_info": "port-4"}}
+
+
+def test_cameras_calibrated_from_images_record_no_hardware(tmp_path, monkeypatch):
+    """The images say nothing of the devices attached now: a camera keeps the
+    hardware recorded, and a new one gets its id and label only."""
+    monkeypatch.setattr(files, "camera_hardware_info", lambda index: {"bus_info": f"port-{index}"})
+    root = str(tmp_path)
+    files.save_camera_manifest(root, [0], devices={0: 3})
+
+    files.save_camera_manifest(root, [0, 8], labels={8: "side"})
+
+    assert cam_utils.load_camera_manifest(root) == {
+        0: {"id": 0, "bus_info": "port-3"}, 8: {"id": 8, "label": "side"}}
 
 
 def test_hardware_info_leaves_out_what_cannot_be_read(monkeypatch):
