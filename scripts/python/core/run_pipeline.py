@@ -12,11 +12,11 @@ import os
 import signal
 
 import time
+from dataclasses import replace
 from pathlib import Path
-import meshcat
-import meshcat.geometry as g
 
 import numpy as np
+import rerun as rr
 import torch
 import pinocchio as pin 
 
@@ -31,8 +31,10 @@ from rtcosmik.utils.VideoReader import OfflineVideoSource
 from rtcosmik.saver.csv_saver import REBA_COLUMNS, CSVSaver, frame_rows, reba_row, status_header
 from rtcosmik.saver.hotkeys import TerminalHotkeys
 from rtcosmik.viewer.async_display import AsyncDisplay
-from rtcosmik.viewer.comfi_scene import ComfiScene, TrialAssets
-from rtcosmik.viewer.viewer import Viewer, ViewerServer
+from rtcosmik.viewer.comfi_scene import TrialAssets
+from rtcosmik.viewer.run_view import RunView
+from rtcosmik.viewer.server import RerunServer
+from rtcosmik.viewer.viewer import ViewerServer
 from rtcosmik.utils.dataset import (
     TRIAL_CLI_EPILOG, add_trial_arguments, load_subject, resolve_trial, run_variant)
 from rtcosmik.pipeline.pipeline import PipelineProcess
@@ -68,24 +70,43 @@ def _calibrated_kinematics(calibrated):
 
 
 
-def _draw_person(vis, calibrated, args):
-    """Load the calibrated person into the viewer, on the calibration frame;
-    returns what poses them, ``(frame, q)``. A dataset trial is drawn in the
-    room it was recorded in (settings.viewer_scene); anything else, or a scene
-    that cannot be built, is the body alone. Run on the display thread."""
+def _run_view(recording, calibration, args):
+    """What the viewer shows of this run. A dataset trial is drawn in the room it
+    was recorded in (settings.viewer_scene); anything else, or a room that
+    cannot be resolved, is the bare scene. Run on the display thread."""
+    assets = None
     if settings.viewer_scene and args.dataset:
         try:
-            scene = ComfiScene(vis, TrialAssets.resolve(
-                args.dataset, args.participant, args.task, args.cameras))
-            scene.add_body("estimate", calibrated.model, calibrated.visual_model)
-            # The robot follows the recording: its state at this video frame.
-            return lambda frame, q: scene.show(frame, {"estimate": q})
+            assets = TrialAssets.resolve(args.dataset, args.participant, args.task)
         except Exception as exc:
-            LOGGER.warning("[VIZ] scene not drawn (%s: %s); body only",
-                           type(exc).__name__, exc)
-    body = Viewer(calibrated.model, calibrated.collision_model, calibrated.visual_model,
-                  settings.marker_names, vis=vis)
-    return lambda frame, q: body.display_q(q)
+            LOGGER.warning("[VIZ] room not drawn (%s: %s)", type(exc).__name__, exc)
+    return RunView(recording, settings.joint_angles_names, settings.fs, calibration, assets)
+
+
+def _show(view, recording, calibration, args, frame, result, images):
+    """Draw one frame, setting the viewer up on the first. Run on the display thread."""
+    if "run" not in view:
+        view["run"] = _run_view(recording, calibration, args)
+    view["run"].show(frame, result, images)
+
+
+def _close_viewer(server, recording, interrupted):
+    """End the run's viewer. From a terminal, after a complete run, it stays open
+    until Enter, to look through the run."""
+    if server is None:
+        return
+    try:
+        recording.flush(timeout_sec=5.0)
+        if not interrupted and sys.stdin.isatty():
+            signal.signal(signal.SIGINT, signal.default_int_handler)
+            try:
+                input(f"\nThe viewer stays open at {server.web_url}\n"
+                      "press Enter to close it. ")
+            except (EOFError, KeyboardInterrupt):
+                pass
+        recording.disconnect()
+    finally:
+        server.close()
 
 
 def main(args):
@@ -234,15 +255,22 @@ def main(args):
     
     else: # offline mode
 
-        # --- 1. INITIALISATION MESHCAT ---
-        # Every viewer call after this one runs on the display thread
-        # (AsyncDisplay): a viewer that fails or stops answering is left
+        # --- 1. THE VIEWER ---
+        # Its server is a process of its own, on this computer only, that ends
+        # with the run. Every viewer call after this one runs on the display
+        # thread (AsyncDisplay): a viewer that fails or stops answering is left
         # behind, and the run goes on.
+        server = recording = None
         try:
-            vis = meshcat.Visualizer()
-            LOGGER.info(f"[INFO] Meshcat visualizer available here: {vis.url()}")
+            server = RerunServer()
+            recording = rr.RecordingStream("rtcosmik")
+            recording.connect_grpc(server.grpc_url)
+            LOGGER.info("[VIZ] viewer at %s (from another computer, forward ports %d and %d)",
+                        server.web_url, server.web_port, server.grpc_port)
         except Exception as exc:
-            vis = None
+            if server is not None:
+                server.close()
+            server = None
             LOGGER.warning("[VIZ] no viewer (%s: %s); the run goes on without it",
                            type(exc).__name__, exc)
 
@@ -262,9 +290,9 @@ def main(args):
         saver = front_end = calibrated = calibration_ms = None
         frames_read = frames_written = 0
         interrupted = False
-        display = AsyncDisplay(enabled=vis is not None, logger=LOGGER)
+        display = AsyncDisplay(enabled=server is not None, logger=LOGGER)
         display.__enter__()
-        person = {}   # "pose": what draws the person, once loaded in the viewer
+        view = {}   # "run": what draws the run, set up by the first frame drawn
         stage_ms = {"read": [], "pose": [], "reconstruct": [], "ik": [],
                     "display": [], "save": [], "frame": []}
         # NLFEstimator already reports its own split; it was being discarded.
@@ -334,24 +362,21 @@ def main(args):
                         [("Frame", frames_read), *reba_row(result).items(), *status_row.items()]))
                     frames_written += 1
                 save_ms = (time.perf_counter() - t_save0) * 1e3
+
+                # Every frame is drawn too, LOST ones as such, with its images,
+                # on the display thread: out of this loop and of the frame
+                # statistics. The calibration frame, which loads the person's
+                # meshes, is never dropped.
+                t_disp0 = time.perf_counter()
+                shown = replace(
+                    result, markers=None if result.markers is None else result.markers.copy(),
+                    q=None if result.q is None else np.array(result.q, copy=True))
+                display.submit(lambda frame=frames_read - 1, shown=shown, images=frames:
+                               _show(view, recording, calibration, args, frame, shown, images),
+                               keep=result.calibrated_model is not None)
+                display_ms = (time.perf_counter() - t_disp0) * 1e3
                 if result.status is FrameStatus.LOST:
                     continue
-
-                augmented_markers = result.markers
-                q = result.q
-
-                # VISUALISATION OF AUGMENTED MARKERS in RED
-                colors = np.zeros_like(augmented_markers.T)
-                colors[0, :] = 1.0  # R
-                colors[1, :] = 0.0  # G
-                colors[2, :] = 0.0  # B
-
-                t_disp0=time.perf_counter()
-                display.submit(
-                    lambda pts=augmented_markers.T.copy(), col=colors.copy():
-                    vis["markers"].set_object(g.PointCloud(position=pts, color=col,
-                                                           size=0.02)))
-                display_ms = (time.perf_counter()-t_disp0)*1e3
 
                 if result.status is FrameStatus.CALIBRATING:
                     # Kept OUT of the per-frame IK statistics: this call builds
@@ -362,18 +387,9 @@ def main(args):
                     calibration_ms = frame_ms["ik"]
                     first_frame_calibration_ms = calibration_ms
                     calibrated = result.calibrated_model
-                    # Loading the person in the viewer uploads the whole mesh,
-                    # about 1 s: on the display thread, it stays out of this
-                    # loop and of the frame statistics.
-                    display.submit(lambda c=calibrated: person.__setitem__(
-                        "pose", _draw_person(vis, c, args)), keep=True)
                 else:
                     stage_ms["ik"].append(frame_ms["ik"])
 
-                t_disp1=time.perf_counter()
-                display.submit(lambda qq=np.array(q, copy=True), frame=frames_read - 1:
-                               person["pose"](frame, qq) if "pose" in person else None)
-                display_ms += (time.perf_counter()-t_disp1)*1e3
                 stage_ms["display"].append(display_ms)
                 stage_ms["save"].append(save_ms)
                 t1=time.perf_counter()
@@ -508,6 +524,7 @@ def main(args):
             "%s: %d frames read, %d rows written to %s",
             "Interrupted" if interrupted else "Finished", frames_read, frames_written, out_dir,
         )
+        _close_viewer(server, recording, interrupted)
         if interrupted:
             sys.exit(130)
 

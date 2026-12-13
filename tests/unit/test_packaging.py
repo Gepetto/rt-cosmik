@@ -21,7 +21,8 @@ import pytest
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
 #: Imported under another name than the distribution's.
-DISTRIBUTIONS = {"cv2": "opencv-python", "yaml": "PyYAML", "onnxruntime": "onnxruntime-gpu"}
+DISTRIBUTIONS = {"cv2": "opencv-python", "yaml": "PyYAML", "onnxruntime": "onnxruntime-gpu",
+                 "rerun": "rerun-sdk", "rerun_cli": "rerun-sdk"}
 #: Imported but left to docs/installation.md: built from source (a CasADi wheel
 #: would replace the one Pinocchio was built with), or tied to the CUDA version.
 NOT_DECLARED = {"pinocchio", "casadi", "example_robot_data", "acados_template", "tensorrt",

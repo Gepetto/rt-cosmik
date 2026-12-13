@@ -54,19 +54,28 @@ Useful flags:
                        # (docs/howto/pose-estimator.md)
 ```
 
-Meshcat prints a viewer URL at startup for live 3D inspection. When the trial
-comes from a dataset (`--dataset/--participant/--task`), the estimated body is
-drawn in the room it was recorded in, as COMFI's own example viewer draws it:
-the floor, the cameras used, and for `RobotPolishing`/`RobotWelding` the table
-and the Franka Panda, which follows its recorded joint states frame by frame.
-It is on by default (`viewer_scene` in `settings.py`); whatever the dataset
-lacks is left out, and runs that are not a dataset trial (live cameras,
-`--trial-dir`, `--videos`) show the body alone. For example:
+A run prints the URL of its viewer at startup (Rerun's web viewer): the body
+and the landmarks in 3D, the cameras with their images and the landmarks
+projected into them, plots of the joint angles, the REBA score and each frame's
+status, and a timeline to go back through the run. Run from a terminal, the
+viewer stays open at the end until Enter; from a script, it closes with the
+run. It is served on this computer only, on ports 9090 and 9876 or the next
+free ones: from another computer, forward both over SSH
+(`ssh -L 9090:localhost:9090 -L 9876:localhost:9876 <this computer>`).
+
+When the trial comes from a dataset (`--dataset/--participant/--task`), the
+estimated body is drawn in the room it was recorded in, as COMFI's own example
+viewer draws it: the floor, the force plates, and for
+`RobotPolishing`/`RobotWelding` the table and the Franka Panda, which follows
+its recorded joint states frame by frame. It is on by default (`viewer_scene`
+in `settings.py`); whatever the dataset lacks is left out, and runs that are
+not a dataset trial (`--trial-dir`, `--videos`) show the body, the landmarks
+and the cameras alone. For example:
 
 ```bash
 python3 scripts/python/core/run_pipeline.py --dataset /path/to/COMFI \
     --participant 1012 --task RobotWelding --no-save
-# open the printed http://127.0.0.1:7000/static/ URL
+# open the printed http://127.0.0.1:9090/?url=... URL
 COMFI_ROOT=/path/to/COMFI python3 -m pytest tests/unit/viewer/test_comfi_scene.py
 ```
 

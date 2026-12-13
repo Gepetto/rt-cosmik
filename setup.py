@@ -37,6 +37,10 @@ setup(
         "pandas",
         "matplotlib",
         "meshcat",
+        # The viewer's server is this package's own program: the SDK and the
+        # viewer always match. Pinned exactly: Rerun's API changes between
+        # releases.
+        "rerun-sdk==0.46.1",
         "quadprog",
         "pynput",
         "torch",
