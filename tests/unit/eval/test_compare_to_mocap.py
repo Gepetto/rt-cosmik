@@ -127,3 +127,59 @@ def test_a_run_without_a_reference_joint_is_refused(trial):
     reference = compare_to_mocap.load_run(reference_dir)
     with pytest.raises(ValueError, match="Head_Nod"):
         compare_to_mocap.load_run(runs["live"], joints=reference["joint_header"] + ["Head_Nod"])
+
+
+# ---- Posture REBA (ticket 68) ----
+
+from rtcosmik.ergonomics.reba import ANGLES  # noqa: E402
+
+STANDING = {"RASI": (0.05, -0.12, 1.0), "LASI": (0.05, 0.12, 1.0), "RPSI": (-0.08, -0.05, 1.02),
+            "LPSI": (-0.08, 0.05, 1.02), "C7": (-0.05, 0.0, 1.5), "RSHO": (0.0, -0.18, 1.45),
+            "LSHO": (0.0, 0.18, 1.45)}
+
+
+def _posture_trial(still, moving, seed=0):
+    """A trial as load_run gives it: ``still`` frames standing, then ``moving``
+    frames of random joint angles."""
+    angles = np.random.default_rng(seed).uniform(-1.5, 2.0, (moving, len(ANGLES)))
+    values = np.vstack([np.zeros((still, len(ANGLES))), angles])
+    markers = {name: np.tile(point, (still + moving, 1)) for name, point in STANDING.items()}
+    return {"joint_header": list(ANGLES.values()), "joint_values": values,
+            "markers": markers, "info": {}}
+
+
+def test_a_run_and_its_reference_are_scored_each_from_its_own_neutral_posture():
+    """The run started 3 frames after the reference: once aligned, it agrees
+    with it frame for frame."""
+    reference, run = _posture_trial(25, 200), _posture_trial(28, 200)
+    for entry in (reference, run):
+        entry["reba"] = compare_to_mocap.posture_reba(entry, 40)
+    lag, _ = compare_to_mocap.estimate_lag(run, reference)
+    assert lag == 3
+
+    agreement = compare_to_mocap.compare_reba(*compare_to_mocap.apply_lag(run, reference, lag))
+
+    assert agreement["frames"] == 25 + 200 - 20 and agreement["mae"] == 0.0   # 20 neutral frames
+    assert agreement["same_risk_pct"] == 100.0 and agreement["kappa"] == pytest.approx(1.0)
+
+
+def test_disagreement_is_measured():
+    reference, run = _posture_trial(25, 200, seed=0), _posture_trial(25, 200, seed=1)
+    for entry in (reference, run):
+        entry["reba"] = compare_to_mocap.posture_reba(entry, 40)
+    agreement = compare_to_mocap.compare_reba(run, reference)
+    assert agreement["mae"] > 1 and agreement["same_risk_pct"] < 100 and agreement["kappa"] < 0.5
+
+
+def test_no_reba_without_the_angles_it_reads(trial):
+    reference_dir, _ = trial
+    reference = compare_to_mocap.load_run(reference_dir)
+    assert compare_to_mocap.posture_reba(reference, 40) is None
+    assert compare_to_mocap.compare_reba({"reba": None}, reference) is None
+
+
+def test_weighted_kappa():
+    assert compare_to_mocap.weighted_kappa(np.diag([5, 3, 2])) == pytest.approx(1.0)
+    assert np.isnan(compare_to_mocap.weighted_kappa(np.zeros((3, 3))))
+    # Independent ratings agree only by chance.
+    assert compare_to_mocap.weighted_kappa(np.outer([1, 2, 3], [3, 2, 1])) == pytest.approx(0.0)

@@ -33,7 +33,10 @@ such as REBA, are less affected than absolute angles.
 
 The evaluation used a 7-frame horizon and a 5 Hz filter (the defaults are 10
 frames and 10 Hz), with the thoracic and wrist joints frozen for the comparison
-with the baseline. Details are in the paper.
+with the baseline. Details are in the paper. Its REBA is the posture REBA of
+[`reba.csv`](outputs.md#rebacsv), each side relative to its own neutral posture,
+with the frozen wrists scored 1 and the trunk's side bending read from the
+lumbar joint alone; the toolbox reads the wrists and the thoracic joints too.
 
 ## Deployment guidelines
 

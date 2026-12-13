@@ -1,9 +1,11 @@
-"""Writing landmarks and joint angles to CSV files, one row per frame."""
+"""Writing landmarks, joint angles and posture REBA to CSV files, one row per frame."""
 import csv
 from collections import OrderedDict
 import os
 
 import numpy as np
+
+from rtcosmik.ergonomics.reba import COLUMNS as REBA_COLUMNS
 
 # The timing columns and the ``FrameResult.timings_ms`` keys they come from.
 _TIMINGS = (("pose_ms", "pose"), ("yolo_ms", "yolo_ms"), ("nlf_ms", "nlf_ms"),
@@ -89,8 +91,18 @@ def frame_rows(result, marker_names, joint_names, num_cameras, timestamps=None):
     return markers, angles, status_values(result, marker_names, num_cameras, timestamps)
 
 
+def reba_row(result):
+    """One processed frame's posture REBA (``result.reba``), as an OrderedDict of
+    :data:`REBA_COLUMNS`: NaN, and an empty risk level, where there is none."""
+    reba = result.reba or {}
+    blank = {column: float("nan") for column in REBA_COLUMNS}
+    blank["risk"] = ""
+    return OrderedDict((column, blank[column] if reba.get(column) is None else reba[column])
+                       for column in REBA_COLUMNS)
+
+
 class CSVSaver:
-    """Write ``markers.csv`` and ``joint_angles.csv`` in a directory, row by row.
+    """Write ``markers.csv``, ``joint_angles.csv`` and ``reba.csv`` in a directory, row by row.
 
     Every row is flushed as it is written, so a run stopped abruptly keeps what
     it had computed.
@@ -102,30 +114,34 @@ class CSVSaver:
             ``Frame``, kept as one column. None writes no markers file.
         joint_angles_header: joint angle column names. None writes no joint
             angles file.
-        status_header: columns appended, as given, to both headers; see
+        status_header: columns appended, as given, to every header; see
             :func:`status_header`.
+        reba_header: the posture REBA file's columns (frame counters, then
+            :data:`REBA_COLUMNS`; see :func:`reba_row`). None writes no REBA file.
     """
 
     def __init__(self, save_dir, markers_header=None, joint_angles_header=None,
-                 status_header=()):
+                 status_header=(), reba_header=None):
         self._save_dir = save_dir
         os.makedirs(self._save_dir, exist_ok=True)
 
         # Define file paths
         self.markers_path = os.path.join(self._save_dir, "markers.csv")
         self.joint_angles_path = os.path.join(self._save_dir, "joint_angles.csv")
+        self.reba_path = os.path.join(self._save_dir, "reba.csv")
 
         # Ensure headers are immutable and ordered
         self.markers_header = self._expand_xyz(markers_header)
         self.joint_angles_header = (
             list(joint_angles_header) if joint_angles_header is not None else None
         )
-        for header in (self.markers_header, self.joint_angles_header):
+        self.reba_header = list(reba_header) if reba_header is not None else None
+        for header in (self.markers_header, self.joint_angles_header, self.reba_header):
             if header is not None:
                 header.extend(status_header)
 
-        self.markers_file = self.joint_angles_file = None
-        self.markers_writer = self.joint_angles_writer = None
+        self.markers_file = self.joint_angles_file = self.reba_file = None
+        self.markers_writer = self.joint_angles_writer = self.reba_writer = None
 
         # Initialize files and writers with error handling
         try:
@@ -133,6 +149,7 @@ class CSVSaver:
                 self.markers_path, self.markers_header)
             self.joint_angles_file, self.joint_angles_writer = self._open(
                 self.joint_angles_path, self.joint_angles_header)
+            self.reba_file, self.reba_writer = self._open(self.reba_path, self.reba_header)
         except IOError as e:
             self.close()
             raise RuntimeError(f"Failed to open CSV files: {e}")
@@ -192,9 +209,23 @@ class CSVSaver:
         self.joint_angles_writer.writerow(list(joint_angles_dict.values()))
         self.joint_angles_file.flush()
 
+    def save_reba(self, reba_dict):
+        """Write one row of ``reba.csv``: the values of ``reba_dict``, in order.
+
+        Raises:
+            ValueError: ``reba_dict`` is not an ``OrderedDict``.
+            RuntimeError: the saver was created without a REBA header.
+        """
+        if not isinstance(reba_dict, OrderedDict):
+            raise ValueError("reba_dict must be an OrderedDict")
+        if self.reba_writer is None:
+            raise RuntimeError("CSVSaver was created without a REBA header")
+        self.reba_writer.writerow(list(reba_dict.values()))
+        self.reba_file.flush()
+
     def close(self):
         """Close all open CSV files."""
-        for file in [self.markers_file, self.joint_angles_file]:
+        for file in [self.markers_file, self.joint_angles_file, self.reba_file]:
             if file and not file.closed:
                 file.close()
 

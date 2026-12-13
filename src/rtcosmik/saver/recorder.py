@@ -17,7 +17,7 @@ separate processes and read it.
 import logging
 from collections import OrderedDict
 
-from rtcosmik.saver.csv_saver import CSVSaver, frame_rows, status_header
+from rtcosmik.saver.csv_saver import REBA_COLUMNS, CSVSaver, frame_rows, reba_row, status_header
 
 LOGGER = logging.getLogger(__name__)
 
@@ -67,6 +67,7 @@ class Recorder:
                 joint_angles_header=self._counter_names
                 + list(self.settings.joint_angles_names),
                 status_header=status_header(self.num_cameras, timestamps=True),
+                reba_header=self._counter_names + list(REBA_COLUMNS),
             )
             self.logger.info(f"[REC] writing CSV to {self.settings.SAVE_DIR}")
 
@@ -173,5 +174,6 @@ class Recorder:
         counters = list(zip(self._counter_names, frame_counters))
         self._csv.save_markers(OrderedDict([*counters, *markers.items(), *status.items()]))
         self._csv.save_joint_angles(OrderedDict([*counters, *angles.items(), *status.items()]))
+        self._csv.save_reba(OrderedDict([*counters, *reba_row(result).items(), *status.items()]))
         self.rows += 1
         return True

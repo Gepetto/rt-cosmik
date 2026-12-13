@@ -27,6 +27,7 @@ from typing import NamedTuple, Optional
 
 import numpy as np
 
+from rtcosmik.ergonomics.reba import PostureReba
 from rtcosmik.filtering.iir import MarkerFilter
 from rtcosmik.human_model.collision_body import fit_collision_body, surface_points
 from rtcosmik.pipeline.solver import HumanSolver
@@ -145,6 +146,11 @@ class FrameResult:
             new person's is fitted.
         calibrated_model: on a CALIBRATING frame, the :class:`CalibratedModel`
             the calibration scaled to the person; else None.
+        reba: the frame's posture REBA
+            (:class:`~rtcosmik.ergonomics.reba.PostureReba`); None on LOST
+            frames, on the first ``NEUTRAL_SECONDS`` of tracked frames from
+            each calibration, which give the person's neutral posture, and
+            when ``settings.marker_names`` lacks a landmark it reads.
     """
     status: FrameStatus
     fused: Optional[np.ndarray] = None
@@ -161,6 +167,7 @@ class FrameResult:
     person_changed: Optional[str] = None
     collision_body: Optional[object] = None
     calibrated_model: Optional[CalibratedModel] = None
+    reba: Optional[dict] = None
 
 
 class FramePipeline:
@@ -235,6 +242,10 @@ class FramePipeline:
         self._reference = None
         self._proportions_warned = None
         self._watch_proportions = PROPORTION_LANDMARKS <= set(settings.marker_names)
+        self._reba = PostureReba(settings.joint_angles_names, settings.marker_names, settings.fs)
+        if self._reba.missing:
+            self._logger.info("[IK] no posture REBA, which reads %s: not in the settings",
+                              ", ".join(self._reba.missing))
         if not self._watch_proportions:
             self._logger.info(
                 "[IK] marker_names lacks %s, so a change of person is noticed only "
@@ -381,13 +392,15 @@ class FramePipeline:
         if self._fits_body:
             self._sample_surface(status, q, offline, timings)
         # A copy: the solver may return a view of a state it overwrites next frame.
-        return FrameResult(status, fused=fused.points, markers=markers, q=np.array(q, copy=True),
+        q = np.array(q, copy=True)
+        reba = self._reba(q, markers, status is FrameStatus.CALIBRATING)
+        return FrameResult(status, fused=fused.points, markers=markers, q=q,
                            timings_ms=timings, valid_views=valid_views,
                            fused_views=fused_views, missing=missing,
                            restarted=restarted, held_views=held,
                            offline_views=offline, person_changed=self._person_changed,
                            collision_body=self.collision_body,
-                           calibrated_model=calibrated_model)
+                           calibrated_model=calibrated_model, reba=reba)
 
     def _sample_surface(self, status, q, offline, timings):
         """Sample the person's surface on this tracked frame, and fit their

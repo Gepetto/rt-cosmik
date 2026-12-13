@@ -80,9 +80,10 @@ class TestCSVSaver(unittest.TestCase):
 # ---- The status columns that end every row of both files (docs/outputs.md) ----
 
 import numpy as np  # noqa: E402
+import pytest  # noqa: E402
 
 from rtcosmik.pipeline.frame_pipeline import FrameResult, FrameStatus  # noqa: E402
-from rtcosmik.saver.csv_saver import frame_rows, status_header  # noqa: E402
+from rtcosmik.saver.csv_saver import REBA_COLUMNS, frame_rows, reba_row, status_header  # noqa: E402
 
 MARKERS = ["RASI", "LASI", "LWRI"]
 JOINTS = ["j0", "j1"]
@@ -158,19 +159,35 @@ def test_a_camera_without_a_frame_is_recorded_as_offline():
 
 
 def test_a_configuration_that_does_not_match_the_joint_names_is_refused():
-    import pytest
     result = FrameResult(FrameStatus.TRACKING, markers=np.zeros((3, 3)), q=np.zeros(3),
                          missing=np.zeros(3, bool))
     with pytest.raises(ValueError, match="3 configuration variables but 2 joint angle names"):
         frame_rows(result, MARKERS, JOINTS, 1)
 
 
-def test_the_status_header_ends_both_files_unexpanded(tmp_path):
+def test_the_status_header_ends_every_file_unexpanded(tmp_path):
     with CSVSaver(str(tmp_path), ["Frame", "RASI"], ["j0"],
-                  status_header=["status", "view_0"]) as saver:
+                  status_header=["status", "view_0"], reba_header=["Frame", "reba"]) as saver:
         pass
     assert open(saver.markers_path).readline().strip() == "Frame,RASI_x,RASI_y,RASI_z,status,view_0"
     assert open(saver.joint_angles_path).readline().strip() == "j0,status,view_0"
+    assert open(saver.reba_path).readline().strip() == "Frame,reba,status,view_0"
+
+
+def test_no_reba_file_without_its_header(tmp_path):
+    with CSVSaver(str(tmp_path), ["Frame", "RASI"], ["j0"]) as saver:
+        with pytest.raises(RuntimeError, match="REBA header"):
+            saver.save_reba(OrderedDict([("reba", 1)]))
+    assert not os.path.exists(saver.reba_path)
+
+
+def test_a_frame_without_a_posture_reba_gives_nan_and_no_risk_level():
+    row = reba_row(FrameResult(FrameStatus.LOST))
+    assert list(row) == list(REBA_COLUMNS)
+    assert row["risk"] == "" and all(np.isnan(v) for k, v in row.items() if k != "risk")
+    scored = {column: 1 for column in REBA_COLUMNS}
+    scored["risk"] = "negligible"
+    assert reba_row(FrameResult(FrameStatus.TRACKING, reba=scored)) == OrderedDict(scored)
 
 
 if __name__ == "__main__":

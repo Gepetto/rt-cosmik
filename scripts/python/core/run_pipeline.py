@@ -28,7 +28,7 @@ from rtcosmik.camera.cam_utils import select_live_cameras
 from rtcosmik.camera.camera import Camera
 from rtcosmik.utils.mp_utils import create_camera_shared_ressources, run_session
 from rtcosmik.utils.VideoReader import OfflineVideoSource
-from rtcosmik.saver.csv_saver import CSVSaver, frame_rows, status_header
+from rtcosmik.saver.csv_saver import REBA_COLUMNS, CSVSaver, frame_rows, reba_row, status_header
 from rtcosmik.saver.hotkeys import TerminalHotkeys
 from rtcosmik.viewer.async_display import AsyncDisplay
 from rtcosmik.viewer.comfi_scene import ComfiScene, TrialAssets
@@ -242,8 +242,9 @@ def main(args):
                     markers_header=['Frame'] + list(settings.marker_names),
                     joint_angles_header=list(settings.joint_angles_names),
                     status_header=status_header(NUM_CAMERAS),
+                    reba_header=['Frame'] + list(REBA_COLUMNS),
                 )
-                LOGGER.info("Writing markers.csv and joint_angles.csv to %s", out_dir)
+                LOGGER.info("Writing markers.csv, joint_angles.csv and reba.csv to %s", out_dir)
             frames_read = 0
             frames_written = 0
 
@@ -296,6 +297,8 @@ def main(args):
                         [("Frame", frames_read), *marker_row.items(), *status_row.items()]))
                     saver.save_joint_angles(OrderedDict(
                         [*angle_row.items(), *status_row.items()]))
+                    saver.save_reba(OrderedDict(
+                        [("Frame", frames_read), *reba_row(result).items(), *status_row.items()]))
                     frames_written += 1
                 save_ms = (time.perf_counter() - t_save0) * 1e3
                 if result.status is FrameStatus.LOST:

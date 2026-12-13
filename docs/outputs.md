@@ -13,17 +13,18 @@ Offline runs write to `output/<participant>/<task>/<variant>/` (see
 |---|---|---|
 | `joint_angles.csv` | all runs | The model's configuration, one row per processed frame |
 | `markers.csv` | all runs | The fused 3D landmarks, one row per processed frame |
+| `reba.csv` | all runs | The posture REBA score, one row per processed frame |
 | `run_info.json` | offline runs | The configuration of the run and the person's calibrated model |
 | `camera_<id>.mkv` | live runs, with `SAVE_VID` | Each camera's video, a copy of the stream the camera sent |
 
-In live runs, both CSV files start with one frame counter per camera, `Frame_0`,
+In live runs, the CSV files start with one frame counter per camera, `Frame_0`,
 `Frame_1`, ... in the order the cameras ran, to check that the cameras stayed in
 step. That is the order of `--cameras`, except that the reference camera, the
 first with a pose in the world, comes first (the log says when it is moved). A camera that sent no frame for the row, being offline, has `nan` there.
-The columns below follow them, and both files end with the
+The columns below follow them, and every file ends with the
 [frame's status](#frame-status).
 
-Every processed frame has a row, in the same order in both files. That includes
+Every processed frame has a row, in the same order in every file. That includes
 the calibration frame and the frames where tracking was lost: a lost frame's
 positions and angles are `nan`, but its row keeps the frame's place in time, so
 a recording can be resampled and its gaps measured.
@@ -87,9 +88,33 @@ The names follow the usual motion capture conventions (`ASI`: anterior superior
 iliac spine, `M...`: medial, `5MHD`: fifth metatarsal head, ...). They are
 points of NLF's body template, placed where these markers would be.
 
+## `reba.csv`
+
+The Rapid Entire Body Assessment (Hignett & McAtamney, 2000) of each frame's
+posture. In offline runs a `Frame` column as in `markers.csv`, then:
+
+| Column | Meaning |
+|---|---|
+| `neck`, `trunk`, `legs` | The scores of REBA's group A |
+| `upper_arm`, `lower_arm`, `wrist` | The scores of group B, of the arm that scores higher |
+| `score_a`, `score_b` | Tables A and B |
+| `reba` | The REBA score, from table C, 1 to 12 |
+| `risk` | Its action level: `negligible` (1), `low` (2-3), `medium` (4-7), `high` (8-10), `very high` (11 and above) |
+
+then the [frame's status](#frame-status). It is a posture REBA: what the cameras
+cannot see counts as zero (the load, the coupling and the activity score), and
+both feet are taken to be on the ground. The angles are measured from the
+person's neutral posture, the first 0.5 s of frames from each calibration, when
+the person stands still: those frames and lost frames have `nan` and no risk
+level. The trunk's flexion is its inclination from its direction in the neutral
+posture. Thresholds REBA leaves open are those of the paper: 5° of trunk side
+bending or twist, 15° for the neck and the wrist, 15° of shoulder abduction, and
+a shoulder 25 mm farther from the hip than in the neutral posture for a raised one. [`rtcosmik.ergonomics.reba`](api/ergonomics.md) has the
+details, and computes the same score from any joint angles and landmarks.
+
 ## Frame status
 
-Both files end with the same columns, which say how each frame was estimated:
+Every file ends with the same columns, which say how each frame was estimated:
 
 | Column | Meaning |
 |---|---|

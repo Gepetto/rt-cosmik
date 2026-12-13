@@ -12,9 +12,10 @@ any dataset in that format.
         --plots output/1012/eval_Lifting --meshcat
 
 The runs are time-aligned to the mocap first, then compared joint by joint and
-marker by marker. --plots writes the figures and the error table, --meshcat
-replays every modality as a posed human model. A modality keeps the same colour
-and label in every output.
+marker by marker, and on their posture REBA (rtcosmik.ergonomics.reba), each
+relative to its own neutral posture over its first 0.5 s. --plots writes the
+figures and the error table, --meshcat replays every modality as a posed human
+model. A modality keeps the same colour and label in every output.
 """
 import argparse
 import csv
@@ -26,11 +27,15 @@ from pathlib import Path
 
 import numpy as np
 
+from rtcosmik.ergonomics.reba import ANGLES as REBA_ANGLES, LANDMARKS as REBA_LANDMARKS
+from rtcosmik.ergonomics.reba import RISK_NAMES, trial as reba_trial
+
 LINEAR_SUFFIX = "[m]"
 ANGULAR_SUFFIX = "[rad]"
 FREEFLYER_PREFIX = "Freeflyer"
 SYNC_SIGNAL = "Knee_Flexion"          # cross-correlated to time-align the runs
 SYNC_MAX_LAG = 120                    # frames searched either way, 3 s at 40 Hz
+FS = 40                               # Hz, for a run without run_info.json
 MODEL_OPACITY = 0.55                  # so overlapping bodies stay readable
 
 # One palette for every output: a modality keeps its colour in the tables, the
@@ -180,6 +185,8 @@ def apply_lag(run, reference, lag):
         out = dict(entry)
         out["joint_values"] = entry["joint_values"][start:start + length]
         out["markers"] = {n: v[start:start + length] for n, v in entry["markers"].items()}
+        if entry.get("reba") is not None:
+            out["reba"] = entry["reba"][start:start + length]
         return out
 
     return cut(run, run_start), cut(reference, ref_start)
@@ -347,6 +354,57 @@ def compare_markers(run, reference):
 
 
 # ---------------------------------------------------------------------------
+# Posture REBA
+# ---------------------------------------------------------------------------
+
+def posture_reba(run, fs):
+    """A run's or reference's posture REBA score and risk level per frame, (N, 2),
+    relative to its own neutral posture over its whole trial; None without the
+    joint angles or landmarks REBA reads. Computed before the time alignment,
+    so that the neutral posture is each one's own first frames."""
+    header = run["joint_header"]
+    if not (set(REBA_ANGLES.values()) <= set(header) and set(REBA_LANDMARKS) <= set(run["markers"])):
+        return None
+    joints = {name: run["joint_values"][:, header.index(name)] for name in REBA_ANGLES.values()}
+    scores = reba_trial(joints, run["markers"], fs)
+    return np.column_stack([scores["reba"], scores["risk"]])
+
+
+def weighted_kappa(confusion):
+    """Linear-weighted Cohen's kappa of a confusion matrix of counts."""
+    total = confusion.sum()
+    if total == 0:
+        return float("nan")
+    observed = confusion / total
+    expected = np.outer(observed.sum(1), observed.sum(0))
+    i, j = np.indices(confusion.shape)
+    weights = np.abs(i - j) / (len(confusion) - 1)
+    chance = (weights * expected).sum()
+    return float(1 - (weights * observed).sum() / chance) if chance > 0 else float("nan")
+
+
+def compare_reba(run, reference):
+    """Agreement of a run's posture REBA with the reference's, over the frames
+    both score: score error, share of frames at the same risk level, and the
+    linear-weighted kappa of the risk levels; None if no frame is shared."""
+    if run.get("reba") is None or reference.get("reba") is None:
+        return None
+    est, ref = _trim(run["reba"], reference["reba"])
+    both = np.isfinite(est).all(1) & np.isfinite(ref).all(1)
+    if not both.any():
+        return None
+    est, ref = est[both], ref[both]
+    confusion = np.zeros((len(RISK_NAMES),) * 2, int)
+    np.add.at(confusion, (ref[:, 1].astype(int), est[:, 1].astype(int)), 1)
+    error = est[:, 0] - ref[:, 0]
+    return {"frames": int(both.sum()), "mae": float(np.abs(error).mean()),
+            "rmse": float(np.sqrt((error ** 2).mean())),
+            "same_risk_pct": float(100 * (est[:, 1] == ref[:, 1]).mean()),
+            "kappa": weighted_kappa(confusion), "run_mean": float(est[:, 0].mean()),
+            "reference_mean": float(ref[:, 0].mean())}
+
+
+# ---------------------------------------------------------------------------
 # Reporting
 # ---------------------------------------------------------------------------
 
@@ -416,6 +474,18 @@ def report(results, reference_label):
         lag_text = f"{lag:+d}" if lag is not None else "-"
         print(f"  {label:10}{np.mean(angular):>9.2f} deg{marker_text:>15}"
               f"{lag_text:>8}{str(cameras):>9}")
+
+    if any(data.get("reba") for _, data in results):
+        print("\nPosture REBA, each relative to its own neutral posture (its first 0.5 s)")
+        print(f"  {'run':10}{'frames':>8}{'mean abs. error':>17}{'same risk level':>17}"
+              f"{'weighted kappa':>16}{'mean, run / reference':>24}")
+        for label, data in results:
+            r = data.get("reba")
+            if r:
+                print(f"  {label:10}{r['frames']:>8}{r['mae']:>17.2f}{r['same_risk_pct']:>16.1f}%"
+                      f"{r['kappa']:>16.2f}{r['run_mean']:>14.2f} / {r['reference_mean']:.2f}")
+            else:
+                print(f"  {label:10}   no frame scored by both")
 
 
 # ---------------------------------------------------------------------------
@@ -802,6 +872,12 @@ def main():
             path, label = label, Path(label).name
         loaded.append((label, load_run(path, joints=reference["joint_header"])))
 
+    # Each relative to its own neutral posture, so before the time alignment.
+    fs = next((run["info"]["fps"] for _, run in loaded if run["info"].get("fps")), FS)
+    reference["reba"] = posture_reba(reference, fs)
+    for _, run in loaded:
+        run["reba"] = posture_reba(run, fs)
+
     # The cameras are synchronised with each other but not with the mocap, so
     # one common offset covers them all. Estimate it per run from knee flexion
     # and use the median, which is robust to a run whose correlation is poor.
@@ -821,6 +897,7 @@ def main():
         results.append((label, {
             "joints": joints, "freeflyer": freeflyer,
             "markers": compare_markers(aligned_run, aligned_reference),
+            "reba": compare_reba(aligned_run, aligned_reference),
             "info": run["info"], "joint_header": aligned_run["joint_header"],
             "joint_values": aligned_run["joint_values"],
             "markers_raw": aligned_run["markers"], "lag": lag}))
@@ -842,6 +919,9 @@ def main():
                     writer.writerow([label, row["name"], row["unit"], row["rmse"], row["mae"]])
                 for row in data["markers"]:
                     writer.writerow([label, row["name"], "m", row["mean"], row["median"]])
+                if data["reba"]:
+                    writer.writerow([label, "Posture_REBA", "score", data["reba"]["rmse"],
+                                     data["reba"]["mae"]])
         print(f"  {table}")
 
     if args.meshcat:

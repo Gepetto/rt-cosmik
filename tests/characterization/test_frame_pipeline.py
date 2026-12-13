@@ -112,8 +112,14 @@ def test_a_recalibration_is_a_fresh_calibration():
 C, J = 2, 43
 
 
+def _q(value):
+    """A configuration, one entry per joint angle name, every entry ``value``."""
+    from rtcosmik.config_loader import settings
+    return np.full(len(settings.joint_angles_names), value)
+
+
 class StubSolver:
-    """Records calls instead of solving; q is the call count.
+    """Records calls instead of solving; every entry of q is the call count.
 
     ``fit_residual`` returns the class's ``residual``, and counts its calls in
     ``residual_checks`` rather than in ``calls``.
@@ -131,11 +137,11 @@ class StubSolver:
 
     def calibrate(self, mks):
         self.calls.append("calibrate")
-        return np.array([0.0])
+        return _q(0.0)
 
     def step(self, mks):
         self.calls.append("step")
-        return np.array([float(len(self.calls))])
+        return _q(float(len(self.calls)))
 
     def fit_residual(self, q, mks):
         self.residual_checks += 1
@@ -143,7 +149,7 @@ class StubSolver:
 
     def start_trial(self, mks):
         self.calls.append("start_trial")
-        return np.array([-1.0])
+        return _q(-1.0)
 
 
 def _calibration():
@@ -331,7 +337,7 @@ def test_a_gap_that_stepping_on_misses_restarts_the_ik(stub_solver):
     assert stub_solver[0].calls == ["calibrate", "step", "start_trial"]
     assert [r.restarted for r in results] == [False, False, True]
     assert results[2].status is FrameStatus.TRACKING
-    np.testing.assert_array_equal(results[2].q, [-1.0])     # the restart's q
+    np.testing.assert_array_equal(results[2].q, _q(-1.0))   # the restart's q
 
 
 def test_without_a_gap_nothing_is_checked(stub_solver):
@@ -766,3 +772,21 @@ def test_a_front_end_that_does_not_locate_the_surface_is_refused(stub_solver):
     from rtcosmik.config_loader import settings
     with pytest.raises(ValueError, match="surface"):
         FramePipeline(settings, _calibration(), front_end=RecordedFrontEnd([]), collision_body=True)
+
+
+# ---- The posture REBA (ticket 68) ----
+
+def test_a_posture_reba_follows_each_neutral_posture(stub_solver):
+    """No REBA on the neutral frames from each calibration, nor on LOST ones."""
+    from rtcosmik.ergonomics.reba import NEUTRAL_SECONDS
+    neutral = round(NEUTRAL_SECONDS * FS)
+    pipeline = _pipeline([_seen()] * (neutral + 2) + [_unseen()] + [_seen()] * (neutral + 1))
+    first = [pipeline.process(None) for _ in range(neutral + 3)]
+    pipeline.recalibrate()
+    again = [pipeline.process(None) for _ in range(neutral + 1)]
+
+    assert [r.reba is None for r in first] == [True] * neutral + [False, False, True]
+    assert set(first[neutral].reba) == {"neck", "trunk", "legs", "upper_arm", "lower_arm",
+                                        "wrist", "score_a", "score_b", "reba", "risk"}
+    assert again[0].status is FrameStatus.CALIBRATING
+    assert [r.reba is None for r in again] == [True] * neutral + [False]

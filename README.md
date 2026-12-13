@@ -41,8 +41,9 @@ body is.
 - **Biomechanical.** Joint angles defined as the International Society of
   Biomechanics recommends, on the
   [human model of example-robot-data](https://github.com/Gepetto/example-robot-data/tree/devel/robots/human_description),
-  scaled to each person from their height, mass and sex. They feed ergonomic
-  scores such as REBA directly.
+  scaled to each person from their height, mass and sex. Every run also scores
+  each frame's posture with REBA, from the angles measured from the person's
+  neutral posture.
 - **One to four cameras.** A single camera already gives usable joint angles;
   more cameras mainly locate the body better in the room.
 - **Moving-horizon inverse kinematics.** Each estimate is fitted over the last

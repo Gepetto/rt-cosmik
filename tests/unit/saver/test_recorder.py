@@ -23,13 +23,18 @@ def make_settings(directory, **over):
     return SimpleNamespace(**base)
 
 
-def frame(status=FrameStatus.TRACKING):
+#: A frame's posture REBA, once the neutral posture is known.
+REBA = {"neck": 1, "trunk": 2, "legs": 1, "upper_arm": 2, "lower_arm": 1, "wrist": 1,
+        "score_a": 2, "score_b": 1, "reba": 2, "risk": "low"}
+
+
+def frame(status=FrameStatus.TRACKING, reba=None):
     """One processed frame: RASI at (1, 2, 3), LASI at (4, 5, 6), or LOST."""
     if status is FrameStatus.LOST:
         return FrameResult(status, consecutive_lost=1)
     return FrameResult(status, markers=np.array([[1.0, 2.0, 3.0], [4.0, 5.0, 6.0]]),
                        q=np.array([0.1, 0.2, 0.3]), valid_views=1, fused_views=(0,),
-                       missing=np.zeros(2, bool))
+                       missing=np.zeros(2, bool), reba=reba)
 
 
 def rows(path):
@@ -95,8 +100,10 @@ def test_every_processed_frame_is_recorded_with_its_status_and_time():
         with Recorder(make_settings(d, record_on_start=True), num_cameras=2) as rec:
             for counter, status in enumerate((FrameStatus.CALIBRATING, FrameStatus.LOST,
                                               FrameStatus.TRACKING)):
-                rec.record([counter, counter], [10.0 + counter, 10.5 + counter], frame(status))
-        for name in ("markers.csv", "joint_angles.csv"):
+                reba = REBA if status is FrameStatus.TRACKING else None
+                rec.record([counter, counter], [10.0 + counter, 10.5 + counter],
+                           frame(status, reba))
+        for name in ("markers.csv", "joint_angles.csv", "reba.csv"):
             written = rows(os.path.join(d, name))
             assert [r["status"] for r in written] == ["calibrating", "lost", "tracking"]
             assert [(r["Frame_0"], r["time_0"], r["time_1"]) for r in written] == [
@@ -106,6 +113,9 @@ def test_every_processed_frame_is_recorded_with_its_status_and_time():
         assert [r["RASI_x"] for r in markers] == ["1.0", "nan", "1.0"]
         assert [r["j2"] for r in angles] == ["0.3", "nan", "0.3"]
         assert markers[1]["missing"] == "RASI LASI"
+        reba = rows(os.path.join(d, "reba.csv"))
+        assert [(r["reba"], r["trunk"], r["risk"]) for r in reba] == [
+            ("nan", "nan", ""), ("nan", "nan", ""), ("2", "2", "low")]
 
 
 def test_no_csv_when_saving_is_off():
