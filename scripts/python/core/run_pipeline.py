@@ -495,7 +495,7 @@ def main(args):
                     "one_euro_beta": (settings.one_euro_beta
                                       if settings.filter_type == "one_euro" else None),
                 },
-                "variant": run_variant(args.cameras),
+                "variant": run_variant(args.cameras, args.landmarks),
                 "subject": {"height": subject_height,
                             "weight": subject_weight,
                             "gender": subject_gender},

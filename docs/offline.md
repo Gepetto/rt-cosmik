@@ -16,14 +16,18 @@ python3 scripts/python/core/run_pipeline.py \
 
 Results land in `output/1012/Lifting/<variant>/`, mirroring the dataset layout.
 The variant names the settings that distinguish one run from another - the
-camera count and the IK method - so switching solver or cameras writes a new
-directory instead of overwriting the previous run:
+camera count and the IK method, then the pose estimator and the preset when
+they are not the defaults - so switching solver, cameras, estimator or preset
+writes a new directory instead of overwriting the previous run:
 
 ```
 output/1012/Lifting/4cam_mhe_acados/     # settings.ik_type = "mhe", mhe_backend = "acados" (default)
 output/1012/Lifting/4cam_mhe_fatrop/     # mhe_backend = "fatrop"
 output/1012/Lifting/4cam_sbs/            # settings.ik_type = "sbs"
 output/1012/Lifting/1cam_mhe_acados/     # --cameras 0
+output/1012/Lifting/4cam_mhe_acados_instanthmr/       # pose_estimator = "instanthmr"
+output/1012/Lifting/4cam_mhe_acados_budget/           # preset = "budget"
+output/1012/Lifting/4cam_mhe_acados_landmarks-sam3d/  # --landmarks DIR/sam3d, named by its folder
 ```
 
 Each directory holds:

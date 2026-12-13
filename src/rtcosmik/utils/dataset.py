@@ -12,7 +12,7 @@ so anything in this layout works, not one dataset in particular.
 import logging
 from pathlib import Path
 
-from rtcosmik.config_loader import settings
+from rtcosmik.config_loader import DefaultSettings, settings
 from rtcosmik.utils.read_write_utils import read_subject_yaml
 
 LOGGER = logging.getLogger(__name__)
@@ -29,17 +29,28 @@ LOGGER = logging.getLogger(__name__)
 # --dataset/--participant/--task is shorthand for the three explicit paths;
 # any dataset in this layout works, and the explicit flags take precedence.
 
-def run_variant(cameras):
+def run_variant(cameras, landmarks=None):
     """Short tag naming the settings that distinguish one run from another.
 
-    Offline results are indexed by it, so changing the IK method or the camera
-    count writes to a new directory instead of overwriting the previous run and
-    the variants stay directly comparable. The full configuration is recorded in
-    each run's run_info.json; only the discriminating knobs go in the name.
+    Offline results are indexed by it, so changing the IK method, the camera
+    count, the pose estimator or the preset writes to a new directory instead
+    of overwriting the previous run, and the variants stay directly comparable.
+    The camera count and the IK are always named; the pose estimator and the
+    preset only when they are not the defaults, so a default run keeps its
+    name. A run replaying ``landmarks`` (a folder of landmark files, as
+    ``run_pipeline.py --landmarks`` takes) is named by that folder instead of
+    the estimator. The full configuration is recorded in each run's
+    run_info.json; only the discriminating knobs go in the name.
     """
     parts = [f"{len(cameras)}cam", settings.ik_type]
     if settings.ik_type == "mhe":
         parts.append(settings.mhe_backend)
+    if landmarks:
+        parts.append(f"landmarks-{Path(landmarks).name}")
+    elif settings.pose_estimator != DefaultSettings.pose_estimator:
+        parts.append(settings.pose_estimator)
+    if settings.preset != DefaultSettings.preset:
+        parts.append(settings.preset)
     return "_".join(parts)
 
 
@@ -58,17 +69,17 @@ def resolve_trial(args):
         trial_dir = trial_dir or root / "videos" / args.participant / args.task
         subject = subject or root / "metadata" / f"{args.participant}.yaml"
         out_dir = out_dir or (Path(settings.output_dir) / args.participant
-                              / args.task / run_variant(args.cameras))
+                              / args.task / run_variant(args.cameras, getattr(args, "landmarks", None)))
     elif not args.videos:
         if not trial_dir:
             raise ValueError("Offline mode needs --dataset, --trial-dir or --videos")
         out_dir = out_dir or (Path(settings.output_dir) / Path(trial_dir).name
-                              / run_variant(args.cameras))
+                              / run_variant(args.cameras, getattr(args, "landmarks", None)))
 
     if args.videos:
         video_paths = [Path(v) for v in args.videos]
         out_dir = out_dir or (Path(settings.output_dir) / settings.no_trial
-                              / run_variant(args.cameras))
+                              / run_variant(args.cameras, getattr(args, "landmarks", None)))
     else:
         trial_dir = Path(trial_dir)
         if not trial_dir.is_dir():
