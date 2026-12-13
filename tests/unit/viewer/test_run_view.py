@@ -55,3 +55,18 @@ def test_a_lost_frame_clears_the_landmarks(tmp_path):
     assert Recorded.at(rows, "/world/markers/landmarks", "Clear:is_recursive", 2) is not None
     assert [frame for frame, values in rows["/plots/joint_angles"]
             if "Scalars:scalars" in values] == [0, 1]
+
+
+def test_a_live_frame_is_placed_at_its_capture_time(tmp_path):
+    # Live, the pipeline skips camera frames when it falls behind: on the
+    # timeline they show as gaps in real time.
+    import datetime
+    recorded = Recorded(tmp_path / "run.rrd")
+    view = RunView(recorded.stream, settings.joint_angles_names, FS)
+    captured = 1_765_650_000.25           # seconds since the epoch
+    view.show(7, FrameResult(FrameStatus.LOST), time=captured)
+    rows = recorded.read(timeline="time")
+
+    (when, _), = [row for row in rows["/plots/status"] if row[0] is not None]
+    expected = datetime.datetime.fromtimestamp(captured, datetime.timezone.utc).replace(tzinfo=None)
+    assert abs(when - expected) < datetime.timedelta(microseconds=1)    # float seconds

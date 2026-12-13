@@ -141,8 +141,10 @@ python3 scripts/python/core/run_pipeline.py --online --cameras 0 2 4 6
 ```
 
 Stand still and fully in view for a second when it starts: the model is fitted
-to the person on the first frame. The 3D viewer is at
-<http://127.0.0.1:7000/static/>.
+to the person on the first frame. The viewer is at the URL the session prints,
+<http://127.0.0.1:9090/?url=...>: the cameras' images, the person once
+calibrated, and the joint angles and REBA score, on a timeline. From another
+computer, forward its two ports over SSH.
 
 ## 5. Record
 

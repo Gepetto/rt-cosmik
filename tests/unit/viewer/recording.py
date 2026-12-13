@@ -11,14 +11,15 @@ class Recorded:
         self.stream = rr.RecordingStream("rtcosmik_test")
         self.stream.save(self.path)
 
-    def read(self):
-        """``{entity path: [(frame or None if static, {component: value})]}``, rows in order."""
+    def read(self, timeline="frame"):
+        """``{entity path: [(time on ``timeline``, None if static, {component: value})]}``,
+        rows in order."""
         self.stream.flush()
         self.stream.disconnect()
         rows = {}
         for chunk in RrdReader(self.path).store().stream():
             columns = chunk.to_record_batch().to_pydict()
-            frames = columns.get("frame", [None] * chunk.num_rows)
+            frames = columns.get(timeline, [None] * chunk.num_rows)
             components = {name: values for name, values in columns.items()
                           if ":" in name}
             for row in range(chunk.num_rows):
@@ -27,7 +28,8 @@ class Recorded:
                 rows.setdefault(chunk.entity_path, []).append(
                     (None if chunk.is_static else frames[row], values))
         for entries in rows.values():
-            entries.sort(key=lambda entry: -1 if entry[0] is None else entry[0])
+            entries.sort(key=lambda entry: (entry[0] is not None,
+                                            0 if entry[0] is None else entry[0]))
         return rows
 
     @staticmethod

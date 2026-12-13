@@ -130,12 +130,15 @@ and the warning can only be read.
 
 **Ctrl-C** stops a session; so does SIGTERM (`docker stop`, `timeout`). Every
 process then ends by itself, usually within a second or two: the cameras
-release their devices and finish their videos, the pipeline writes the rest of
-its CSV, and the viewer's server closes. A pipeline still loading its models
-ends at once. A process still running 10 s later is killed, and the log names
-it; a second Ctrl-C meanwhile only prints that the session is already
-stopping. The viewer's server belongs to the
-script, not to the pipeline, so it closes even after the pipeline crashed.
+release their devices and finish their videos, and the pipeline writes the
+rest of its CSV. A pipeline still loading its models ends at once. A process
+still running 10 s later is killed, and the log names it; a second Ctrl-C
+meanwhile only prints that the session is already stopping. Then, from a
+terminal, the viewer stays open to look back through the session (its last
+1 GiB, about three minutes with the images) until Enter or Ctrl-C; otherwise
+its server closes. The viewer's server belongs to the script, not to the
+pipeline, so it outlives a pipeline that crashed, and it ends with the script,
+even a killed one.
 
 A session also stops when one of its processes ends: a camera that could not
 start (below), or the pipeline failing. The log names the process and its exit

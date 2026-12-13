@@ -60,12 +60,20 @@ class RunView:
                       rr.SeriesLines(names=[name.split("[")[0] for name in joint_names[7:]]),
                       static=True)
 
-    def show(self, frame, result, images=None):
+    def show(self, frame, result, images=None, time=None):
         """Show one frame: its :class:`~rtcosmik.pipeline.frame_pipeline.FrameResult`,
-        and the camera images it was computed from (in the calibration's order)."""
+        and the camera images it was computed from (in the calibration's order).
+
+        ``frame`` counts the frames processed. ``time`` is when the frame was
+        captured, in seconds since the epoch (live), or None for ``frame / fs``
+        from the start (a recording, processed frame by frame).
+        """
         recording = self.recording
         recording.set_time("frame", sequence=frame)
-        recording.set_time("time", duration=frame / self.fs)
+        if time is None:
+            recording.set_time("time", duration=frame / self.fs)
+        else:
+            recording.set_time("time", timestamp=time)
         recording.log("plots/status", rr.Scalars(STATUS_CODES[result.status.name]))
         if images is not None:
             self.scene.show_images(images)

@@ -67,3 +67,34 @@ def test_a_killed_run_leaves_no_server():
         env={**os.environ, "PYTHONPATH": os.pathsep.join(sys.path)})
     assert run.returncode == -9
     assert gone(int(run.stdout.split()[0]))
+
+
+def _log_then_wait(grpc_url, logged):
+    """What a live session's pipeline process does with the viewer, then wait to be killed."""
+    import rerun as rr
+    recording = rr.RecordingStream("rtcosmik_test")
+    recording.connect_grpc(grpc_url)
+    recording.log("world/points", rr.Points3D([[0.0, 0.0, 0.0]]))
+    recording.flush(timeout_sec=5.0)
+    logged.set()
+    time.sleep(60)
+
+
+def test_a_killed_pipeline_leaves_the_sessions_server_serving():
+    # The server belongs to the session's parent: it outlives a pipeline that
+    # crashed, and closes with the session.
+    import multiprocessing as mp
+    import signal
+    server = RerunServer()
+    try:
+        context = mp.get_context("spawn")
+        logged = context.Event()
+        pipeline = context.Process(target=_log_then_wait, args=(server.grpc_url, logged))
+        pipeline.start()
+        assert logged.wait(30)
+        os.kill(pipeline.pid, signal.SIGKILL)
+        pipeline.join()
+        assert {server.grpc_port, server.web_port} <= {port for _, port in listening(server.pid)}
+    finally:
+        server.close()
+    assert gone(server.pid)

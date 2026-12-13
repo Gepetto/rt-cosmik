@@ -1,4 +1,6 @@
 """The live pipeline: one process from the cameras' images to joint angles."""
+import math
+from dataclasses import replace
 import numpy as np
 import pinocchio as pin
 from multiprocessing import Process, Array, Lock, Value, Event, Queue
@@ -9,7 +11,6 @@ from rtcosmik.pipeline.frame_pipeline import FramePipeline, FrameStatus
 from rtcosmik.camera.camera import NewestFrames
 from rtcosmik.saver.recorder import Recorder
 from rtcosmik.viewer.async_display import AsyncDisplay
-from rtcosmik.viewer.viewer import Viewer
 from rtcosmik.camera.cam_utils import load_camera_parameters,load_world_transformation
 from rtcosmik.utils.mp_utils import StopRequest
 
@@ -17,11 +18,25 @@ import logging
 
 LOGGER = logging.getLogger(__name__)
 
-def _draw(viewer, markers, q):
-    """Draw the landmarks and the person, once the viewer is built."""
-    if viewer is not None:
-        viewer.display_markers(markers)
-        viewer.display_q(q)
+def _connect_viewer(url, logger):
+    """A recording stream to the viewer's server at ``url``, or None (no viewer)."""
+    if url is None:
+        return None
+    try:
+        import rerun as rr
+        recording = rr.RecordingStream("rtcosmik")
+        recording.connect_grpc(url)
+        return recording
+    except Exception as exc:
+        logger.warning("[VIZ] no viewer (%s: %s); the session goes on without it",
+                       type(exc).__name__, exc)
+        return None
+
+
+def _capture_time(stamps):
+    """When a set of frames was captured: the reference camera's time, or the
+    first camera's that has one (s since the epoch); None if none has."""
+    return next((stamp for stamp in stamps if not math.isnan(stamp)), None)
 
 
 class PipelineProcess(Process):
@@ -55,8 +70,8 @@ class PipelineProcess(Process):
             on the next frame the person is tracked in
             (:meth:`FramePipeline.recalibrate`); cleared here.
         report_every: seconds between two timing reports.
-        viewer_url: the viewer's server (``ViewerServer.zmq_url``), run by
-            the session's parent; None starts one in this process.
+        viewer_url: the viewer's server (``RerunServer.grpc_url``), run by
+            the session's parent; None draws nothing.
         logger: optional logger.
     """
     def __init__(self, 
@@ -135,6 +150,14 @@ class PipelineProcess(Process):
                 "p95 %.0f, max %.0f -> %.0f%% of frames processed",
                 np.median(steps), np.percentile(steps, 95), steps.max(), kept)
 
+    def _show(self, view, recording, frame, result, images, captured):
+        """Draw one frame, setting the viewer up on the first. Run on the display thread."""
+        if "run" not in view:
+            from rtcosmik.viewer.run_view import RunView
+            view["run"] = RunView(recording, self.settings.joint_angles_names, self.settings.fs,
+                                  self.calibration)
+        view["run"].show(frame, result, images, time=captured)
+
     def run(self):
         """Process frames until the session stops
         (:class:`~rtcosmik.utils.mp_utils.StopRequest`), then log the timing
@@ -170,11 +193,14 @@ class PipelineProcess(Process):
 
         recorder = Recorder(self.settings, self.num_cameras,
                             saving_flag=self.saving_flag, logger=self.logger).start()
-        display = AsyncDisplay(logger=self.logger)
+        recording = _connect_viewer(self.viewer_url, self.logger)
+        display = AsyncDisplay(enabled=recording is not None, logger=self.logger)
         display.__enter__()
-        # "viewer": the person's Viewer, built on the display thread, where a
-        # viewer that fails or stops answering cannot stop the session.
-        person = {}
+        # "run": what draws the session (RunView), set up by the first frame
+        # drawn, on the display thread, where a viewer that fails or stops
+        # answering cannot stop the session.
+        view = {}
+        processed = 0
         reader = NewestFrames(self.frame_counters, self.camera_buffers, self.camera_locks,
                               self.timestamp_buffers, self.frame_shape, logger=self.logger)
 
@@ -201,37 +227,34 @@ class PipelineProcess(Process):
                     t_rec0 = time.perf_counter()
                     recorder.record(new_counters, stamps, result)
                     record_ms = (time.perf_counter()-t_rec0)*1e3
+
+                    # Every frame is drawn, LOST ones as such, with its images,
+                    # at its capture time. A calibration, which draws the
+                    # person from the model it scaled (and again for a new
+                    # person), is never dropped.
+                    t_disp0 = time.perf_counter()
+                    shown = replace(
+                        result, markers=None if result.markers is None else result.markers.copy(),
+                        q=None if result.q is None else np.array(result.q, copy=True))
+                    display.submit(lambda frame=processed, shown=shown, images=frames,
+                                   captured=_capture_time(stamps):
+                                   self._show(view, recording, frame, shown, images, captured),
+                                   keep=result.calibrated_model is not None)
+                    display_ms = (time.perf_counter() - t_disp0) * 1e3
+                    processed += 1
                     if result.status is FrameStatus.LOST:
                         continue
 
-                    mks_dict = dict(zip(self.settings.marker_names, result.markers))
-                    q = result.q
-
                     if result.status is FrameStatus.CALIBRATING:
-                        # Built here, from the *calibrated* model, and again
-                        # on a recalibration, for the new person. The old
-                        # viewer process rebuilt its own from settings
-                        # defaults and drew a differently sized person.
                         # Releases the replay sources, which have been
                         # holding their first frame while this ran.
                         if self.calibrated_event is not None:
                             self.calibrated_event.set()
-                        calibrated = result.calibrated_model
-                        person.pop("viewer", None)
-                        display.submit(lambda c=calibrated: person.__setitem__("viewer", Viewer(
-                            c.model, c.collision_model, c.visual_model,
-                            self.settings.marker_names, zmq_url=self.viewer_url)), keep=True)
                     else:
                         stage_ms["ik"].append(frame_ms["ik"])
 
                         stage_ms["record"].append(record_ms)
-
-                        t_disp0 = time.perf_counter()
-                        display.submit(
-                            lambda m=dict(mks_dict), qq=np.array(q, copy=True):
-                            _draw(person.get("viewer"), m, qq))
-                        stage_ms["display"].append(
-                            (time.perf_counter()-t_disp0)*1e3)
+                        stage_ms["display"].append(display_ms)
                         stage_ms["wait"].append((t_wait-t_loop0)*1e3)
                         stage_ms["pose"].append(frame_ms["pose"])
                         stage_ms["reconstruct"].append(frame_ms["reconstruct"])
@@ -252,5 +275,8 @@ class PipelineProcess(Process):
         finally:
             self._log_timing(stage_ms, skipped)
             display.close()
+            if recording is not None:
+                recording.flush(timeout_sec=5.0)
+                recording.disconnect()
             recorder.close()
             self.logger.info("[INFO] Pipeline Process terminated")

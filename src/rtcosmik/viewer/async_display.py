@@ -1,4 +1,4 @@
-"""Meshcat updates off the pipeline's critical path.
+"""Viewer updates off the pipeline's critical path.
 
 Visualisation cost is real: measured at 4.7 ms of a 29.4 ms offline frame, 16%
 of the budget, which alone was the difference between 34 and 40 fps on a 40 fps
@@ -13,9 +13,9 @@ toggle -- three unrelated jobs coupled to the display.
 A thread is enough, and cheaper: it keeps the *calibrated* model in reach
 without pickling a pinocchio model or repeating the calibration elsewhere.
 
-Both halves of the work release the GIL -- pinocchio's forward kinematics is C++
-and the meshcat update is a websocket write -- so the display genuinely overlaps
-the next frame's inference rather than merely being deferred.
+Most of the work releases the GIL -- pinocchio's forward kinematics, OpenCV's
+image encoding and Rerun's logging are compiled code -- so the display genuinely
+overlaps the next frame's inference rather than merely being deferred.
 
 The queue holds one item and *drops* rather than blocks. A viewer that cannot
 keep up must never slow the pipeline: dropped frames cost a stutter in a preview
@@ -25,8 +25,8 @@ was.
 Nor may a broken viewer stop the run. Every viewer call, the setup on a
 calibration frame included, runs on this thread: one that raises turns the
 display off for the rest of the run, with a warning; one that never returns, as
-every call does once meshcat's server has died, only holds this thread, and the
-run goes on without a viewer.
+every call of meshcat's did once its server had died, only holds this thread,
+and the run goes on without a viewer.
 """
 
 import logging
