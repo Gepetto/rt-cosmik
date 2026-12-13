@@ -218,7 +218,7 @@ class DefaultSettings:
     nlf_path: str = field(init=False, default=None)  # computed: NLF's TorchScript model in weights/nlf
     nlf_backend: str = "tensorrt"
     nlf_engine_path: str = field(init=False, default=None)  # computed: nlf_path with .engine
-    # NLF, or InstantHMR after the same detection (rtcosmik.front_end.instanthmr).
+    # NLF, or InstantHMR after the same detection (rtcosmik.front_end.instanthmr.estimator).
     pose_estimator: str = "nlf"
     instanthmr_model: str = "medium-commercial"
     instanthmr_dir: str = field(init=False, default=None)  # computed: weights/instanthmr

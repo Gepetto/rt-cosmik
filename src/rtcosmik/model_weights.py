@@ -212,7 +212,7 @@ def estimator_class(settings):
     (the same detection, :class:`~rtcosmik.front_end.estimator.PoseEstimator`,
     another model for the landmarks)."""
     if settings.pose_estimator == "instanthmr":
-        from rtcosmik.front_end.instanthmr import InstantHMREstimator
+        from rtcosmik.front_end.instanthmr.estimator import InstantHMREstimator
         return InstantHMREstimator
     from rtcosmik.front_end.nlf.estimator import NLFEstimator
     return NLFEstimator

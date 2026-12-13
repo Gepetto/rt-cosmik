@@ -22,10 +22,10 @@ import pytest
 
 from rtcosmik.config_loader import settings
 from rtcosmik.front_end import check_views
-from rtcosmik.front_end.instanthmr import InstantHMREstimator, instanthmr_files
+from rtcosmik.front_end.instanthmr.estimator import InstantHMREstimator, instanthmr_files
 from rtcosmik.front_end.mhr import KNUCKLES, MHRLandmarks
 
-REPO_ROOT = Path(__file__).resolve().parents[3]
+REPO_ROOT = Path(__file__).resolve().parents[4]
 SAMPLE = REPO_ROOT / "data" / "comfi_sample"
 FIXTURE = REPO_ROOT / "data" / "fixtures" / "sample_2112_RobotWelding"
 CAMERAS = (0, 2, 4, 6)

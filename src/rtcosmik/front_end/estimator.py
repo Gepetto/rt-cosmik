@@ -4,7 +4,7 @@
 keeps each view's box on the same person from frame to frame; a subclass gives
 the model that estimates the landmarks in those boxes:
 :class:`~rtcosmik.front_end.nlf.estimator.NLFEstimator` or
-:class:`~rtcosmik.front_end.instanthmr.InstantHMREstimator`.
+:class:`~rtcosmik.front_end.instanthmr.estimator.InstantHMREstimator`.
 :class:`EstimatorFrontEnd` runs the estimator of the settings as the front end
 of :class:`~rtcosmik.pipeline.frame_pipeline.FramePipeline`.
 """
