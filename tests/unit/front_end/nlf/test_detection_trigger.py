@@ -346,7 +346,8 @@ def test_detecting_when_lost_tracks_the_sample_like_detection_on_every_frame(gpu
     from rtcosmik.camera.cam_utils import load_camera_parameters
     from rtcosmik.config_loader import settings
     from rtcosmik.front_end.estimator import EstimatorFrontEnd
-    from rtcosmik.pipeline.frame_pipeline import Calibration, FramePipeline
+    from rtcosmik.calibration import Calibration
+    from rtcosmik.pipeline.frame_pipeline import FramePipeline
     root = Path(__file__).resolve().parents[4]
     sample, fixture = root / "data" / "comfi_sample", root / "data" / "fixtures" / "sample_2112_RobotWelding"
     missing = [str(p) for p in (sample, fixture, settings.nlf_path) if not Path(p).exists()]

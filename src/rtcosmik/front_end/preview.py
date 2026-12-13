@@ -37,16 +37,10 @@ class DisplayConsumer(Process):
             shared memory of the camera processes, one entry per camera (see
             :func:`~rtcosmik.utils.mp_utils.create_camera_shared_ressources`).
         stop_event: set to stop the process.
-        mtxs: per-camera 3x3 intrinsic matrices.
+        calibration: the rig's :class:`~rtcosmik.calibration.Calibration`.
         frame_shape: ``(height, width, 3)`` of the images.
         num_cameras: number of cameras.
-        with_triangul: fuse the views and show them in 3D.
-        world_R1_cam, world_T1_cam: pose of the reference camera in the
-            world; required with ``with_triangul``.
-        dists: per-camera distortion coefficients; required with
-            ``with_triangul``.
-        projections: per-camera 3x4 ``[R | T]`` from the reference camera;
-            required with ``with_triangul``.
+        with_triangul: fuse the views and show them in 3D, in the world frame.
         logger: optional logger.
     """
     def __init__(self,
@@ -55,15 +49,11 @@ class DisplayConsumer(Process):
                  camera_buffers, 
                  camera_locks, 
                  timestamp_buffers, 
-                 stop_event, 
-                 mtxs,
+                 stop_event,
+                 calibration,
                  frame_shape: tuple = (720, 1280, 3),
                  num_cameras: int = 2,
                  with_triangul=False,
-                 world_R1_cam=None,
-                 world_T1_cam=None,
-                 dists=None,
-                 projections=None,
                  logger=None,
                  ):
         super().__init__(name="display")
@@ -81,20 +71,15 @@ class DisplayConsumer(Process):
         self.marker_names=settings.marker_names
         self.fusion_rule = settings.fusion
 
-        self.mtxs=mtxs
-        self.dists=dists
-        self.projections=projections
-
+        self.calibration = calibration
         self.with_triangul=with_triangul
-        self.world_R1_cam=world_R1_cam
-        self.world_T1_cam=world_T1_cam
         self.logger = logger or LOGGER
 
 
     def run(self):
         """Estimate and display until the session stops
         (:class:`~rtcosmik.utils.mp_utils.StopRequest`)."""
-        front_end = EstimatorFrontEnd(self.settings, self.mtxs,
+        front_end = EstimatorFrontEnd(self.settings, self.calibration.intrinsics,
                                       image_size=(self.frame_shape[1], self.frame_shape[0]))
         # Only now is there anything to finish before ending (see
         # PipelineProcess.run).
@@ -108,16 +93,8 @@ class DisplayConsumer(Process):
 
             vis_markers = vis["markers"]
 
-            if self.world_R1_cam is None or self.world_T1_cam is None:
-                raise TypeError("with_triangul=True requires world_R1_cam and world_T1_cam")
-
-            if self.dists is None or self.projections is None:
-                raise TypeError("For triangulation, please provide dists and projections")
             # The fused points come in the world frame.
-            from rtcosmik.pipeline.frame_pipeline import Calibration
-            fusion = Fusion(Calibration(intrinsics=self.mtxs, projections=self.projections,
-                                        world_R=self.world_R1_cam, world_T=self.world_T1_cam),
-                            len(self.marker_names), self.fusion_rule)
+            fusion = Fusion(self.calibration, len(self.marker_names), self.fusion_rule)
 
             # Names aligned 1-to-1 with nlf_indices order
             J = len(self.marker_names)

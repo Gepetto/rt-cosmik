@@ -451,10 +451,23 @@ def intrinsics_path(config_path, camera_id):
     return os.path.join(config_path, "intrinsics", f"camera_{camera_id}_intrinsics.yaml")
 
 
+def stereo_pose_path(config_path, cam_a, cam_b):
+    """Path of the stereo result relating two cameras, where it is written
+    (:mod:`rtcosmik.calibration.files`) and read."""
+    return os.path.join(config_path, "extrinsics", "cam_to_cam",
+                        f"camera_{cam_a}_to_camera_{cam_b}.yaml")
+
+
+def world_pose_path(config_path, camera_id):
+    """Path of one camera's pose in the world, where it is written
+    (:mod:`rtcosmik.calibration.files`) and read first (:func:`cam_to_world_path`)."""
+    return os.path.join(config_path, "extrinsics", "cam_to_world",
+                        f"camera_{camera_id}", f"camera_{camera_id}_extrinsics.yaml")
+
+
 def cam_to_cam_path(config_path, cam_a, cam_b):
     """Path to the stereo result relating two cameras, or None if absent."""
-    candidate = os.path.join(
-        config_path, "extrinsics", "cam_to_cam", f"camera_{cam_a}_to_camera_{cam_b}.yaml")
+    candidate = stereo_pose_path(config_path, cam_a, cam_b)
     return candidate if os.path.isfile(candidate) else None
 
 
@@ -562,11 +575,8 @@ def cam_to_world_path(config_path, camera_id, calib_session=None):
     Returns:
         str | None: Path to a readable pose file, or None if there is none.
     """
-    camera_dir = os.path.join(
-        config_path, "extrinsics", "cam_to_world", f"camera_{camera_id}"
-    )
-
-    aggregated = os.path.join(camera_dir, f"camera_{camera_id}_extrinsics.yaml")
+    aggregated = world_pose_path(config_path, camera_id)
+    camera_dir = os.path.dirname(aggregated)
     if os.path.isfile(aggregated):
         return aggregated
 

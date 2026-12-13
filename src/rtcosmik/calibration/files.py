@@ -6,20 +6,9 @@ import cv2 as cv
 import numpy as np
 import yaml
 
+# The layout's paths are the reader's, so that writing and reading never disagree.
 from rtcosmik.camera.cam_utils import (
-    camera_bus_info, camera_manifest_path, intrinsics_path)
-
-
-def stereo_pose_path(root, cam_a, cam_b):
-    """Path of the stereo result relating two cameras."""
-    return os.path.join(root, "extrinsics", "cam_to_cam",
-                        f"camera_{cam_a}_to_camera_{cam_b}.yaml")
-
-
-def world_pose_path(root, camera_id):
-    """Path of one camera's pose in the world."""
-    return os.path.join(root, "extrinsics", "cam_to_world",
-                        f"camera_{camera_id}", f"camera_{camera_id}_extrinsics.yaml")
+    camera_bus_info, camera_manifest_path, intrinsics_path, stereo_pose_path, world_pose_path)
 
 
 def _write_opencv(path, values):

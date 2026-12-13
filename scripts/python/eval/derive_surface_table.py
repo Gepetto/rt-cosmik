@@ -28,10 +28,10 @@ REPO = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(REPO / "src"))
 
 from rtcosmik.config_loader import settings  # noqa: E402
-from rtcosmik.camera.cam_utils import load_camera_parameters, load_world_transformation  # noqa: E402
+from rtcosmik.calibration import Calibration  # noqa: E402
 from rtcosmik.human_model.collision_body import LAYOUT, vote  # noqa: E402
 from rtcosmik.front_end.estimator import EstimatorFrontEnd  # noqa: E402
-from rtcosmik.pipeline.frame_pipeline import Calibration, FramePipeline, FrameStatus  # noqa: E402
+from rtcosmik.pipeline.frame_pipeline import FramePipeline, FrameStatus  # noqa: E402
 from rtcosmik.fusion import Fusion  # noqa: E402
 from rtcosmik.utils.dataset import add_trial_arguments, load_subject, resolve_trial  # noqa: E402
 from rtcosmik.utils.VideoReader import OfflineVideoSource  # noqa: E402
@@ -58,13 +58,11 @@ def trial_shares(dataset, trial, vertices, cameras, max_frames):
     args = parser.parse_args(["--dataset", dataset, "--participant", participant, "--task", task,
                               "--cameras", *map(str, cameras)])
     cam_params, video_paths, subject_path, _ = resolve_trial(args)
-    intrinsics, _, projections, _, _ = load_camera_parameters(cam_params, cameras)
-    world_R, world_T = load_world_transformation(cam_params, cameras[0])
-    world_R, world_T = np.asarray(world_R).reshape(3, 3), np.asarray(world_T).reshape(3)
-    calibration = Calibration(intrinsics=intrinsics, projections=projections, world_R=world_R,
-                              world_T=world_T)
+    calibration = Calibration.load(cam_params, cameras)
+    by_camera = dict(zip(cameras, video_paths))
+    video_paths = [by_camera[c] for c in calibration.cameras]
     size = (settings.width, settings.height)
-    front_end = EstimatorFrontEnd(settings, intrinsics, image_size=size, surface=vertices)
+    front_end = EstimatorFrontEnd(settings, calibration.intrinsics, image_size=size, surface=vertices)
     pipeline = FramePipeline(settings, calibration, subject=load_subject(subject_path), front_end=front_end)
     fusion = Fusion(calibration, len(vertices), settings.fusion)
     source = OfflineVideoSource(paths=[str(p) for p in video_paths], size_wh=size, loop=False)

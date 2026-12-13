@@ -40,7 +40,7 @@ import torch
 
 from rtcosmik.config_loader import settings
 from rtcosmik.front_end.estimator import EstimatorFrontEnd
-from rtcosmik.camera.cam_utils import load_camera_parameters, load_world_transformation
+from rtcosmik.calibration import Calibration
 from rtcosmik.utils.VideoReader import OfflineVideoSource
 from rtcosmik.utils.dataset import add_trial_arguments, load_subject, resolve_trial
 from rtcosmik.model_weights import estimator_arguments
@@ -159,17 +159,19 @@ def main(args):
     # estimator sets itself (rtcosmik.front_end.estimator.set_inference_precision).
     W, H = settings.width, settings.height
     cam_params_path, video_paths, subject_path, _ = resolve_trial(args)
-    camera_ids = list(args.cameras)
-    if len(video_paths) != len(camera_ids):
-        raise ValueError(f"{len(video_paths)} videos but {len(camera_ids)} cameras requested")
+    if len(video_paths) != len(args.cameras):
+        raise ValueError(f"{len(video_paths)} videos but {len(args.cameras)} cameras requested")
 
-    mtxs, _, projections, _, _ = load_camera_parameters(cam_params_path, camera_ids)
-    world_R1_cam, world_T1_cam = load_world_transformation(cam_params_path, camera_ids[0])
+    # As run_pipeline.py: the cameras in the order of the rig's calibration.
+    calibration = Calibration.load(cam_params_path, args.cameras)
+    camera_ids = list(calibration.cameras)
+    by_camera = dict(zip(args.cameras, video_paths))
+    video_paths = [by_camera[c] for c in camera_ids]
     height, weight, gender = load_subject(subject_path)
 
     num_cameras = len(video_paths)
     estimator_args = estimator_arguments(settings, num_cameras)
-    front_end = EstimatorFrontEnd(settings, mtxs, image_size=(W, H))
+    front_end = EstimatorFrontEnd(settings, calibration.intrinsics, image_size=(W, H))
 
     recorder = FrontendRecorder(num_cameras, len(settings.nlf_indices))
     src = OfflineVideoSource(paths=video_paths, size_wh=(W, H), loop=False)
@@ -191,9 +193,9 @@ def main(args):
     np.savez_compressed(
         out_dir / "frontend.npz",
         **recorder.arrays(),
-        projections=np.asarray(projections),
-        world_R1_cam=np.asarray(world_R1_cam),
-        world_T1_cam=np.asarray(world_T1_cam),
+        projections=np.asarray(calibration.projections),
+        world_R1_cam=np.asarray(calibration.world_R),
+        world_T1_cam=np.asarray(calibration.world_T),
     )
 
     dirty = _git("status", "--porcelain", "--untracked-files=no")

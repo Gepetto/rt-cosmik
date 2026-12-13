@@ -19,8 +19,8 @@ import numpy as np
 from rtcosmik.front_end.estimator import EstimatorFrontEnd
 from rtcosmik.front_end.preview import DisplayConsumer
 from rtcosmik.config_loader import settings
-from rtcosmik.camera.cam_utils import (
-    load_camera_parameters, select_live_cameras)
+from rtcosmik.calibration import Calibration
+from rtcosmik.camera.cam_utils import select_live_cameras
 from rtcosmik.camera.camera import Camera
 from rtcosmik.utils.mp_utils import create_camera_shared_ressources, run_session
 from rtcosmik.utils.VideoReader import OfflineVideoSource
@@ -43,19 +43,20 @@ def main(args):
     if args.online:
         cam_params_path = settings.cam_calib_path
         video_paths = None
-        camera_ids = list(args.cameras)
     else:
         cam_params_path, video_paths, _, _ = resolve_trial(args)
-        camera_ids = list(args.cameras)
-        if len(video_paths) != len(camera_ids):
+        if len(video_paths) != len(args.cameras):
             raise ValueError(
-                f"{len(video_paths)} videos but {len(camera_ids)} cameras requested; "
+                f"{len(video_paths)} videos but {len(args.cameras)} cameras requested; "
                 "pass --cameras matching the videos, in the same order"
             )
 
-    mtxs, dists, projections, rotations, translations = load_camera_parameters(
-        cam_params_path, camera_ids
-    )
+    # The cameras run in the order of the rig's calibration (Calibration.load).
+    calibration = Calibration.load(cam_params_path, args.cameras)
+    camera_ids = list(calibration.cameras)
+    if video_paths is not None:
+        by_camera = dict(zip(args.cameras, video_paths))
+        video_paths = [by_camera[c] for c in camera_ids]
 
     if args.online:
         # The ids name calibrated cameras, not devices: open the device behind
@@ -89,7 +90,7 @@ def main(args):
             camera_locks=camera_locks,
             timestamp_buffers=camera_timestamps,
             stop_event=stop_event,
-            mtxs=mtxs,
+            calibration=calibration,
             frame_shape=FRAME_SHAPE,
             num_cameras=NUM_CAMERAS,
         )
@@ -107,7 +108,7 @@ def main(args):
         try:
 
 
-            front_end = EstimatorFrontEnd(settings, mtxs, image_size=(W, H))
+            front_end = EstimatorFrontEnd(settings, calibration.intrinsics, image_size=(W, H))
 
             cv2.namedWindow("Visualization", cv2.WINDOW_NORMAL)
 

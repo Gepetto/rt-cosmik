@@ -17,7 +17,8 @@ from replay import fixture_dir, load_views
 from test_frame_pipeline import RecordedFrontEnd
 
 from rtcosmik.front_end import Views
-from rtcosmik.pipeline.frame_pipeline import Calibration, FramePipeline
+from rtcosmik.calibration import Calibration
+from rtcosmik.pipeline.frame_pipeline import FramePipeline
 from rtcosmik.pipeline.solver import HumanSolver
 
 

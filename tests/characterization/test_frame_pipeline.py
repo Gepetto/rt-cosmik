@@ -16,8 +16,8 @@ from test_pipeline_characterization import Q_ATOL
 
 from rtcosmik.front_end import Views
 from rtcosmik.fusion import Fusion
-from rtcosmik.pipeline.frame_pipeline import (
-    CalibratedModel, Calibration, FramePipeline, FrameStatus)
+from rtcosmik.calibration import Calibration
+from rtcosmik.pipeline.frame_pipeline import CalibratedModel, FramePipeline, FrameStatus
 
 
 class RecordedFrontEnd:

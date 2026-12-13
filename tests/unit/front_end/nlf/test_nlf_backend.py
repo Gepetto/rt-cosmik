@@ -216,7 +216,8 @@ def test_the_crops_through_torchscripts_crop_network_give_torchscripts_landmarks
 
 def test_the_backends_give_the_same_landmarks_and_joint_angles_on_the_sample(nlf_engine):
     from rtcosmik.front_end.estimator import EstimatorFrontEnd
-    from rtcosmik.pipeline.frame_pipeline import Calibration, FramePipeline
+    from rtcosmik.calibration import Calibration
+    from rtcosmik.pipeline.frame_pipeline import FramePipeline
     frames, mtxs, fixture, subject = _sample(100)
     calibration = Calibration(intrinsics=mtxs, projections=fixture["projections"],
                               world_R=fixture["world_R1_cam"], world_T=fixture["world_T1_cam"])

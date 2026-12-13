@@ -26,8 +26,8 @@ PAGES = [
     ("calibration.md", "Calibration",
      "Calibrating a rig with a checkerboard, setting the world frame with a wand, "
      "or placing the cameras from a person walking.",
-     ["calibration.checkerboard", "calibration.world_frame", "calibration.human",
-      "calibration.walk", "calibration.files"]),
+     ["calibration.rig", "calibration.checkerboard", "calibration.world_frame",
+      "calibration.human", "calibration.walk", "calibration.files"]),
     ("front_end.md", "Pose estimation",
      "What every front end returns, landmarks another estimator computed beforehand, "
      "and the default front end: person detection, then NLF's or InstantHMR's metric 3D "

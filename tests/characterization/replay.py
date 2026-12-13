@@ -25,7 +25,7 @@ from rtcosmik.config_loader import settings  # noqa: E402
 from rtcosmik.front_end import Views  # noqa: E402
 from rtcosmik.fusion import Fusion  # noqa: E402
 from rtcosmik.filtering.iir import MarkerFilter  # noqa: E402
-from rtcosmik.pipeline.frame_pipeline import Calibration  # noqa: E402
+from rtcosmik.calibration import Calibration  # noqa: E402
 from rtcosmik.pipeline.solver import HumanSolver  # noqa: E402
 
 LOGGER = logging.getLogger(__name__)

@@ -5,7 +5,7 @@ from multiprocessing import Process, Array, Lock, Value, Event, Queue
 from typing import List
 import time
 
-from rtcosmik.pipeline.frame_pipeline import Calibration, FramePipeline, FrameStatus
+from rtcosmik.pipeline.frame_pipeline import FramePipeline, FrameStatus
 from rtcosmik.camera.camera import NewestFrames
 from rtcosmik.saver.recorder import Recorder
 from rtcosmik.viewer.async_display import AsyncDisplay
@@ -37,9 +37,7 @@ class PipelineProcess(Process):
             shared memory of the camera processes, one entry per camera
             (see :func:`~rtcosmik.utils.mp_utils.create_camera_shared_ressources`).
         stop_event: set to stop the process.
-        mtxs, dists: per-camera intrinsics and distortion coefficients.
-        projections: per-camera 3x4 ``[R | T]`` from the reference camera.
-        world_R1_cam, world_T1_cam: pose of the reference camera in the world.
+        calibration: the rig's :class:`~rtcosmik.calibration.Calibration`.
         frame_shape: ``(height, width, 3)`` of the images.
         num_cameras: number of cameras.
         saving_flag: shared flag turning recording on and off.
@@ -61,11 +59,7 @@ class PipelineProcess(Process):
                  camera_locks, 
                  timestamp_buffers,
                  stop_event: Event,
-                 mtxs,
-                 dists,
-                 projections,
-                 world_R1_cam,
-                 world_T1_cam,
+                 calibration,
                  frame_shape: tuple = (720, 1280, 3),
                  num_cameras: int = 2,
                  saving_flag=None,
@@ -96,15 +90,7 @@ class PipelineProcess(Process):
         # Settings related parameters
         self.settings=settings
 
-        # Others, cam parameters
-        self.first_sample = True
-
-        self.mtxs=mtxs
-        self.dists=dists
-        self.projections=projections
-        self.world_R1_cam=world_R1_cam
-        self.world_T1_cam=world_T1_cam
-        
+        self.calibration = calibration
         self.logger = logger or LOGGER
 
     def _log_live(self, recent, window_s):
@@ -150,8 +136,7 @@ class PipelineProcess(Process):
         # Built here, in the child process, never pickled; imported here too, as
         # FramePipeline does: importing this module does not load the GPU stack.
         from rtcosmik.front_end.estimator import EstimatorFrontEnd
-        calibration = Calibration(intrinsics=self.mtxs, projections=self.projections,
-                                  world_R=self.world_R1_cam, world_T=self.world_T1_cam)
+        calibration = self.calibration
         pipeline = FramePipeline(
             self.settings, calibration, subject=self.subject,
             front_end=EstimatorFrontEnd(self.settings, calibration.intrinsics,
@@ -214,7 +199,6 @@ class PipelineProcess(Process):
                     q = result.q
 
                     if result.status is FrameStatus.CALIBRATING:
-                        self.first_sample = False
                         # Built here, from the *calibrated* model, and again
                         # on a recalibration, for the new person. The old
                         # viewer process rebuilt its own from settings

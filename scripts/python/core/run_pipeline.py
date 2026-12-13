@@ -22,9 +22,9 @@ from pinocchio.visualize import MeshcatVisualizer
 
 from rtcosmik.config_loader import settings
 from rtcosmik.model_weights import detection_for
-from rtcosmik.pipeline.frame_pipeline import Calibration, FramePipeline, FrameStatus
-from rtcosmik.camera.cam_utils import (
-    anchor_first, load_camera_parameters, load_world_transformation, select_live_cameras)
+from rtcosmik.calibration import Calibration
+from rtcosmik.pipeline.frame_pipeline import FramePipeline, FrameStatus
+from rtcosmik.camera.cam_utils import select_live_cameras
 from rtcosmik.camera.camera import Camera
 from rtcosmik.utils.mp_utils import create_camera_shared_ressources, run_session
 from rtcosmik.utils.VideoReader import OfflineVideoSource
@@ -81,24 +81,21 @@ def main(args):
         # would calibrate a different body than the one in the video.
         subject_path = args.subject
         video_paths = out_dir = None
-        # Only the reference camera's world pose is read, and a rig calibration
-        # anchors a single camera, so the reference must be that one.
-        camera_ids = anchor_first(cam_params_path, args.cameras)
     else:
         cam_params_path, video_paths, subject_path, out_dir = resolve_trial(args)
-        camera_ids = list(args.cameras)
-        if len(video_paths) != len(camera_ids):
+        if len(video_paths) != len(args.cameras):
             raise ValueError(
-                f"{len(video_paths)} videos but {len(camera_ids)} cameras requested; "
+                f"{len(video_paths)} videos but {len(args.cameras)} cameras requested; "
                 "pass --cameras matching the videos, in the same order"
             )
 
-    # Cameras are loaded in the requested order and the first is the reference
-    # frame triangulation outputs into, so the world transform uses that one.
-    mtxs, dists, projections, rotations, translations = load_camera_parameters(
-        cam_params_path, camera_ids
-    )
-    world_R1_cam, world_T1_cam = load_world_transformation(cam_params_path, camera_ids[0])
+    # The reference camera, which every position is relative to, is the first
+    # with a world pose (Calibration.load); the cameras run in its order.
+    calibration = Calibration.load(cam_params_path, args.cameras)
+    camera_ids = list(calibration.cameras)
+    if video_paths is not None:
+        by_camera = dict(zip(args.cameras, video_paths))
+        video_paths = [by_camera[c] for c in camera_ids]
 
     if args.online:
         # --replay feeds recordings through the *online* path: the same camera
@@ -177,11 +174,7 @@ def main(args):
             saving_flag=saving_flag,
             calibrated_event=calibrated_event,
             recalibrate_event=recalibrate_event,
-            mtxs=mtxs,
-            dists=dists,
-            projections=projections,
-            world_R1_cam=world_R1_cam,
-            world_T1_cam=world_T1_cam,
+            calibration=calibration,
             frame_shape=FRAME_SHAPE,
             num_cameras=NUM_CAMERAS,
             viewer_url=viewer_server.zmq_url,
@@ -256,8 +249,6 @@ def main(args):
 
             # Front end, fusion, world transform, filter and IK (docs/adr/0005).
             # The front end is NLF, or landmarks an offline estimator computed.
-            calibration = Calibration(intrinsics=mtxs, projections=projections,
-                                      world_R=world_R1_cam, world_T=world_T1_cam)
             front_end = (PrecomputedFrontEnd(settings, calibration, args.landmarks, camera_ids)
                          if args.landmarks else None)
             pipeline = FramePipeline(
@@ -453,7 +444,7 @@ def main(args):
             run_info = {
                 "participant": args.participant,
                 "task": args.task,
-                "cameras": list(args.cameras),
+                "cameras": camera_ids,
                 "num_cameras": NUM_CAMERAS,
                 "videos": [str(v) for v in paths],
                 "fps": settings.fs,

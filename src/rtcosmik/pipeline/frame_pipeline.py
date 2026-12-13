@@ -9,7 +9,7 @@
 
 and nothing else. Reading frames, shared memory, frame counters, recording,
 display, publishing and what to do when calibration files are missing stay
-with the caller, which passes an already-loaded :class:`Calibration`.
+with the caller, which passes an already-loaded :class:`~rtcosmik.calibration.Calibration`.
 
 It also warns when the tracked person may have changed, and calibrates anew
 when asked to (:meth:`FramePipeline.recalibrate`). The model is scaled to the
@@ -76,28 +76,6 @@ def _body_proportions(mks):
         np.linalg.norm(mks["RASI"] - mks["LASI"]),
         np.linalg.norm(mks["C7"] - pelvis),
     ])
-
-
-@dataclass(frozen=True)
-class Calibration:
-    """The camera calibration of one rig, as the caller loaded it.
-
-    Attributes:
-        intrinsics: per-camera 3x3 K matrices, in reference order; only the
-            default front end uses them.
-        projections: (C, 3, 4) ``[R | T]`` mapping the reference camera frame
-            to each camera.
-        world_R: (3, 3) rotation from the reference camera frame to the world.
-        world_T: (3,) translation of the same transform.
-    """
-    intrinsics: Optional[list]
-    projections: np.ndarray
-    world_R: np.ndarray
-    world_T: np.ndarray
-
-    @property
-    def num_cameras(self):
-        return len(self.projections)
 
 
 class FrameStatus(Enum):
@@ -190,7 +168,7 @@ class FramePipeline:
 
     Args:
         settings: the loaded settings.
-        calibration: the rig's :class:`Calibration`.
+        calibration: the rig's :class:`~rtcosmik.calibration.Calibration`.
         subject: ``(height, weight, gender)``, or None for the settings' defaults.
         front_end: a callable ``frames -> (Views, timings_ms)``; None builds
             :class:`~rtcosmik.front_end.estimator.EstimatorFrontEnd`.

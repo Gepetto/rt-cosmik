@@ -17,7 +17,8 @@ from test_pipeline_characterization import Q_ATOL
 from rtcosmik.config_loader import settings
 from rtcosmik.front_end import check_views
 from rtcosmik.front_end.precomputed import PrecomputedFrontEnd, write_landmarks
-from rtcosmik.pipeline.frame_pipeline import Calibration, FramePipeline, FrameStatus
+from rtcosmik.calibration import Calibration
+from rtcosmik.pipeline.frame_pipeline import FramePipeline, FrameStatus
 
 
 def _fixture():

@@ -16,14 +16,13 @@ import numpy as np
 from rtcosmik.front_end.estimator import EstimatorFrontEnd
 from rtcosmik.front_end.preview import DisplayConsumer
 from rtcosmik.config_loader import settings
-from rtcosmik.camera.cam_utils import (
-    anchor_first, load_camera_parameters, load_world_transformation, select_live_cameras)
+from rtcosmik.camera.cam_utils import select_live_cameras
 from rtcosmik.camera.camera import Camera
 from rtcosmik.utils.mp_utils import create_camera_shared_ressources, run_session
 from rtcosmik.utils.VideoReader import OfflineVideoSource
 from rtcosmik.utils.dataset import TRIAL_CLI_EPILOG, add_trial_arguments, resolve_trial
 from rtcosmik.fusion import Fusion
-from rtcosmik.pipeline.frame_pipeline import Calibration
+from rtcosmik.calibration import Calibration
 
 from multiprocessing import set_start_method
 
@@ -44,20 +43,20 @@ def main(args):
     if args.online:
         cam_params_path = settings.cam_calib_path
         video_paths = None
-        camera_ids = anchor_first(cam_params_path, args.cameras)
     else:
         cam_params_path, video_paths, _, _ = resolve_trial(args)
-        camera_ids = list(args.cameras)
-        if len(video_paths) != len(camera_ids):
+        if len(video_paths) != len(args.cameras):
             raise ValueError(
-                f"{len(video_paths)} videos but {len(camera_ids)} cameras requested; "
+                f"{len(video_paths)} videos but {len(args.cameras)} cameras requested; "
                 "pass --cameras matching the videos, in the same order"
             )
 
-    mtxs, dists, projections, rotations, translations = load_camera_parameters(
-        cam_params_path, camera_ids
-    )
-    world_R1_cam, world_T1_cam = load_world_transformation(cam_params_path, camera_ids[0])
+    # The reference camera is the first with a world pose; the cameras run in its order.
+    calibration = Calibration.load(cam_params_path, args.cameras)
+    camera_ids = list(calibration.cameras)
+    if video_paths is not None:
+        by_camera = dict(zip(args.cameras, video_paths))
+        video_paths = [by_camera[c] for c in camera_ids]
 
     if args.online:
         # The ids name calibrated cameras, not devices: open the device behind
@@ -91,14 +90,10 @@ def main(args):
             camera_locks=camera_locks,
             timestamp_buffers=camera_timestamps,
             stop_event=stop_event,
-            mtxs=mtxs,
+            calibration=calibration,
             frame_shape=FRAME_SHAPE,
             num_cameras=NUM_CAMERAS,
             with_triangul=True,
-            world_R1_cam=world_R1_cam,
-            world_T1_cam=world_T1_cam,
-            dists=dists,
-            projections=projections,
         )
 
         processes = camera_processes + [display]
@@ -119,12 +114,10 @@ def main(args):
         # Camera 0's own pose is in its frame, the reference one; the fused
         # points are in the world frame already.
         world_M_cam = np.eye(4, dtype=np.float64)
-        world_M_cam[:3, :3] = world_R1_cam
-        world_M_cam[:3, 3] = world_T1_cam
+        world_M_cam[:3, :3] = calibration.world_R
+        world_M_cam[:3, 3] = calibration.world_T
         vis_markers.set_transform(world_M_cam)
-        fusion = Fusion(Calibration(intrinsics=mtxs, projections=projections, world_R=world_R1_cam,
-                                    world_T=world_T1_cam),
-                        len(settings.marker_names), settings.fusion)
+        fusion = Fusion(calibration, len(settings.marker_names), settings.fusion)
 
         paths = video_paths
 
@@ -133,7 +126,7 @@ def main(args):
         src = OfflineVideoSource(paths=paths, size_wh=(W, H), loop=False)
         try:
 
-            front_end = EstimatorFrontEnd(settings, mtxs, image_size=(W, H))
+            front_end = EstimatorFrontEnd(settings, calibration.intrinsics, image_size=(W, H))
 
             while True:
                 frames = src.read()

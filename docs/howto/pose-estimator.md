@@ -38,19 +38,15 @@ RT-COSMIK's own fusion, filter and solver. `synchronized_images` and
 after a gap and flags held views: prefer it when you can.
 
 ```python
-from rtcosmik.camera.cam_utils import load_camera_parameters, load_world_transformation
+from rtcosmik.calibration import Calibration
 from rtcosmik.config_loader import settings
 from rtcosmik.filtering.iir import MarkerFilter
 from rtcosmik.front_end import Views
 from rtcosmik.fusion import Fusion
-from rtcosmik.pipeline.frame_pipeline import Calibration
 from rtcosmik.pipeline.solver import HumanSolver
 
-cameras = [0, 2, 4, 6]
-calibration = "data/comfi_sample/cam_params/2112"
-mtxs, dists, projections, _, _ = load_camera_parameters(calibration, cameras)
-world_R, world_T = load_world_transformation(calibration, cameras[0])
-rig = Calibration(intrinsics=mtxs, projections=projections, world_R=world_R, world_T=world_T)
+rig = Calibration.load("data/comfi_sample/cam_params/2112", [0, 2, 4, 6])
+cameras = rig.cameras                          # the order the images must come in
 fusion = Fusion(rig, len(settings.marker_names), settings.fusion)
 
 marker_filter = MarkerFilter(len(settings.marker_names), settings)
@@ -86,12 +82,14 @@ two cameras saw is missing.
 ```python
 from rtcosmik.fusion import triangulate_points
 
-fused = triangulate_points(keypoints, rig, dists, len(settings.marker_names), uncertainties=sigma)
+fused = triangulate_points(keypoints, rig, rig.distortions, len(settings.marker_names),
+                           uncertainties=sigma)
 ```
 
-`keypoints` holds one `(43, 2)` array of pixels per camera, or `None`; `rig`
-is the `Calibration` above. It needs at least two cameras,
-and degrades when cameras face each other, where 3D fusion does not.
+`keypoints` holds one `(43, 2)` array of pixels per camera, in the order of
+`rig.cameras`, or `None`; `rig` is the `Calibration` above. It needs at least
+two cameras, and degrades when cameras face each other, where 3D fusion does
+not.
 
 ## Using it in the pipeline
 
@@ -132,7 +130,7 @@ else to change:
 
 ```python
 from rtcosmik.front_end import Views, check_views
-from rtcosmik.pipeline.frame_pipeline import Calibration, FramePipeline
+from rtcosmik.pipeline.frame_pipeline import FramePipeline
 
 class MyFrontEnd:
     def __call__(self, frames):                # one image per camera
@@ -141,9 +139,7 @@ class MyFrontEnd:
                       valid_cam_ids=[c for c, p in enumerate(poses3d) if p is not None])
         return views, {}
 
-pipeline = FramePipeline(settings, Calibration(intrinsics=mtxs, projections=projections,
-                                               world_R=world_R, world_T=world_T),
-                         subject=(1.77, 62.0, "f"), front_end=MyFrontEnd())
+pipeline = FramePipeline(settings, rig, subject=(1.77, 62.0, "f"), front_end=MyFrontEnd())
 result = pipeline.process(frames)              # result.markers, result.q, result.status
 ```
 

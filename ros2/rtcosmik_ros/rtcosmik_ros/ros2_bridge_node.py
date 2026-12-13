@@ -33,14 +33,12 @@ from ament_index_python.packages import get_package_share_directory
 
 from rtcosmik.camera.camera import Camera, NewestFrames
 from rtcosmik.camera.cam_utils import (
-    anchor_first,
-    load_camera_parameters,
-    load_world_transformation,
     select_live_cameras,
 )
 from rtcosmik.config_loader import settings
 from rtcosmik.human_model.collision_body import LAYOUT
-from rtcosmik.pipeline.frame_pipeline import Calibration, FramePipeline, FrameStatus
+from rtcosmik.calibration import Calibration
+from rtcosmik.pipeline.frame_pipeline import FramePipeline, FrameStatus
 from rtcosmik.saver.csv_saver import status_values
 from rtcosmik.saver.recorder import Recorder
 from rtcosmik.utils.VideoReader import OfflineVideoSource
@@ -154,11 +152,7 @@ class RTCosmikMarkerBridge(Node):
         self._camera_timestamps = []
         self._camera_locks = []
         self._frame_counters = []
-        self._mtxs = None
-        self._dists = None
-        self._projections = None
-        self._world_r1_cam = np.eye(3, dtype=float)
-        self._world_t1_cam = np.zeros(3, dtype=float)
+        self._calibration = None
         self._has_freeflyer_model = False
         self._last_invalid_warn_t = 0.0
         self._ff_rotation_correction = pin.utils.rotate('x', np.pi / 2.0)
@@ -241,20 +235,23 @@ class RTCosmikMarkerBridge(Node):
         # not given arrives as an empty string rather than as an unset variable.
         # Treating that as a path silently rebases the whole calibration on the
         # working directory, where it is only found by accident.
+        # A local path: the settings are not rewritten after loading (ADR-0002).
         cam_calib_path = os.getenv('RTCOSMIK_CAM_CALIB_PATH') or settings.cam_calib_path
         if cam_calib_path != settings.cam_calib_path:
             self.get_logger().info(
                 f'Overriding RT-COSMIK camera calibration path from environment: {cam_calib_path}'
             )
-            settings.cam_calib_path = cam_calib_path
 
         # settings.cameras names calibrated cameras: the camera_<id> of the
-        # calibration files. Only the reference camera's world pose is read, and
-        # a rig calibration anchors a single camera, so the reference must be
-        # that one.
-        cam_ids = anchor_first(cam_calib_path, settings.cameras)
-        if not cam_ids:
+        # calibration files. The reference camera is the first with a world
+        # pose (Calibration.load), and the cameras run in that order. As
+        # run_pipeline.py: a calibration without a world pose for it puts
+        # positions in that camera's frame (the toolbox warns); a pose file that
+        # cannot be read stops the node at startup.
+        if not settings.cameras:
             raise RuntimeError('settings.cameras is empty; at least one camera is required.')
+        self._calibration = Calibration.load(cam_calib_path, settings.cameras)
+        cam_ids = list(self._calibration.cameras)
         if replay_dir:
             sources = [os.path.join(replay_dir, f'camera_{c}.mp4') for c in cam_ids]
             missing = [s for s in sources if not os.path.isfile(s)]
@@ -277,14 +274,6 @@ class RTCosmikMarkerBridge(Node):
         )
 
         self._replay_sources = sources
-        self._mtxs, self._dists, self._projections, _, _ = load_camera_parameters(
-            cam_calib_path, camera_ids=cam_ids)
-        # As run_pipeline.py: a calibration without a world pose for the
-        # reference camera puts positions in that camera's frame (the toolbox
-        # warns); a pose file that cannot be read stops the node at startup.
-        world_r, world_t = load_world_transformation(cam_calib_path, ref_camera=cam_ids[0])
-        self._world_r1_cam = np.asarray(world_r, dtype=float).reshape(3, 3)
-        self._world_t1_cam = np.asarray(world_t, dtype=float).reshape(3)
 
         if self._replay_every_frame:
             # The processing loop reads the recordings itself: no camera process.
@@ -570,8 +559,7 @@ class RTCosmikMarkerBridge(Node):
             # Imported here, as FramePipeline does: importing this module does
             # not load the GPU stack.
             from rtcosmik.front_end.estimator import EstimatorFrontEnd
-            calibration = Calibration(intrinsics=self._mtxs, projections=self._projections,
-                                      world_R=self._world_r1_cam, world_T=self._world_t1_cam)
+            calibration = self._calibration
             pipeline = FramePipeline(
                 settings, calibration,
                 front_end=EstimatorFrontEnd(settings, calibration.intrinsics,

@@ -9,7 +9,7 @@ import pytest
 
 from rtcosmik.front_end import Views
 from rtcosmik.fusion import FUSION_RULES, Fusion, triangulate_points
-from rtcosmik.pipeline.frame_pipeline import Calibration
+from rtcosmik.calibration import Calibration
 
 IDENTITY = np.hstack([np.eye(3), np.zeros((3, 1))])
 QUARTER = np.array([[0.0, -1.0, 0.0], [1.0, 0.0, 0.0], [0.0, 0.0, 1.0]])

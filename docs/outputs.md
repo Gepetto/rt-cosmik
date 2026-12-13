@@ -17,8 +17,9 @@ Offline runs write to `output/<participant>/<task>/<variant>/` (see
 | `camera_<id>.mkv` | live runs, with `SAVE_VID` | Each camera's video, a copy of the stream the camera sent |
 
 In live runs, both CSV files start with one frame counter per camera, `Frame_0`,
-`Frame_1`, ... in the order of `--cameras`, to check that the cameras stayed in
-step. A camera that sent no frame for the row, being offline, has `nan` there.
+`Frame_1`, ... in the order the cameras ran, to check that the cameras stayed in
+step. That is the order of `--cameras`, except that the reference camera, the
+first with a pose in the world, comes first (the log says when it is moved). A camera that sent no frame for the row, being offline, has `nan` there.
 The columns below follow them, and both files end with the
 [frame's status](#frame-status).
 
@@ -97,7 +98,7 @@ Both files end with the same columns, which say how each frame was estimated:
 | `consecutive_lost` | On a `lost` frame, how many lost frames in a row end with it; 0 on any other frame |
 | `restarted` | 1 if the inverse kinematics restarted on this frame, the first after a gap, because continuing from before the gap missed the markers; 0 otherwise |
 | `missing` | The landmarks no camera saw, separated by spaces; all of them when no camera saw the person |
-| `view_0`, `view_1`, ... | Each camera, in the order of `--cameras`: `fresh` if its pose was fused, `held` if the detector missed the person and the box was held from an earlier frame, `none` if it did not see the person (no box, or NLF's uncertainty said its box held nobody), `offline` if it sent no frame: it sent none for more than 0.5 s while the others did, and the frame was processed without it (see [Live capture](live.md#when-a-camera-stops)) |
+| `view_0`, `view_1`, ... | Each camera, in the order the cameras ran (above; `cameras` in `run_info.json`): `fresh` if its pose was fused, `held` if the detector missed the person and the box was held from an earlier frame, `none` if it did not see the person (no box, or NLF's uncertainty said its box held nobody), `offline` if it sent no frame: it sent none for more than 0.5 s while the others did, and the frame was processed without it (see [Live capture](live.md#when-a-camera-stops)) |
 | `pose_ms`, `yolo_ms`, `nlf_ms`, `reconstruct_ms`, `ik_ms` | The frame's processing times in ms: the whole pose estimation, its person detection (with `detection_trigger = "when_lost"`, near zero on frames where the boxes come from the keypoints), its NLF inference, the fusion, and the inverse kinematics; `nan` for a stage that did not run |
 | `time_0`, `time_1`, ... | Live runs only: when each camera's frame was grabbed, read from the computer's clock, in seconds since 1970-01-01 UTC; `nan` for an offline camera |
 | `person_changed` | Empty, or why the tracked person may have changed since the model was calibrated (someone tracked after 3 s with nobody, or body proportions off those calibrated), from the frame that warned until the next calibration (see [Live capture](live.md#when-the-person-changes)) |
