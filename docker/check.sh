@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Build and check the image. CPU checks cover bindings, solvers, Meshcat and
+# Build and check the image. CPU checks cover bindings, solvers, the viewer and
 # the optional ROS overlay; GPU checks also process videos and replay ROS.
 #   docker/check.sh [--cpu | --gpu] [--no-build] [COPY_LOGS_TO]
 # Without a mode, use GPU checks when nvidia-smi detects a GPU, otherwise CPU.
@@ -72,24 +72,22 @@ skip() { printf 'SKIP  %-12s %s\n' "$1" "$2" | tee -a "${LOGS}/summary.txt"; }
 environment() {
   ffmpeg -version > /dev/null && v4l2-ctl --version && python3 -m pip check || return
   /usr/bin/python3 -c 'import rclpy, rtcosmik, pinocchio.casadi, acados_template' || return
-  python3 - "${MODE}" "${LOGS}/meshcat.html" <<'PY_ENV'
+  python3 - "${MODE}" "${LOGS}/viewer.rrd" <<'PY_ENV'
 """Exercise the image's native, Python and viewer stack, with optional CUDA."""
 
 import sys
 from pathlib import Path
-from unittest.mock import patch
 
 import casadi
 import example_robot_data as erd
-import meshcat
-from meshcat.animation import Animation
-from meshcat.visualizer import Visualizer
 import numpy as np
 import onnx
 import onnxruntime as ort
 import pinocchio as pin
 import pinocchio.casadi as cpin
-from pinocchio.visualize import MeshcatVisualizer
+import psutil
+import rerun as rr
+from rerun.chunk import RrdReader
 import scipy.signal
 import tensorrt as trt
 import torch
@@ -97,6 +95,8 @@ import torchaudio
 
 import acados_template  # noqa: F401
 import rtcosmik  # noqa: F401
+from rtcosmik.viewer.comfi_scene import ComfiScene
+from rtcosmik.viewer.server import RerunServer
 
 
 def check_native():
@@ -117,30 +117,34 @@ def check_native():
     return human
 
 
-def check_meshcat(human, destination):
-    """A synthetic animation checks visualization independently of inference."""
-    viewer = meshcat.Visualizer()
-    viz = MeshcatVisualizer(human.model, human.collision_model, human.visual_model)
-    viz.initViewer(viewer)
-    viz.loadViewerModel("installation_check")
+def check_viewer(human, destination):
+    """The viewer, independently of inference: its server listens on this
+    computer only, and the human posed over three frames is recorded and read back."""
+    server = RerunServer()
+    try:
+        listening = {tuple(connection.laddr)
+                     for connection in psutil.Process(server.pid).connections("inet")
+                     if connection.status == psutil.CONN_LISTEN}
+        assert {ip for ip, _ in listening} == {"127.0.0.1"}, listening
+        assert {server.grpc_port, server.web_port} <= {port for _, port in listening}
+    finally:
+        server.close()
+    recording = rr.RecordingStream("installation_check")
+    recording.save(str(destination))
+    scene = ComfiScene(recording)
+    scene.add_body("installation_check", human.model, human.visual_model)
     q = pin.neutral(human.model)
-    viz.display(q)
-    animation = Animation(default_framerate=1)
-    current_frame = 0
-
-    def record(node, matrix=np.eye(4)):
-        animation.at_frame(node, current_frame).set_transform(matrix)
-
-    with patch.object(Visualizer, "set_transform", record):
-        for current_frame in range(3):
-            q[0] = 0.05 * current_frame
-            viz.display(q)
-    assert animation.clips
-    viewer.set_animation(animation)
-    html = viewer.static_html()
-    assert len(html) > 10000 and "set_animation" in html
-    destination.write_text(html)
-    print(f"CPU Meshcat animation exported to {destination}")
+    for frame in range(3):
+        recording.set_time("frame", sequence=frame)
+        q[0] = 0.05 * frame
+        scene.show(frame, {"installation_check": q})
+    recording.flush()
+    recording.disconnect()
+    bodies = {chunk.entity_path for chunk in RrdReader(str(destination)).store().stream()
+              if chunk.entity_path.startswith("/world/bodies/installation_check/")}
+    assert len(bodies) == len(human.visual_model.geometryObjects), bodies
+    print(f"Rerun {rr.__version__}: server on 127.0.0.1 only; "
+          f"the human, posed over three frames, recorded to {destination}")
 
 
 def check_cuda():
@@ -189,7 +193,7 @@ if __name__ == "__main__":
     else:
         assert not torch.cuda.is_available(), "CPU mode must hide CUDA devices"
         print("GPU inference skipped: CPU-only check")
-    check_meshcat(human, Path(sys.argv[2]))
+    check_viewer(human, Path(sys.argv[2]))
 
 PY_ENV
 }

@@ -9,8 +9,9 @@ agreement between the two solutions (the equivalence check):
 
 The human model is built exactly like the live pipeline (HumanLoader -> scale ->
 register -> IPOPT init pose -> recalibrate), so the comparison reflects what is
-deployed. With ``--display`` it shows the human model and measured/model markers
-in meshcat, as usually done in RT-COSMIK.
+deployed. With ``--display`` it replays, after timing, every backend's motion
+at once in RT-COSMIK's viewer, on a timeline: a body per backend, coloured,
+with the measured markers.
 
 acados is auto-skipped if ``acados_template`` / ``ACADOS_SOURCE_DIR`` are not
 available, so the script also runs fatrop-only.
@@ -180,78 +181,45 @@ def build_model(mks0, settings, keys):
 
 
 # ---------------------------------------------------------------------------
-# meshcat visualization (human model + measured/model markers)
+# Replay in the viewer (a body per backend + measured markers)
 # ---------------------------------------------------------------------------
 
-def make_visualizer(robot, model, keys):
-    """Custom meshcat viz that does not need hpp-fcl: loads the human STL meshes
-    directly and shows the measured (red) and model (black) markers."""
-    import meshcat
-    import meshcat.geometry as g
-    import meshcat.transformations as tf
-
-    vis = meshcat.Visualizer()
-    print(f"[viz] open meshcat at: {vis.url()}")
-    vis["/Background"].set_property("top_color", [1, 1, 1])
-    vis["/Background"].set_property("bottom_color", [0.65, 0.65, 0.65])
-
-    geoms = []  # (name, parent_joint_id, jMg_homogeneous, meshScale)
-    for go in robot.visual_model.geometryObjects:
-        try:
-            mesh = g.StlMeshGeometry.from_file(go.meshPath)
-        except Exception:
-            continue
-        vis[f"human/{go.name}"].set_object(
-            mesh, g.MeshLambertMaterial(color=0xBBBBBB, opacity=0.5))
-        geoms.append((go.name, go.parentJoint,
-                      np.array(go.placement.homogeneous),
-                      np.asarray(go.meshScale).flatten(), mesh))
-
-    for key in keys:
-        vis[f"meas/{key}"].set_object(
-            g.Sphere(0.02), g.MeshLambertMaterial(color=0xFF0000, opacity=0.7))
-        vis[f"model/{key}"].set_object(
-            g.Sphere(0.015), g.MeshLambertMaterial(color=0x111111, opacity=1.0))
-    return {"vis": vis, "tf": tf, "geoms": geoms}
+# per-backend body colour, so it's obvious which solver's motion is which
+BACKEND_COLORS = {"fatrop": (0.73, 0.73, 0.73), "acados": (1.0, 0.5, 0.05)}  # grey / orange
 
 
-def show_frame(viz, model, data, q, mks, keys):
-    """Update mesh + marker transforms (data must already hold FK for q)."""
-    vis, tf, geoms = viz["vis"], viz["tf"], viz["geoms"]
-    for name, jid, jMg, scale, _mesh in geoms:
-        T = data.oMi[jid].homogeneous @ jMg @ np.diag([scale[0], scale[1], scale[2], 1.0])
-        vis[f"human/{name}"].set_transform(T)
-    for key in keys:
-        vis[f"meas/{key}"].set_transform(tf.translation_matrix(mks[key]))
-        p = np.asarray(data.oMf[model.getFrameId(key)].translation)
-        vis[f"model/{key}"].set_transform(tf.translation_matrix(p))
+def replay_in_viewer(robot, model, frames, results, backends, keys, dt):
+    """Log the stored motion of each of ``backends`` to the viewer, on one
+    timeline: a body per backend, in its colour, and the measured markers in
+    red. Run after timing, so drawing never perturbs the measured solve times."""
+    import logging
+    import rerun as rr
+    from rtcosmik.viewer.comfi_scene import ComfiScene
+    from rtcosmik.viewer.server import keep_open, start_viewer
 
-
-# per-backend human colour, so it's obvious which solver's motion is playing
-BACKEND_COLORS = {"fatrop": 0xBBBBBB, "acados": 0xFF7F0E}  # grey / orange
-
-
-def set_human_color(viz, color):
-    """Recolor the human meshes (meshcat has no text primitive, so colour is the
-    minimal way to label which backend's motion is being replayed)."""
-    import meshcat.geometry as g
-    vis = viz["vis"]
-    for name, _jid, _jMg, _scale, mesh in viz["geoms"]:
-        vis[f"human/{name}"].set_object(
-            mesh, g.MeshLambertMaterial(color=color, opacity=0.6))
-
-
-def replay_motion(viz, model, frames, q_array, keys, dt, color=0xBBBBBB):
-    """Replay a stored q trajectory in meshcat -- decoupled from timing, so the
-    rendering + sleep never perturb the measured solve times."""
-    set_human_color(viz, color)
-    data = pin.Data(model)
-    for i in range(min(len(frames), len(q_array))):
-        q = q_array[i]
-        pin.forwardKinematics(model, data, q)
-        pin.updateFramePlacements(model, data)
-        show_frame(viz, model, data, q, frames[i], keys)
-        time.sleep(dt)
+    logging.basicConfig(level=logging.INFO, format="%(message)s")
+    server = start_viewer(logging.getLogger("benchmark"))
+    if server is None:
+        return
+    try:
+        recording = rr.RecordingStream("rtcosmik_benchmark")
+        recording.connect_grpc(server.grpc_url)
+        scene = ComfiScene(recording)
+        for backend in backends:
+            scene.add_body(backend, model, robot.visual_model,
+                           rgba=(*BACKEND_COLORS.get(backend, (0.73, 0.73, 0.73)), 0.6))
+        for i, measured in enumerate(frames):
+            recording.set_time("frame", sequence=i)
+            recording.set_time("time", duration=i * dt)
+            scene.set_markers("measured", [measured[k] for k in keys], (1.0, 0.0, 0.0, 1.0),
+                              radius=0.02)
+            scene.show(i, {backend: results[backend]["q"][i] for backend in backends
+                           if i < len(results[backend]["q"])})
+        recording.flush(timeout_sec=30.0)
+        keep_open(server)
+        recording.disconnect()
+    finally:
+        server.close()
 
 
 # ---------------------------------------------------------------------------
@@ -430,16 +398,13 @@ def main():
         speedup = results["fatrop"]["time_stats"].mean / results["acados"]["time_stats"].mean
         print(f"  mean solve-time ratio (fatrop / acados): {speedup:.2f}x")
 
-    # 2) AFTER timing: replay the stored motion in meshcat for visual validation
-    #    (fatrop then acados), colour-coded, so rendering never perturbs the times.
+    # 2) AFTER timing: replay the stored motions in the viewer for visual
+    #    validation, colour-coded, so rendering never perturbs the times.
     if args.display:
-        viz = make_visualizer(robot, model, keys)
-        for backend in backends:
-            if args.display_backend in (None, backend):
-                print(f"[viz] replaying {backend} motion "
-                      f"(colour #{BACKEND_COLORS.get(backend, 0xBBBBBB):06x})...")
-                replay_motion(viz, model, frames, results[backend]["q"], keys,
-                              settings.dt, BACKEND_COLORS.get(backend, 0xBBBBBB))
+        replay_in_viewer(robot, model, frames,
+                         results, [backend for backend in backends
+                                   if args.display_backend in (None, backend)],
+                         keys, settings.dt)
     return 0
 
 

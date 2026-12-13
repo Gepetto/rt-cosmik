@@ -144,7 +144,7 @@ Without Docker, follow [`docker/Dockerfile`](https://github.com/Gepetto/rt-cosmi
 22.04: it is the tested recipe, step by step. The points that matter:
 
 1. **numpy below 2**, which the compiled dependencies are built against.
-2. **PyTorch with CUDA**, then `ultralytics`, `opencv-python`, `meshcat`,
+2. **PyTorch with CUDA**, then `ultralytics`, `opencv-python`,
    `rerun-sdk` (the viewer), `pandas`, `quadprog`, `pynput`, `onnx` and `tensorrt`.
 3. **Pinocchio with CasADi support** (`-DBUILD_WITH_CASADI_SUPPORT=ON`), and
    **example-robot-data**, which provides the human model.
@@ -256,7 +256,8 @@ it does not fall back to CPU. Use `--no-build` to check an existing image, and
 `RTCOSMIK_IMAGE` to select a tag other than `rt-cosmik:latest`.
 
 Both modes check Python/native bindings, unit tests, solver generation and
-manifests, and export a small synthetic Meshcat animation. When the overlay is
+manifests, and check the viewer: its server listens on this computer only, and a
+human posed over three frames is recorded to `viewer.rrd`. When the overlay is
 mounted, both also build it, import the bridge and inspect its launch arguments.
 GPU mode additionally checks PyTorch, TensorRT and ONNX Runtime CUDA inference,
 processes the sample videos, compares the results with motion capture, and

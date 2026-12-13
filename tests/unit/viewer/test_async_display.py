@@ -71,7 +71,8 @@ def test_a_failing_viewer_is_turned_off_and_the_run_goes_on(caplog):
 
 
 def test_a_viewer_that_stops_answering_holds_neither_submit_nor_close(caplog):
-    """Once meshcat's server has died, every call waits forever (ticket 69)."""
+    """A viewer whose every call waits forever, as meshcat's did once its server
+    had died (ticket 69)."""
     never = threading.Event()
     started = time.perf_counter()
     with caplog.at_level(logging.WARNING):
