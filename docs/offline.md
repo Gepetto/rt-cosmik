@@ -32,11 +32,14 @@ Each directory holds:
 |---|---|
 | `joint_angles.csv` | pelvis position and orientation, then the 36 joint angles, per frame |
 | `markers.csv`      | the fused 3D landmarks per frame, in metres, world frame |
+| `reba.csv`         | the posture REBA score per frame |
 
 Alongside them, `run_info.json` records the full configuration (cameras,
 subject, front end, NLF backend, detection mode and trigger, IK type and solver
 settings, filter, frame counts, model root frame),
-which the evaluation tools read. Only the discriminating knobs go in the
+which the evaluation tools read. Ctrl-C ends a run once the frame in hand is
+written: the files keep every frame processed, `run_info.json` has
+`"interrupted": true`, and the script exits with status 130. Only the discriminating knobs go in the
 directory name; everything else is recorded there. Columns, units and frames are
 detailed in [outputs.md](outputs.md).
 

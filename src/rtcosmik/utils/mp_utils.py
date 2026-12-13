@@ -7,10 +7,13 @@ that a camera waiting there for another wakes up. Ctrl-C reaches every process
 of the terminal at once; only the parent acts on it (:func:`wait_for_stop`),
 and the children ignore it from their start (:func:`start_processes`).
 Otherwise some of them would quit in the middle of the barrier, and leave the
-others waiting there for good.
+others waiting there for good. The parent acts on the first signal only: any
+later one, a second Ctrl-C or the pair ``timeout`` sends, is answered with a
+line saying the session is already stopping.
 """
 import contextlib
 import logging
+import os
 import signal
 import threading
 import time
@@ -97,6 +100,36 @@ class StopRequest:
                 or (self._parent is not None and not self._parent.is_alive()))
 
 
+#: Seconds a stop waits for the processes before killing them.
+STOP_TIMEOUT = 10.0
+
+
+def _answer_signals(timeout=STOP_TIMEOUT):
+    """From now on, answer Ctrl-C and SIGTERM with a line saying the session is
+    already stopping, instead of acting on them."""
+    message = f"[STOP] already stopping, this takes up to {timeout:.0f} s\n".encode()
+
+    def answer(signum, frame):
+        try:
+            os.write(2, message)    # not the logger: the signal may have interrupted it
+        except OSError:
+            pass
+    for signum in (signal.SIGINT, signal.SIGTERM):
+        signal.signal(signum, answer)
+
+
+def _stop_on_signal(signum, frame):
+    """The session's first Ctrl-C or SIGTERM: stop. Any later one is answered,
+    from before anything else runs (see :func:`_answer_signals`)."""
+    _answer_signals()
+    raise KeyboardInterrupt
+
+
+def _stop_on_signals():
+    for signum in (signal.SIGINT, signal.SIGTERM):
+        signal.signal(signum, _stop_on_signal)
+
+
 def start_processes(processes):
     """Start a live session's ``processes``, ignoring Ctrl-C from their start
     (see the module docstring)."""
@@ -113,12 +146,12 @@ def wait_for_stop(processes, stop_event, logger=None):
     Ctrl-C or SIGTERM, once ``stop_event`` is set, or once one of
     ``processes`` has ended, as the others cannot go on without it.
 
-    From then on the parent ignores both signals: the stop that follows
-    (:func:`stop_processes`) takes a bounded time, and interrupting it would
-    leave the processes running.
+    From the first of those signals on, the parent only answers them: the stop
+    that follows (:func:`stop_processes`) takes a bounded time, and
+    interrupting it would leave the processes running.
     """
     logger = logger or LOGGER
-    signal.signal(signal.SIGTERM, signal.default_int_handler)   # as Ctrl-C
+    _stop_on_signals()
     try:
         while not stop_event.is_set():
             ended = [process for process in processes if not process.is_alive()]
@@ -132,26 +165,25 @@ def wait_for_stop(processes, stop_event, logger=None):
     except KeyboardInterrupt:
         logger.info("[STOP] stopping the session")
     finally:
-        signal.signal(signal.SIGINT, signal.SIG_IGN)
-        signal.signal(signal.SIGTERM, signal.SIG_IGN)
+        _answer_signals()
 
 
-def stop_processes(processes, stop_event, barrier, timeout=10.0, logger=None):
+def stop_processes(processes, stop_event, barrier, timeout=STOP_TIMEOUT, logger=None):
     """Stop a live session's processes, from the parent.
 
     Sets ``stop_event``, breaks ``barrier`` and sends every process SIGTERM:
     one with a :class:`StopRequest` finishes what it was doing, releases its
     camera and writes its files; one still loading has nothing to finish and
     ends at once. One still running after ``timeout`` seconds is killed, and
-    the log says so. Ctrl-C and SIGTERM are ignored meanwhile, for the reason
-    :func:`wait_for_stop` gives. Processes never started are skipped.
+    the log says so. Ctrl-C and SIGTERM are only answered meanwhile, for the
+    reason :func:`wait_for_stop` gives. Processes never started are skipped.
 
     Returns:
         list: the processes that had to be killed.
     """
     logger = logger or LOGGER
-    handlers = {signum: signal.signal(signum, signal.SIG_IGN)
-                for signum in (signal.SIGINT, signal.SIGTERM)}
+    handlers = {signum: signal.getsignal(signum) for signum in (signal.SIGINT, signal.SIGTERM)}
+    _answer_signals(timeout)
     try:
         started = [process for process in processes if process.pid is not None]
         stop_event.set()
@@ -182,16 +214,30 @@ def run_session(processes, stop_event, barrier, while_running=None, logger=None)
         while_running: a context manager held while the session runs, such
             as the terminal's hotkeys.
 
+    Once every process has stopped, Ctrl-C and SIGTERM do again what they did
+    before: a script that goes on after its session can still be interrupted.
+
     Returns:
         int: the script's exit status: 1 when a process failed or had to be
         killed, else 0.
     """
+    logger = logger or LOGGER
+    handlers = {signum: signal.getsignal(signum) for signum in (signal.SIGINT, signal.SIGTERM)}
     try:
-        start_processes(processes)
-        with while_running or contextlib.nullcontext():
-            wait_for_stop(processes, stop_event, logger)
+        try:
+            start_processes(processes)
+            # Ctrl-C stops the session from here on, while ``while_running``
+            # starts too, not from the wait only.
+            _stop_on_signals()
+            with while_running or contextlib.nullcontext():
+                wait_for_stop(processes, stop_event, logger)
+        except KeyboardInterrupt:
+            _answer_signals()
+            logger.info("[STOP] stopping the session")
     finally:
         forced = stop_processes(processes, stop_event, barrier, logger=logger)
+        for signum, handler in handlers.items():
+            signal.signal(signum, handler)
     # Every process's, once all have ended: the first to end is not always
     # the one that failed. SIGTERM is how stop_processes ends one still loading.
     failed = [process for process in processes

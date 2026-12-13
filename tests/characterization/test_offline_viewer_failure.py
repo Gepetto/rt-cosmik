@@ -15,11 +15,10 @@ import subprocess
 import sys
 from pathlib import Path
 
-import numpy as np
 import pandas as pd
 import pytest
 
-from replay import fixture_dir
+from replay import fixture_dir, write_recorded_landmarks
 
 REPO = Path(__file__).resolve().parents[2]
 SAMPLE = REPO / "data" / "comfi_sample"
@@ -71,21 +70,8 @@ SAYS = {"start": "[VIZ] no viewer (ConnectionError",
 @pytest.fixture(scope="module")
 def landmarks(tmp_path_factory):
     """The fixture's recorded NLF output, as one landmark file per camera."""
-    sys.path.insert(0, str(REPO / "src"))
-    from rtcosmik.config_loader import settings
-    from rtcosmik.front_end.precomputed import write_landmarks
-
-    directory = fixture_dir()
-    cameras = json.loads((directory / "meta.json").read_text())["trial"]["cameras"]
-    with np.load(directory / "frontend.npz") as data:
-        frontend = {key: data[key] for key in data.files}
     out = tmp_path_factory.mktemp("landmarks")
-    for c, camera in enumerate(cameras):
-        write_landmarks(out, camera, frontend["poses3d"][:, c], frontend["poses3d_present"][:, c],
-                        settings.marker_names, "NLF, recorded (sample fixture)",
-                        pixels=frontend["keypoints"][:, c],
-                        uncertainties=frontend["uncertainties"][:, c])
-    return out, cameras
+    return out, write_recorded_landmarks(out)
 
 
 @pytest.mark.parametrize("mode", SAYS)

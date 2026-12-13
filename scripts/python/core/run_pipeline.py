@@ -9,6 +9,7 @@ import argparse
 import contextlib
 import json
 import os
+import signal
 
 import time
 from pathlib import Path
@@ -256,11 +257,22 @@ def main(args):
         # loop=False so the run ends at the end of the videos instead of
         # restarting them, which is what makes sweeping over trials possible.
         src = OfflineVideoSource(paths=paths, size_wh=(W, H), loop=False)
+        # Set before the setup, which a Ctrl-C may interrupt: the summary and
+        # run_info.json below read them.
+        saver = front_end = calibrated = calibration_ms = None
+        frames_read = frames_written = 0
+        interrupted = False
+        display = AsyncDisplay(enabled=vis is not None, logger=LOGGER)
+        display.__enter__()
+        person = {}   # "pose": what draws the person, once loaded in the viewer
+        stage_ms = {"read": [], "pose": [], "reconstruct": [], "ik": [],
+                    "display": [], "save": [], "frame": []}
+        # NLFEstimator already reports its own split; it was being discarded.
+        pose_parts = {"yolo": [], "h2d+pre": [], "nlf": []}
         try:
 
             # joint_angles.csv uses the reference mocap's column names so a trial's
             # estimate lines up with its ground truth without renaming anything.
-            saver = None
             if not args.no_save:
                 saver = CSVSaver(
                     str(out_dir),
@@ -270,8 +282,6 @@ def main(args):
                     reba_header=['Frame'] + list(REBA_COLUMNS),
                 )
                 LOGGER.info("Writing markers.csv, joint_angles.csv and reba.csv to %s", out_dir)
-            frames_read = 0
-            frames_written = 0
 
             # Front end, fusion, world transform, filter and IK (docs/adr/0005).
             # The front end is NLF, or landmarks an offline estimator computed.
@@ -283,20 +293,19 @@ def main(args):
                 front_end=front_end,
                 logger=LOGGER,
             )
-            calibrated = None   # the last calibration's model, for run_info.json
-
-            display = AsyncDisplay(enabled=vis is not None, logger=LOGGER)
-            display.__enter__()
-            person = {}   # "pose": what draws the person, once loaded in the viewer
-
-            stage_ms = {"read": [], "pose": [], "reconstruct": [], "ik": [],
-                        "display": [], "save": [], "frame": []}
-            # NLFEstimator already reports its own split; it was being discarded.
-            pose_parts = {"yolo": [], "h2d+pre": [], "nlf": []}
-            calibration_ms = None
             first_frame_calibration_ms = 0.0  # subtracted from frame 0
 
-            while True:
+            # From the first frame on, Ctrl-C ends the run once the frame in
+            # hand is written, so that every file ends on the same frame; a
+            # second one is ignored. Before it, it interrupts the setup.
+            stop = []
+
+            def _interrupt(signum, frame):
+                signal.signal(signal.SIGINT, signal.SIG_IGN)
+                stop.append(signum)
+            signal.signal(signal.SIGINT, _interrupt)
+
+            while not stop:
                 t0=time.perf_counter()
                 frames = src.read()
                 t_read=time.perf_counter()
@@ -379,10 +388,17 @@ def main(args):
                 first_frame_calibration_ms = 0.0
                 if frames_read % 100 == 0:
                     print(f"  {frames_read} frames, last {(t1-t0)*1e3:.1f} ms", flush=True)
+            interrupted = bool(stop)
+        except KeyboardInterrupt:
+            signal.signal(signal.SIGINT, signal.SIG_IGN)
+            interrupted = True
         finally:
             # Explicit teardown: an unreleased decoder never exits on
             # its own, it blocks on a full pipe holding GPU memory.
             src.release()
+        if interrupted:
+            # What was processed is kept, summed up and recorded as interrupted.
+            LOGGER.warning("[STOP] interrupted after %d frames", frames_read)
         display.close()
 
         # Timing summary. Medians, because the first frames include model
@@ -419,7 +435,7 @@ def main(args):
                       f"({headless:.1f} ms/frame)")
             print("  ('ik' is the solver alone; 'pose' is YOLO + preprocess + NLF)")
 
-        if front_end is not None and frames_read != front_end.frames:
+        if front_end is not None and frames_read != front_end.frames and not interrupted:
             LOGGER.warning("[WARN] The landmark files hold %d frames, the videos %d: "
                            "were they exported from these videos?",
                            front_end.frames, frames_read)
@@ -476,6 +492,7 @@ def main(args):
                             "gender": subject_gender},
                 "frames_read": frames_read,
                 "frames_written": frames_written,
+                "interrupted": interrupted,
                 "joint_angles_names": list(settings.joint_angles_names),
                 "marker_names": list(settings.marker_names),
                 # The model is rescaled from the measured markers during
@@ -488,9 +505,11 @@ def main(args):
             with open(Path(out_dir) / "run_info.json", "w") as handle:
                 json.dump(run_info, handle, indent=2)
         LOGGER.info(
-            "Finished: %d frames read, %d rows written to %s",
-            frames_read, frames_written, out_dir,
+            "%s: %d frames read, %d rows written to %s",
+            "Interrupted" if interrupted else "Finished", frames_read, frames_written, out_dir,
         )
+        if interrupted:
+            sys.exit(130)
 
 
 if __name__ == "__main__":

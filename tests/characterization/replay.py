@@ -38,6 +38,24 @@ def fixture_dir():
     return Path(os.environ.get("RTCOSMIK_FIXTURE_DIR", DEFAULT_FIXTURE_DIR))
 
 
+def write_recorded_landmarks(out):
+    """The fixture's recorded NLF output as landmark files, one per camera, for
+    ``run_pipeline.py --landmarks``; returns the cameras' ids."""
+    import json
+    from rtcosmik.front_end.precomputed import write_landmarks
+
+    directory = fixture_dir()
+    cameras = json.loads((directory / "meta.json").read_text())["trial"]["cameras"]
+    with np.load(directory / "frontend.npz") as data:
+        frontend = {key: data[key] for key in data.files}
+    for c, camera in enumerate(cameras):
+        write_landmarks(out, camera, frontend["poses3d"][:, c], frontend["poses3d_present"][:, c],
+                        settings.marker_names, "NLF, recorded (sample fixture)",
+                        pixels=frontend["keypoints"][:, c],
+                        uncertainties=frontend["uncertainties"][:, c])
+    return cameras
+
+
 def load_views(frontend):
     """Rebuild, for every frame, the exact ``Views`` ``extract_views`` returned."""
     frames, cameras = frontend["valid"].shape

@@ -12,6 +12,7 @@ stops the session, saying why, and the script exits with status 1 (slice 9h-2).
 The cameras read fake devices: small writers standing in for ffmpeg.
 """
 import contextlib
+import logging
 import multiprocessing as mp
 import os
 import signal
@@ -140,24 +141,40 @@ def test_stopping_wakes_the_cameras_that_wait(fake_devices):
     assert [camera.exitcode for camera in cameras] == [0, 0]
 
 
-def _session(writers, pids):
+class _SlowToStop(logging.LoggerAdapter):
+    """Takes a second to log that the session is stopping: a second signal
+    then lands while the first is handled, as the pair ``timeout`` sends
+    sometimes did (ticket 70)."""
+
+    def info(self, msg, *args, **kwargs):
+        if msg.startswith("[STOP] stopping"):
+            time.sleep(1.0)
+        super().info(msg, *args, **kwargs)
+
+
+def _session(writers, pids, slow=None):
     """A live session's parent, as the scripts run it, leading a process group
-    as a terminal's foreground job does."""
+    as a terminal's foreground job does. ``slow``: ``"start"`` takes 3 s to
+    start once the cameras run (as the terminal's hotkeys could), ``"stop"``
+    a second to log the stop."""
     os.setpgrp()
     cameras, _, barrier, stop = _cameras(writers)
 
     @contextlib.contextmanager
     def tell_pids():
         pids.put([camera.pid for camera in cameras])
+        if slow == "start":
+            time.sleep(3.0)
         yield
 
-    sys.exit(run_session(cameras, stop, barrier, while_running=tell_pids()))
+    logger = _SlowToStop(logging.getLogger(__name__), {}) if slow == "stop" else None
+    sys.exit(run_session(cameras, stop, barrier, while_running=tell_pids(), logger=logger))
 
 
-def _run_session(writers, started):
+def _run_session(writers, started, slow=None):
     """Start a session; returns its parent, its cameras' pids and their ffmpeg's."""
     pids = mp.Queue()
-    parent = mp.Process(target=_session, args=(writers, pids))
+    parent = mp.Process(target=_session, args=(writers, pids, slow))
     parent.start()
     started.append(parent.pid)
     cameras = pids.get(timeout=10)
@@ -181,6 +198,49 @@ def test_a_session_stops_on_ctrl_c_or_sigterm(fake_devices, signum, to_whom):
 
     assert parent.exitcode == 0
     assert all(_gone(pid) for pid in cameras + ffmpeg)
+
+
+def test_a_second_signal_while_stopping_is_only_answered(fake_devices, capfd):
+    """Two Ctrl-C, the second while the first is handled: one clean stop."""
+    writers = {"/dev/rtcosmik-a": STEADY, "/dev/rtcosmik-b": STEADY}
+    parent, cameras, ffmpeg = _run_session(writers, fake_devices(writers), slow="stop")
+
+    os.killpg(parent.pid, signal.SIGINT)
+    time.sleep(0.3)
+    os.killpg(parent.pid, signal.SIGINT)
+    parent.join(10)
+
+    assert parent.exitcode == 0
+    assert all(_gone(pid) for pid in cameras + ffmpeg)
+    assert "[STOP] already stopping, this takes up to 10 s" in capfd.readouterr().err
+
+
+def test_ctrl_c_while_the_session_starts_stops_it_cleanly(fake_devices):
+    writers = {"/dev/rtcosmik-a": STEADY, "/dev/rtcosmik-b": STEADY}
+    parent, cameras, ffmpeg = _run_session(writers, fake_devices(writers), slow="start")
+
+    os.killpg(parent.pid, signal.SIGINT)      # 1 s into the 3 s start
+    parent.join(10)
+
+    assert parent.exitcode == 0
+    assert all(_gone(pid) for pid in cameras + ffmpeg)
+
+
+def test_after_the_session_ctrl_c_does_what_it_did_before(fake_devices):
+    """A script may go on after its session (calibrate_from_human solves the
+    calibration): it can still be interrupted."""
+    writers = {"/dev/rtcosmik-a": STEADY, "missing.mp4": STEADY}
+    cameras, _, barrier, stop = _cameras(writers)
+    started = fake_devices(writers)
+    handlers = {signum: signal.getsignal(signum) for signum in (signal.SIGINT, signal.SIGTERM)}
+
+    try:
+        assert run_session(cameras, stop, barrier) == 1      # missing.mp4 fails at once
+        started.extend(camera.pid for camera in cameras)
+        assert {signum: signal.getsignal(signum) for signum in handlers} == handlers
+    finally:
+        for signum, handler in handlers.items():
+            signal.signal(signum, handler)
 
 
 def test_a_session_stops_when_one_of_its_processes_ends(fake_devices):

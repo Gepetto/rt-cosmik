@@ -133,7 +133,8 @@ process then ends by itself, usually within a second or two: the cameras
 release their devices and finish their videos, the pipeline writes the rest of
 its CSV, and the viewer's server closes. A pipeline still loading its models
 ends at once. A process still running 10 s later is killed, and the log names
-it; a second Ctrl-C meanwhile is ignored. The viewer's server belongs to the
+it; a second Ctrl-C meanwhile only prints that the session is already
+stopping. The viewer's server belongs to the
 script, not to the pipeline, so it closes even after the pipeline crashed.
 
 A session also stops when one of its processes ends: a camera that could not
