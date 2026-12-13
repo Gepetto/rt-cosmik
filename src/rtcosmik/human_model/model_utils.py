@@ -800,105 +800,34 @@ def get_local_mks_positions(sgts_poses: Dict, mks_positions: Dict, sgts_mks_dict
 
     return mks_local_positions
 
-def get_local_segments_positions(sgts_poses: Dict)->Dict:
-    """_Get the local positions of the segments_
+#: Each segment's parent in the model's kinematic tree; the pelvis is its base.
+SEGMENT_PARENTS = {
+    "thorax": "pelvis", "torso": "thorax", "head": "thorax",
+    "right_upperarm": "torso", "left_upperarm": "torso",
+    "right_lowerarm": "right_upperarm", "left_lowerarm": "left_upperarm",
+    "right_hand": "right_lowerarm", "left_hand": "left_lowerarm",
+    "right_upperleg": "pelvis", "left_upperleg": "pelvis",
+    "right_lowerleg": "right_upperleg", "left_lowerleg": "left_upperleg",
+    "right_foot": "right_lowerleg", "left_foot": "left_lowerleg",
+}
+
+
+def get_local_segments_positions(sgts_poses: Dict) -> Dict:
+    """Each segment's origin in its parent's frame (:data:`SEGMENT_PARENTS`).
 
     Args:
-        sgts_poses (Dict): _a dictionnary of segment poses_
+        sgts_poses (Dict): segment name -> 4x4 pose in the world, as
+            :func:`construct_segments_frames` gives them.
 
     Returns:
-        Dict: _returns a dictionnary of local positions for each segment except pelvis_
+        Dict: segment name -> (3,) position in its parent's frame; the pelvis,
+        the base, has none, and neither has a segment whose parent is missing
+        (its markers were not all seen).
     """
-    # Initialize the dictionary to store local positions
-    local_positions = {}
-
-    # Pelvis is the base, so it does not have a local position
-    if "pelvis" in sgts_poses:
-        pelvis_pose = sgts_poses["pelvis"]
-    
-    # Compute local positions for each segment
-    # Thorax with respect to pelvis
-    if "thorax" in sgts_poses:
-        thorax_global = sgts_poses["thorax"]
-        local_positions["thorax"] = (np.linalg.inv(pelvis_pose) @ thorax_global @ np.array([0, 0, 0, 1]))[:3]
-    
-    # Torso with respect to thorax
-    if "torso" in sgts_poses:
-        torso_global = sgts_poses["torso"]
-        thorax_global = sgts_poses["thorax"]
-        local_positions["torso"] = (np.linalg.inv(thorax_global) @ torso_global @ np.array([0, 0, 0, 1]))[:3]
-        #need to adjust torso frame to aligned it with thorax and pelvis frames.
-
-    # Head with respect to thorax
-    if "head" in sgts_poses:
-        head_global = sgts_poses["head"]
-        thorax_global = sgts_poses["thorax"]
-        local_positions["head"] = (np.linalg.inv(thorax_global) @ head_global @ np.array([0, 0, 0, 1]))[:3]
-
-    # Upperarm with respect to torso
-    if "right_upperarm" in sgts_poses:
-        upperarm_global = sgts_poses["right_upperarm"]
-        torso_global = sgts_poses["torso"]
-        local_positions["right_upperarm"] = (np.linalg.inv(torso_global) @ upperarm_global @ np.array([0, 0, 0, 1]))[:3]
-
-    if "left_upperarm" in sgts_poses:
-        upperarm_global = sgts_poses["left_upperarm"]
-        torso_global = sgts_poses["torso"]
-        local_positions["left_upperarm"] = (np.linalg.inv(torso_global) @ upperarm_global @ np.array([0, 0, 0, 1]))[:3]
-
-    # Lowerarm with respect to upperarm
-    if "right_lowerarm" in sgts_poses:
-        lowerarm_global = sgts_poses["right_lowerarm"]
-        upperarm_global = sgts_poses["right_upperarm"]
-        local_positions["right_lowerarm"] = (np.linalg.inv(upperarm_global) @ lowerarm_global @ np.array([0, 0, 0, 1]))[:3]
-
-    if "left_lowerarm" in sgts_poses:
-        lowerarm_global = sgts_poses["left_lowerarm"]
-        upperarm_global = sgts_poses["left_upperarm"]
-        local_positions["left_lowerarm"] = (np.linalg.inv(upperarm_global) @ lowerarm_global @ np.array([0, 0, 0, 1]))[:3]
-
-    # Hand with respect to lowerarm
-    if "right_hand" in sgts_poses:
-        hand_global = sgts_poses["right_hand"]
-        lowerarm_global = sgts_poses["right_lowerarm"]
-        local_positions["right_hand"] = (np.linalg.inv(lowerarm_global) @ hand_global @ np.array([0, 0, 0, 1]))[:3]
-
-    if "left_hand" in sgts_poses:
-        hand_global = sgts_poses["left_hand"]
-        lowerarm_global = sgts_poses["left_lowerarm"]
-        local_positions["left_hand"] = (np.linalg.inv(lowerarm_global) @ hand_global @ np.array([0, 0, 0, 1]))[:3]
-            
-    # Thigh with respect to pelvis
-    if "right_upperleg" in sgts_poses:
-        thigh_global = sgts_poses["right_upperleg"]
-        local_positions["right_upperleg"] = (np.linalg.inv(pelvis_pose) @ thigh_global @ np.array([0, 0, 0, 1]))[:3]
-
-    if "left_upperleg" in sgts_poses:
-        thigh_global = sgts_poses["left_upperleg"]
-        local_positions["left_upperleg"] = (np.linalg.inv(pelvis_pose) @ thigh_global @ np.array([0, 0, 0, 1]))[:3]
-
-    # Shank with respect to thigh
-    if "right_lowerleg" in sgts_poses:
-        shank_global = sgts_poses["right_lowerleg"]
-        thigh_global = sgts_poses["right_upperleg"]
-        local_positions["right_lowerleg"] = (np.linalg.inv(thigh_global) @ shank_global @ np.array([0, 0, 0, 1]))[:3]
-
-    if "left_lowerleg" in sgts_poses:
-        shank_global = sgts_poses["left_lowerleg"]
-        thigh_global = sgts_poses["left_upperleg"]
-        local_positions["left_lowerleg"] = (np.linalg.inv(thigh_global) @ shank_global @ np.array([0, 0, 0, 1]))[:3]
-
-    # Foot with respect to shank
-    if "right_foot" in sgts_poses:
-        foot_global = sgts_poses["right_foot"]
-        shank_global = sgts_poses["right_lowerleg"]
-        local_positions["right_foot"] = (np.linalg.inv(shank_global) @ foot_global @ np.array([0, 0, 0, 1]))[:3]
-    
-    if "left_foot" in sgts_poses:
-        foot_global = sgts_poses["left_foot"]
-        shank_global = sgts_poses["left_lowerleg"]
-        local_positions["left_foot"] = (np.linalg.inv(shank_global) @ foot_global @ np.array([0, 0, 0, 1]))[:3]
-    return local_positions
+    return {segment: (np.linalg.inv(sgts_poses[parent]) @ sgts_poses[segment]
+                      @ np.array([0, 0, 0, 1]))[:3]
+            for segment, parent in SEGMENT_PARENTS.items()
+            if segment in sgts_poses and parent in sgts_poses}
 
 def construct_segments_frames(mks_positions, gender='m', subject_height=1.80): 
     """

@@ -81,3 +81,17 @@ def test_model_scaling_does_not_depend_on_the_world_frame(name):
     assert scaling.keys() == moved.keys()
     for segment, position in scaling.items():
         np.testing.assert_allclose(moved[segment], position, atol=1e-9, err_msg=segment)
+
+
+def test_a_segment_without_its_parent_is_left_out():
+    """Without the pelvis (its markers missing), the segments placed relative to
+    it are left out rather than failing; the others are still placed."""
+    poses = construct_segments_frames(MARKERS, "m", 1.80)
+    complete = get_local_segments_positions(poses)
+    del poses["pelvis"]
+    local = get_local_segments_positions(poses)
+
+    assert not {"thorax", "right_upperleg", "left_upperleg"} & set(local)
+    assert set(local) == set(complete) - {"thorax", "right_upperleg", "left_upperleg"}
+    for segment, position in local.items():
+        assert np.array_equal(position, complete[segment]), segment

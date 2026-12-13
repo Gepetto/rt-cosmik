@@ -26,6 +26,10 @@ import math
 import sys
 from pathlib import Path
 
+SRC_ROOT = Path(__file__).resolve().parents[3] / "src"
+if str(SRC_ROOT) not in sys.path:
+    sys.path.insert(0, str(SRC_ROOT))
+
 import numpy as np
 
 from rtcosmik.ergonomics.reba import ANGLES as REBA_ANGLES, LANDMARKS as REBA_LANDMARKS
@@ -833,15 +837,18 @@ def main():
         table = Path(args.plots) / "errors.csv"
         with open(table, "w", newline="") as handle:
             writer = csv.writer(handle)
-            writer.writerow(["run", "name", "unit", "rmse", "mae"])
+            # Joints and REBA are scored by RMSE and MAE, markers by their
+            # mean and median distance: each number in its own column.
+            writer.writerow(["run", "name", "unit", "rmse", "mae", "mean", "median"])
             for label, data in results:
                 for row in data["joints"]:
-                    writer.writerow([label, row["name"], row["unit"], row["rmse"], row["mae"]])
+                    writer.writerow([label, row["name"], row["unit"], row["rmse"], row["mae"],
+                                     "", ""])
                 for row in data["markers"]:
-                    writer.writerow([label, row["name"], "m", row["mean"], row["median"]])
+                    writer.writerow([label, row["name"], "m", "", "", row["mean"], row["median"]])
                 if data["reba"]:
                     writer.writerow([label, "Posture_REBA", "score", data["reba"]["rmse"],
-                                     data["reba"]["mae"]])
+                                     data["reba"]["mae"], "", ""])
         print(f"  {table}")
 
     if args.viewer:

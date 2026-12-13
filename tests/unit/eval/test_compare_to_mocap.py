@@ -229,3 +229,32 @@ def test_the_replay_draws_every_source_in_its_colour_on_a_timeline(tmp_path):
                    if "Scalars:scalars" in values]
         assert plotted == list(range(1, frames))
     assert len(settings.joint_angles_names) == human.model.nq
+
+
+def test_the_script_finds_the_package_by_itself(tmp_path):
+    # As the other scripts do: from a checkout, without PYTHONPATH.
+    import os
+    import subprocess
+    import sys
+    env = {key: value for key, value in os.environ.items() if key != "PYTHONPATH"}
+    run = subprocess.run([sys.executable, str(_SCRIPT), "--help"], cwd=tmp_path, env=env,
+                         capture_output=True, text=True, timeout=120)
+    assert run.returncode == 0, run.stderr[-2000:]
+
+
+def test_errors_csv_names_what_each_number_is(trial, tmp_path, monkeypatch):
+    """Joint rows give RMSE and MAE, marker rows their mean and median error."""
+    import sys
+    reference, runs = trial
+    plots = tmp_path / "plots"
+    monkeypatch.setattr(sys, "argv", ["compare_to_mocap.py", "--reference", str(reference),
+                                      f"offline={runs['offline']}", "--plots", str(plots)])
+    assert compare_to_mocap.main() == 0
+    with open(plots / "errors.csv", newline="") as handle:
+        rows = list(csv.DictReader(handle))
+
+    assert list(rows[0]) == ["run", "name", "unit", "rmse", "mae", "mean", "median"]
+    knee = next(row for row in rows if row["name"].startswith("Left_Knee"))
+    assert knee["rmse"] and knee["mae"] and not knee["mean"] and not knee["median"]
+    marker = next(row for row in rows if row["name"] == "RASI")
+    assert marker["mean"] and marker["median"] and not marker["rmse"] and not marker["mae"]

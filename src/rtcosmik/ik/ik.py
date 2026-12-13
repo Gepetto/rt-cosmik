@@ -414,9 +414,6 @@ class RT_SWIKA_FATROP:
         self._solver_options = dict(self.DEFAULT_SOLVER_OPTIONS)
         if solver_options:
             self._solver_options.update(solver_options)
-        # Baked into the generated code, so it belongs in the fingerprint.
-        if max_iter is not None:
-            self._solver_options["nlp_solver_max_iter"] = max_iter
         # max_iter is baked into the generated function, so it must live in the
         # fingerprinted option set. Kept out of it, a change to the iteration
         # budget silently reused an artefact built for a different one.

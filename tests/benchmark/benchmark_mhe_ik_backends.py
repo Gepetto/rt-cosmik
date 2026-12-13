@@ -375,7 +375,7 @@ def main():
         backends.remove("acados")
 
     # 1) Solve + time each backend WITHOUT visualization (clean, repeatable timing).
-    max_iter = args.max_iter if args.max_iter is not None else getattr(settings, "mhe_max_iter", None)
+    max_iter = args.max_iter
     results = {}
     for backend in backends:
         results[backend] = run_backend(backend, model, keys, frames, q0, settings,

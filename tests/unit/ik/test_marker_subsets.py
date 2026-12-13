@@ -100,3 +100,12 @@ def test_the_tracked_markers_must_be_the_ocps(model, tmp_path):
         solver.set_tracked_markers(["RASI", "RSHOULDER"])
     with pytest.raises(ValueError, match="no marker"):
         solver.set_tracked_markers([])
+
+
+def test_fatrop_gets_its_own_iteration_limit_only(model, tmp_path):
+    # fatrop refuses acados' option name at the first solve ("Fatrop option not
+    # supported: nlp_solver_max_iter"): the benchmark's --max-iter crashed it.
+    solver = ik_module.RT_SWIKA_FATROP(model, list(settings.marker_names), 3, code="c",
+                                       max_iter=5, export_dir=str(tmp_path))
+    assert solver._solver_options["max_iter"] == 5
+    assert "nlp_solver_max_iter" not in solver._solver_options

@@ -8,8 +8,8 @@
 #   docker/run.sh --cpu COMMAND    # checks/replay without CUDA or device access
 #
 # Needs Docker; GPU runs also need the NVIDIA Container Toolkit. By default the
-# container sees the GPU, every camera (/dev), and the host network, so the 3D viewer's
-# http://127.0.0.1:7000 URL opens in the host's browser.
+# container sees the GPU, every camera (/dev), and the host network, so the URL the
+# viewer prints (http://127.0.0.1:9090/...) opens in the host's browser.
 #
 # The calibration scripts and the ROS 2 bridge come with this checkout.
 #
@@ -37,7 +37,7 @@ if [[ "${BUILD}" == "1" ]] || ! docker image inspect "${IMAGE}" >/dev/null 2>&1;
   DOCKER_BUILDKIT=1 docker build -t "${IMAGE}" "${REPO_ROOT}/docker"
 fi
 
-# OpenCV windows (camera calibration, camera preview) draw on the host's X server.
+# The camera calibration's OpenCV windows draw on the host's X server.
 X11=()
 if [[ -n "${DISPLAY:-}" && -d /tmp/.X11-unix ]]; then
   if command -v xhost >/dev/null 2>&1; then

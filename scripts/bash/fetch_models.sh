@@ -3,8 +3,9 @@ set -euo pipefail
 
 # The models RT-COSMIK runs, into weights/ (WEIGHTS_DIR overrides): NLF, the
 # person detectors, and the TensorRT engines settings.py selects, built for
-# this GPU. Each download is checked against its sha256; one already checked
-# is kept. --instanthmr also fetches the files of settings.pose_estimator =
+# this GPU. The NLF weights and the default detector are checked against their
+# sha256 (one already checked is kept); another detector settings.py names comes
+# from ultralytics, which downloads it unchecked. --instanthmr also fetches the files of settings.pose_estimator =
 # "instanthmr" (scripts/bash/fetch_instanthmr.sh; its weights come under the
 # SAM License).
 
