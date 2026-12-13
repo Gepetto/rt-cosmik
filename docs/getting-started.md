@@ -18,7 +18,7 @@ cd rt-cosmik
 docker/run.sh
 ```
 
-The first run builds the image, which takes about half an hour: it compiles
+The first run builds the image, which can take around an hour: it compiles
 CasADi, Pinocchio and acados. After that, `docker/run.sh` opens a shell in the
 container within seconds, with your checkout at `/root/workspace/rt-cosmik`. VS
 Code users can use **Dev Containers: Reopen in Container** instead.
@@ -36,7 +36,8 @@ python3 scripts/python/core/run_ocp_codegen.py --backend acados --profile realti
 
 The first downloads the network weights and builds the TensorRT engines for
 this GPU: the detector's, for each camera count and for tiled detection, and
-NLF's. The second generates and compiles the solver, in about a minute.
+NLF's. The second generates and compiles the solver, one per preset, in
+about two minutes.
 
 ## 3. Run the sample
 
@@ -59,6 +60,7 @@ another computer, forward the two ports it prints over SSH:
 |---|---|
 | `joint_angles.csv` | One row per frame: pelvis position (m) and orientation (quaternion), then the 36 joint angles (rad), with names such as `Right_Knee_Flexion_Extension[rad]` |
 | `markers.csv` | The fused 3D landmarks (m), in the world frame |
+| `reba.csv` | One row per frame: the posture REBA score and its parts |
 | `run_info.json` | The configuration of the run and the person's calibrated model |
 
 Their columns, units and frames are described in
@@ -75,7 +77,7 @@ python3 scripts/python/eval/compare_to_mocap.py \
     --plots output/2112/eval
 ```
 
-It prints the error of every joint angle and marker (about 9° and 45 mm on
+It prints the error of every joint angle and marker (about 9° and 43 mm on
 average on this trial) and draws them in `output/2112/eval/`. Comparisons of
 several runs, and processing of whole datasets, are covered in
 [Recorded data and evaluation](offline.md).

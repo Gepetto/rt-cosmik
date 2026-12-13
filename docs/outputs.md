@@ -6,8 +6,8 @@ model to compute anything else from the results.
 ## Files
 
 Offline runs write to `output/<participant>/<task>/<variant>/` (see
-[offline.md](offline.md)), live runs to `output/<no_trial>/` (see
-[live.md](live.md)).
+[Recorded data and evaluation](offline.md)), live runs to `output/<no_trial>/`
+(see [Live capture](live.md)).
 
 | File | Written by | Contents |
 |---|---|---|
@@ -31,8 +31,8 @@ a recording can be resampled and its gaps measured.
 
 ## `joint_angles.csv`
 
-43 columns: the pelvis position and orientation, then 36 joint angles, then
-the [frame's status](#frame-status).
+43 columns of configuration (the pelvis position and orientation, then 36
+joint angles), then the [frame's status](#frame-status).
 
 | Columns | Unit | Meaning |
 |---|---|---|
@@ -109,7 +109,7 @@ the person stands still: those frames and lost frames have `nan` and no risk
 level. The trunk's flexion is its inclination from its direction in the neutral
 posture. Thresholds REBA leaves open are those of the paper: 5° of trunk side
 bending or twist, 15° for the neck and the wrist, 15° of shoulder abduction, and
-a shoulder 25 mm farther from the hip than in the neutral posture for a raised one. [`rtcosmik.ergonomics.reba`](api/ergonomics.md) has the
+a shoulder 25 mm farther from the hip than in the neutral posture for a raised one. [`rtcosmik.ergonomics.reba`](https://gepetto.github.io/rt-cosmik/api/ergonomics.html) has the
 details, and computes the same score from any joint angles and landmarks.
 
 ## Frame status
@@ -129,7 +129,7 @@ Every file ends with the same columns, which say how each frame was estimated:
 | `person_changed` | Empty, or why the tracked person may have changed since the model was calibrated (someone tracked after 3 s with nobody, or body proportions off those calibrated), from the frame that warned until the next calibration (see [Live capture](live.md#when-the-person-changes)) |
 
 A held view is fused only next to a fresh one; a frame whose every view was held
-is lost (see [ADR-0007](adr/0007-observation-validity-contract.md)). Offline
+is lost (see [ADR-0007](https://github.com/Gepetto/rt-cosmik/blob/main/docs/adr/0007-observation-validity-contract.md)). Offline
 runs have no capture time: frame `Frame` is at (`Frame` − 1) / `fps` seconds,
 with `fps` from `run_info.json`.
 
@@ -140,7 +140,7 @@ The status columns hold words, so read the values by column name, for example
 
 Positions are in the world frame of the calibration: the floor, or the robot
 base when the world frame was set with `--robot` (see
-[data-format.md](data-format.md)). Without a world pose, they are in the
+[Your own cameras](own-cameras.md#2-calibrate-them)). Without a world pose, they are in the
 reference camera's frame.
 
 The pelvis orientation needs one extra step. The model's root joint carries a

@@ -5,12 +5,12 @@ kinematics methods, chosen by `ik_type` in `settings.py`:
 
 | `ik_type` | Method | When to use it |
 |---|---|---|
-| `"mhe"` (default) | Moving-horizon estimation: the model is fitted to the landmarks of the last `N` frames at once, under joint limits, with a smoothness cost. The newest pose is returned. | Always, unless you need the last millisecond. On COMFI it was 1.4° more accurate than `"sbs"` for 1.7 ms more per frame. |
+| `"mhe"` (default) | Moving-horizon estimation: the model is fitted to the landmarks of the last `N` frames at once, under joint limits, with a smoothness cost. The newest pose is returned. | Always, unless you need the last millisecond. In the paper's evaluation on COMFI (29-DoF model), it was 1.4° more accurate than `"sbs"` for 1.7 ms more per frame. |
 | `"sbs"` | Sample by sample: a damped quadratic program per frame, starting from the same first-frame fit as `"mhe"`. | Debugging, or a machine without a generated solver. |
 
 The moving-horizon problem is
 
-```math
+$$
 \begin{aligned}
 \min_{\mathbf{x}_j,\,\ddot{\mathbf{q}}_j}\;& \sum_{j=0}^{N-1} w_y\sum_{i}\big\|\mathbf{y}_{j,i}-\boldsymbol{\phi}_i(\mathbf{q}_j,\boldsymbol{\theta})\big\|^2
 + \sum_{j=0}^{N-1} w_x\big\|\mathbf{x}_j \ominus \bar{\mathbf{x}}\big\|^2 + \sum_{j=0}^{N-2} w_u\big\|\ddot{\mathbf{q}}_j\big\|^2\\
@@ -18,7 +18,7 @@ The moving-horizon problem is
 \dot{\mathbf{q}}_{j+1} = \dot{\mathbf{q}}_j + \ddot{\mathbf{q}}_j\,dt,\qquad
 \boldsymbol{\alpha}^- \le \boldsymbol{\alpha}_j \le \boldsymbol{\alpha}^+
 \end{aligned}
-```
+$$
 
 where $\mathbf{y}_{j,i}$ is tracked landmark $i$ at frame $j$ (all of them by
 default; see [Tracking fewer landmarks](#tracking-fewer-landmarks)),
@@ -168,7 +168,8 @@ gap. A restart keeps the calibration, so it assumes the same person came back.
 
 - `"acados"` (default): one real-time iteration per frame (`SQP_RTI`), warm-started
   from the previous solution.
-- `"fatrop"`: an interior-point solver, the validated reference.
+- `"fatrop"`: an interior-point solver, the reference the acados backend is
+  compared with (`tests/benchmark/benchmark_mhe_ik_backends.py`).
 
 ## Generating the solver
 
@@ -210,7 +211,8 @@ acados, which bakes the timestep into its dynamics (fatrop takes it at runtime).
 | `realtime` (acados `SQP_RTI`) | 4.9 / 5.9 / 8.7 ms | 1.02 mm |
 | `accurate` (acados `SQP`, 10 iterations, tol 1e-6) | 12.3 / 43.2 / 45.8 ms | 1.03 mm |
 
-Measured over 120 frames of real data, 43 dof, N=10. `realtime` bounds the
+Measured over 120 frames of real data, on the full model (43 configuration
+variables: 36 joints and the free flyer), N=10. `realtime` bounds the
 per-frame cost: plain `SQP` has the same median but a 130-210 ms tail on hard
 frames, which breaks a 40 fps budget. The two agree on marker fit to 0.01 mm, and
 `realtime` is marginally *smoother* frame to frame, so it is the default.

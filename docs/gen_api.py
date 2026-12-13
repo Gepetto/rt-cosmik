@@ -32,24 +32,28 @@ PAGES = [
      "What every front end returns, landmarks another estimator computed beforehand, "
      "and the default front end: person detection, then NLF's or InstantHMR's metric 3D "
      "landmarks, per view.",
-     ["front_end.views", "front_end.precomputed", "front_end.estimator", "front_end.nlf.estimator",
+     ["front_end.views", "front_end.precomputed", "front_end.estimator", "front_end.tiling",
+      "front_end.nlf.estimator", "front_end.nlf.crops", "front_end.nlf.crop_network",
       "front_end.instanthmr.estimator", "front_end.mhr", "front_end.preview"]),
     ("fusion.md", "Multi-view fusion",
      "Turning the landmarks of every view into one set of 3D points in the world, "
      "and what is missing.",
      ["fusion.fusion"]),
     ("filtering.md", "Filtering",
-     "The causal low-pass filter applied to the fused landmarks.",
-     ["filtering.iir"]),
+     "The causal filters applied to the fused landmarks: a low-pass, or the 1-euro filter.",
+     ["filtering.iir", "filtering.one_euro"]),
     ("pipeline.md", "Pipeline and solver",
-     "The calibration and inverse kinematics of one person, and the live pipeline process.",
-     ["pipeline.solver", "pipeline.pipeline"]),
+     "The per-frame chain every run shares, the calibration and inverse kinematics of one "
+     "person, and the live pipeline process.",
+     ["pipeline.frame_pipeline", "pipeline.solver", "pipeline.pipeline"]),
     ("ik.md", "Inverse kinematics",
-     "The per-frame and moving-horizon solvers, and the generated optimal control problem.",
-     ["ik.ik", "ik.ocp_model"]),
+     "The per-frame and moving-horizon solvers, the generated optimal control problem, "
+     "and moving a shoulder off a joint limit.",
+     ["ik.ik", "ik.ocp_model", "ik.shoulder_branch"]),
     ("human_model.md", "Human model",
-     "Scaling the model to a person and registering the landmarks on its segments.",
-     ["human_model.model_utils"]),
+     "Scaling the model to a person, registering the landmarks on its segments, and "
+     "fitting the person's collision body.",
+     ["human_model.model_utils", "human_model.collision_body", "human_model.surface_table"]),
     ("ergonomics.md", "Ergonomics",
      "The posture REBA score, frame by frame and over a trial.",
      ["ergonomics.reba"]),

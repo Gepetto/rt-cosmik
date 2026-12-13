@@ -50,7 +50,7 @@ detailed in [outputs.md](outputs.md).
 Useful flags:
 
 ```bash
---cameras 0 2          # use a subset; the first is the reference camera
+--cameras 0 2          # use a subset; the first with a world pose is the reference
                        # a single camera works too (NLF's monocular 3D is used)
 --out DIR              # write somewhere other than output/<participant>/<task>
 --no-save              # visualise only
@@ -141,6 +141,7 @@ numbers for a spreadsheet):
 | `marker_error.png`                | 3D error per marker, plus the mean over all markers |
 | `joint_angle_trajectories.png`    | every joint angle over time, each panel captioned with its own RMSE |
 | `marker_error_distribution.png`   | spread of marker error per modality |
+| `freeflyer_error.png`             | the pelvis: position error per axis, with their mean, and orientation error |
 
 The bar charts carry a bold `MEAN (all …)` row at the top, so a modality can be
 judged as a whole before reading the per-item breakdown.

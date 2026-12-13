@@ -7,7 +7,12 @@
 #      A .pth in a real site directory is used rather than `pip install -e`,
 #      because the system setuptools (59.6) predates PEP 660, and upgrading it
 #      risks breaking colcon on ROS 2 Humble.
-#   2. acados built and discoverable, for settings.mhe_backend = "acados".
+#   2. acados built and discoverable, for settings.mhe_backend = "acados", at
+#      the revisions the Docker image builds (docker/Dockerfile), so a native
+#      install generates the same solver.
+#
+# Both write outside the checkout (the system site-packages, /etc/profile.d):
+# run it as root.
 #
 # Usage:
 #   scripts/bash/setup_env.sh            # path wiring only
@@ -29,19 +34,32 @@ print(f'[ok] rtcosmik imports, project root = {settings.cosmik_path}')" 2>/dev/n
   || { echo '[!!] rtcosmik still not importable'; exit 1; }
 
 # --- 2. acados --------------------------------------------------------------
+# A revision the Docker image pins: the value of `ARG <name>=` in its Dockerfile.
+pinned() {
+  local value
+  value="$(sed -n "s/^ARG $1=//p" "$REPO_ROOT/docker/Dockerfile")"
+  [[ -n "$value" ]] || { echo "[!!] no ARG $1 in docker/Dockerfile" >&2; return 1; }
+  echo "$value"
+}
+
 if [[ "$BUILD_ACADOS" == "1" && ! -f "$ACADOS_DIR/lib/libacados.so" ]]; then
-  echo "[..] building acados into $ACADOS_DIR"
+  ACADOS_REV="$(pinned ACADOS_REV)"
+  BLASFEO_REV="$(pinned ACADOS_BLASFEO_REV)"
+  HPIPM_REV="$(pinned ACADOS_HPIPM_REV)"
+  TERA_VER="$(pinned TERA_VERSION)"
+  echo "[..] building acados ${ACADOS_REV:0:7} into $ACADOS_DIR"
   mkdir -p "$ACADOS_DIR"
   # GitHub archives omit submodules, and anonymous git clone is not always
-  # available, so the two submodules acados actually needs for its default
-  # HPIPM backend are fetched as tarballs.
+  # available, so the two submodules acados needs for its default HPIPM
+  # backend are fetched as tarballs, at the revisions that acados commit
+  # records.
   if [[ ! -d "$ACADOS_DIR/acados" ]]; then
-    curl -sSL https://github.com/acados/acados/archive/refs/heads/main.tar.gz \
+    curl -fsSL "https://github.com/acados/acados/archive/${ACADOS_REV}.tar.gz" \
       | tar xz -C "$ACADOS_DIR" --strip-components=1
-    for repo in giaf/blasfeo giaf/hpipm; do
-      name="$(basename "$repo")"
+    for name_rev in "blasfeo:$BLASFEO_REV" "hpipm:$HPIPM_REV"; do
+      name="${name_rev%%:*}"
       mkdir -p "$ACADOS_DIR/external/$name"
-      curl -sSL "https://github.com/$repo/archive/refs/heads/master.tar.gz" \
+      curl -fsSL "https://github.com/giaf/$name/archive/${name_rev#*:}.tar.gz" \
         | tar xz -C "$ACADOS_DIR/external/$name" --strip-components=1
     done
   fi
@@ -56,10 +74,8 @@ if [[ "$BUILD_ACADOS" == "1" && ! -f "$ACADOS_DIR/lib/libacados.so" ]]; then
   pip install -e "$ACADOS_DIR/interfaces/acados_template" --no-deps -q
 
   # t_renderer renders acados' code-generation templates.
-  TERA_VER="$(curl -sSL https://api.github.com/repos/acados/tera_renderer/releases \
-              | grep -oE '"tag_name": *"v[0-9.]+"' | head -1 | grep -oE '[0-9.]+')"
   mkdir -p "$ACADOS_DIR/bin"
-  curl -sSL -o "$ACADOS_DIR/bin/t_renderer" \
+  curl -fsSL -o "$ACADOS_DIR/bin/t_renderer" \
     "https://github.com/acados/tera_renderer/releases/download/v${TERA_VER}/t_renderer-v${TERA_VER}-linux-amd64"
   chmod +x "$ACADOS_DIR/bin/t_renderer"
   echo "[ok] acados built, t_renderer v$TERA_VER"

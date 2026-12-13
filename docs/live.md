@@ -2,8 +2,8 @@
 
 Running RT-COSMIK on cameras: which cameras it opens, how it records, how to
 test the live path without a rig, and how to read its timings. Calibrate the
-cameras first (see the [README](own-cameras.md) and
-[data-format.md](data-format.md)).
+cameras first (see [Your own cameras](own-cameras.md) and
+[Data format and camera conventions](data-format.md)).
 
 ```bash
 python3 scripts/python/core/run_pipeline.py --online --cameras 0 2 4 6
@@ -17,8 +17,7 @@ to be on `PATH`.
 Each camera's stream is read as fast as it comes, and only its newest frame is
 kept, so no frame waits in a queue. Measured on two webcams at 40 fps: 31–45 ms
 from capture to the pipeline, and the frames processed together were captured
-12–15 ms apart. Before, the camera that started first ran 164 ms behind the
-other for the whole session.
+12–15 ms apart.
 
 Camera calibration comes from `settings.cam_calib_path`, or `--cam-params`.
 
@@ -49,7 +48,7 @@ Set in `settings.py`:
 
 | | |
 |---|---|
-| `SAVE_CSV` | markers and joint angles, with a frame counter per camera, each frame's [status](outputs.md#frame-status) and each camera's capture time |
+| `SAVE_CSV` | markers, joint angles and the posture REBA, with a frame counter per camera, each frame's [status](outputs.md#frame-status) and each camera's capture time |
 | `SAVE_VID` | one `camera_<id>.mkv` per camera |
 | `record_on_start` | begin recording immediately, for headless or scripted runs |
 | `SAVE_DIR` | where they go (`output/<no_trial>`) |
@@ -100,9 +99,10 @@ does, unless two of the remaining cameras face each other (see
 ## When the person changes
 
 The model is scaled to the person it was calibrated on, at the start of the
-session. Someone else is tracked with the wrong segment lengths: on COMFI
-subjects scored against motion capture, a model calibrated on someone of another
-build cost 9–15° of joint-angle error, against 3–6° with their own calibration.
+session. Someone else is tracked with the wrong segment lengths: on walking
+trials of three COMFI subjects scored against motion capture, a model calibrated
+on someone of another build cost 9–15° of joint-angle error (median over a
+trial), against 3–6° with their own calibration.
 
 Press **`c`** while the new person stands still and in full view of the
 cameras: the model is calibrated again on the next frame they are tracked in.
@@ -191,7 +191,7 @@ first as a device is: a replay that falls behind resumes where it stopped.
 The pipeline prints a line every couple of seconds while it runs:
 
 ```
-[TIME]  37.2 turns/s | loop  26.9 ms (pose 18.9, ik  5.1) | kept  93% of camera frames
+[TIME]  37.2 turns/s | loop  26.9 ms (pose 18.9, ik  5.1) | kept  93% of camera frames | 75 turns in 2.0s
 ```
 
 and a per-stage summary on exit. `wait` is time blocked waiting for every camera

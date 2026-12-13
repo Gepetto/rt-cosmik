@@ -23,7 +23,8 @@ ros2 launch rtcosmik_ros start.launch.py
 `--base-paths` points colcon at `ros2/` alone: over the whole checkout it would
 stop at RT-COSMIK's own `setup.py` and never find this package.
 
-RT-COSMIK must be importable (`pip install -e .` in the rt-cosmik checkout), its
+RT-COSMIK must be importable by ROS's Python (`scripts/bash/setup_env.sh`, as
+root, in the rt-cosmik checkout: ROS's setuptools is too old for `pip install -e .`), its
 models fetched (`scripts/bash/fetch_models.sh`), and — for `ik_type = "mhe"` —
 its OCP generated (`scripts/python/core/run_ocp_codegen.py`). `ffmpeg` must be on
 `PATH`: cameras are opened through it, not OpenCV.
@@ -44,7 +45,7 @@ solver construction.
 | `use_rviz` | `true` | start RViz alongside the bridge |
 | `cam_calib_path` | *(settings)* | camera calibration directory, COMFI layout |
 | `replay_dir` | *(none)* | replay recordings instead of opening cameras |
-| `robot_description_topic` | | topic for the scaled URDF |
+| `robot_description_topic` | `/rtcosmik/robot_description` | topic for the scaled URDF |
 
 Everything else is configuration and lives in RT-COSMIK's `settings.py` --
 cameras, backend, solver profile, recording. Only paths are arguments here.
@@ -152,7 +153,8 @@ The node logs `Replay of every frame finished` at the end of the recordings.
 
 Driven by RT-COSMIK's `settings.py`, not by launch arguments:
 
-- `SAVE_CSV` -- markers and joint angles, with a frame counter per camera
+- `SAVE_CSV` -- markers, joint angles and the posture REBA, with a frame
+  counter per camera
 - `SAVE_VID` -- one `camera_<id>.mkv` per camera, a stream copy of the camera's
   own MJPEG, so no decode and no re-encode
 - `record_on_start` -- begin immediately; otherwise recording starts off

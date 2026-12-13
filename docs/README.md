@@ -35,7 +35,7 @@ collaboration, where the robot needs to know where the operator's body is.
 - [rt-cosmik](https://github.com/Gepetto/rt-cosmik): the code, and the place for
   questions and bug reports, through GitHub issues.
 - [COMFI](https://doi.org/10.5281/zenodo.17223909): the multimodal industrial
-  dataset RT-COSMIK was validated on.
+  dataset RT-COSMIK is evaluated on.
 
 To cite RT-COSMIK, see the
 [README](https://github.com/Gepetto/rt-cosmik#citing-rt-cosmik).

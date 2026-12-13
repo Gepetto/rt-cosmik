@@ -32,6 +32,7 @@ from rtcosmik.config_loader import settings
 from rtcosmik.pipeline.solver import HumanSolver
 
 markers = pd.read_csv("output/2112/RobotWelding/4cam_mhe_acados/markers.csv")
+markers = markers[markers["status"] != "lost"]    # lost frames hold no landmarks
 names = list(settings.marker_names)
 
 solver = HumanSolver(settings, height=1.77, weight=62.0, gender="f")
@@ -47,7 +48,11 @@ angles.to_csv("joint_angles_from_markers.csv", index=False)
 
 On the [sample trial](../getting-started.md), this reproduces the pipeline's
 own `joint_angles.csv` to numerical precision: the landmarks RT-COSMIK saves
-are the ones its solver was given.
+are the ones its solver was given. On a recording with lost frames, what the
+pipeline does after the gap (it restarts the filter, and the inverse kinematics
+when the person moved; see
+[Recovery after a gap](../inverse-kinematics.md#recovery-after-a-gap)) is not
+reproduced here.
 
 Settings such as `ik_type`, `mhe_profile` or `N` apply here as everywhere, so
 the same markers can be solved with another configuration and compared, for

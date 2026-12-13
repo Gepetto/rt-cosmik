@@ -123,7 +123,7 @@ def resolve_detector_engine(base_path, num_cameras, imgsz=None):
     model = Path(base_path).stem
     raise FileNotFoundError(
         f"No '{model}' detector engine for {num_cameras} camera(s) ({hint}).\n"
-        f"Build one with: YOLO_MODELS={model} BATCHES={num_cameras} "
+        f"Build one with: YOLO_EXPORT_MODELS={model} BATCHES={num_cameras} "
         f"bash scripts/bash/fetch_models.sh\n"
         f"(the detector is chosen by settings.yolo_model)"
     )

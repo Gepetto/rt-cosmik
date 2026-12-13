@@ -11,8 +11,8 @@ the reference for a native install.
 - An NVIDIA GPU and its driver. The image uses CUDA 12.1.
 - For Docker: [Docker Engine](https://docs.docker.com/engine/install/) and, for
   GPU runs, the [NVIDIA Container Toolkit](https://docs.nvidia.com/datacenter/cloud-native/container-toolkit/latest/install-guide.html).
-- For live capture: USB webcams that stream MJPEG (see the
-  [README](own-cameras.md)).
+- For live capture: USB webcams that stream MJPEG (see
+  [Your own cameras](own-cameras.md)).
 
 ## Docker
 
@@ -114,7 +114,7 @@ utility updates reuse their large layers. NumPy is installed before compilation
 because its ABI matters to the bindings. The CUDA runtime base omits the CUDA
 compiler, profiler and development
 archives; C/C++ compilers and acados headers remain available for solver generation.
-ONNX Runtime and torchaudio are retained for development.
+ONNX Runtime runs InstantHMR; torchaudio is retained for development.
 
 Source downloads use Docker
 `ADD`, with release tarballs or pinned commit archives and the required
@@ -148,8 +148,9 @@ Without Docker, follow [`docker/Dockerfile`](https://github.com/Gepetto/rt-cosmi
    `rerun-sdk` (the viewer), `pandas`, `quadprog`, `pynput`, `onnx` and `tensorrt`.
 3. **Pinocchio with CasADi support** (`-DBUILD_WITH_CASADI_SUPPORT=ON`), and
    **example-robot-data**, which provides the human model.
-4. **acados**, for the default solver backend. `scripts/bash/setup_env.sh --acados`
-   builds it next to the repository and exports `ACADOS_SOURCE_DIR`. Install its
+4. **acados**, for the default solver backend. `scripts/bash/setup_env.sh --acados`,
+   run as root, builds it next to the repository, at the revisions the Docker
+   image builds, and exports `ACADOS_SOURCE_DIR` (from `/etc/profile.d`). Install its
    Python interface with `--no-deps`: otherwise pip installs a CasADi wheel over
    the one Pinocchio was built with, and `pinocchio.casadi` breaks.
 5. **ffmpeg** and **v4l-utils** (`sudo apt install ffmpeg v4l-utils`), which open
@@ -160,9 +161,10 @@ Without Docker, follow [`docker/Dockerfile`](https://github.com/Gepetto/rt-cosmi
    importable and installs what pip can install safely: points 1 and 2 without
    `onnx` and `tensorrt`, with `scipy`, `PyYAML` and `matplotlib`. Install
    PyTorch first, otherwise pip takes its default build. Points 3 and 4 and
-   TensorRT stay manual. Or `scripts/bash/setup_env.sh`, which installs nothing
-   and makes `rtcosmik` importable for every interpreter, including ROS 2's,
-   where the system setuptools is too old for editable installs.
+   TensorRT stay manual. Or `scripts/bash/setup_env.sh`, which installs no
+   package: it writes a `.pth` into the system site-packages (needs root), which
+   makes `rtcosmik` importable for every interpreter, including ROS 2's, where
+   the system setuptools is too old for editable installs.
 
 ## Models
 
@@ -239,7 +241,7 @@ Only needed for the default moving-horizon inverse kinematics. It generates the
 solver of every preset (their horizons differ), so switching presets needs
 nothing more. One generated solver serves every person; regenerate it after
 changing what it is built from.
-See [inverse-kinematics.md](inverse-kinematics.md).
+See [Inverse kinematics](inverse-kinematics.md).
 
 ## Checking the installation
 
@@ -278,9 +280,9 @@ Then run the [sample trial](getting-started.md).
 
 | Message or symptom | What to do |
 |---|---|
-| `No '<model>' detector engine for <N> camera(s)` | Build it, as the message says: `YOLO_MODELS=<model> BATCHES=<N> bash scripts/bash/fetch_models.sh`. |
+| `No '<model>' detector engine for <N> camera(s)` | Build it, as the message says: `YOLO_EXPORT_MODELS=<model> BATCHES=<N> bash scripts/bash/fetch_models.sh`. |
 | `The generated acados OCP in ... does not match the current configuration` | A setting the solver is built from changed (it lists which). Regenerate with `run_ocp_codegen.py`. |
-| `Camera(s) [...] requested but not attached` | Check the cables and `v4l2-ctl --list-devices`, or request the cameras you have with `--cameras`. See [live.md](live.md#which-cameras-are-used). |
+| `Camera(s) [...] requested but not attached` | Check the cables and `v4l2-ctl --list-devices`, or request the cameras you have with `--cameras`. See [Live capture](live.md#which-cameras-are-used). |
 | The viewer page does not load | Use the URL the run prints: its ports move up from 9090 and 9876 when taken. From another computer, forward both over SSH: the viewer is served on this computer only. |
 | OpenCV windows do not open from Docker | On the host, `echo $DISPLAY` must be set, and `xhost +si:localuser:root` lets the container draw. |
 | `ImportError` on `pinocchio.casadi` | Pinocchio was built without CasADi support, or a pip CasADi wheel shadows the one it was built with. |

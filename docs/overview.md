@@ -42,7 +42,7 @@ they correspond to are the setting `nlf_indices`.
 ### 2. Fusion of the views
 
 The landmarks of every view are brought into the frame of the reference camera,
-the first of `cameras`, and averaged, each view weighted by the inverse of its
+the first of `cameras` with a world pose, and averaged, each view weighted by the inverse of its
 variance:
 
 $$
@@ -103,10 +103,11 @@ generated once for everybody; a new person only changes its parameters. See
 across processes. One process per camera reads it through ffmpeg into shared
 memory, keeping only its newest frame, and records its stream as is when
 recording is on. A single pipeline
-process runs the detector and NLF on the GPU and the inverse kinematics on the
-CPU. It always takes the latest image of every camera: when processing falls
-behind, frames are skipped rather than queued, so the delay does not grow. A 3D
-viewer runs in the browser. See [Live capture](live.md).
+process runs the detector and the pose estimator on the GPU and the inverse
+kinematics on the CPU. It always takes the latest image of every camera: when
+processing falls behind, frames are skipped rather than queued, so the delay
+does not grow. `run_pipeline.py` serves a 3D viewer in the browser; the ROS 2
+node shows RViz. See [Live capture](live.md).
 
 **Offline** (`run_pipeline.py --dataset ...`), the same stages run one after
 the other over recorded videos, every frame is processed, and results are
@@ -129,11 +130,14 @@ written per trial, ready to be compared with motion capture. See
 
 | Stage | Module | Main entry points |
 |---|---|---|
-| Cameras and calibration | [`rtcosmik.camera`](https://gepetto.github.io/rt-cosmik/api/camera.html) | `select_live_cameras`, `load_camera_parameters`, `Camera` |
+| Cameras | [`rtcosmik.camera`](https://gepetto.github.io/rt-cosmik/api/camera.html) | `select_live_cameras`, `Camera` |
+| Calibration | [`rtcosmik.calibration`](https://gepetto.github.io/rt-cosmik/api/calibration.html) | `Calibration.load` |
 | Landmarks in each view | [`rtcosmik.front_end`](https://gepetto.github.io/rt-cosmik/api/front_end.html) | `EstimatorFrontEnd`, `PoseEstimator`, `NLFEstimator`; `Views`, `extract_views`, `PrecomputedFrontEnd` |
 | Fusion | [`rtcosmik.fusion`](https://gepetto.github.io/rt-cosmik/api/fusion.html) | `Fusion`, `triangulate_points` |
 | Filtering | [`rtcosmik.filtering`](https://gepetto.github.io/rt-cosmik/api/filtering.html) | `MarkerFilter` |
 | Model and inverse kinematics | [`rtcosmik.pipeline.solver`](https://gepetto.github.io/rt-cosmik/api/pipeline.html), [`rtcosmik.ik`](https://gepetto.github.io/rt-cosmik/api/ik.html), [`rtcosmik.human_model`](https://gepetto.github.io/rt-cosmik/api/human_model.html) | `HumanSolver` |
+| One frame, from the views to the joint angles | [`rtcosmik.pipeline.frame_pipeline`](https://gepetto.github.io/rt-cosmik/api/pipeline.html) | `FramePipeline` |
+| Ergonomics | [`rtcosmik.ergonomics`](https://gepetto.github.io/rt-cosmik/api/ergonomics.html) | `PostureReba` |
 | Live pipeline | [`rtcosmik.pipeline.pipeline`](https://gepetto.github.io/rt-cosmik/api/pipeline.html) | `PipelineProcess` |
 | Recording | [`rtcosmik.saver`](https://gepetto.github.io/rt-cosmik/api/saver.html) | `Recorder` |
-| Viewer | [`rtcosmik.viewer`](https://gepetto.github.io/rt-cosmik/api/viewer.html) | `Viewer`, `ComfiScene` |
+| Viewer | [`rtcosmik.viewer`](https://gepetto.github.io/rt-cosmik/api/viewer.html) | `start_viewer`, `RunView`, `ComfiScene` |

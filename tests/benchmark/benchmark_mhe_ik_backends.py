@@ -4,7 +4,7 @@ The *same* sliding-window MHE IK problem is solved with both backends and we
 report, for each, marker-tracking RMSE and per-frame solve time, plus the
 agreement between the two solutions (the equivalence check):
 
-  * ``fatrop`` -> rtcosmik.ik.ik.RT_SWIKA_FATROP         (validated reference)
+  * ``fatrop`` -> rtcosmik.ik.ik.RT_SWIKA_FATROP         (the reference)
   * ``acados`` -> rtcosmik.ik.ik.RT_SWIKA_ACADOS  (new backend)
 
 The human model is built exactly like the live pipeline (HumanLoader -> scale ->

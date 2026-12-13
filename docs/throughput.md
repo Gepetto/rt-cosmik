@@ -13,7 +13,8 @@ the cameras.
 ## Measured
 
 Four 1280 x 720 views at 40 fps (the sample, replayed live), an NVIDIA RTX
-4500 Ada with 32 CPU cores, nothing else running; medians.
+4500 Ada and an Intel i9-14900K (24 cores, 32 threads), nothing else running;
+medians.
 
 | NLF (`nlf_backend`) | Detection (`detection_mode`) | Detector runs (`detection_trigger`) | Turns/s | Camera frames processed | Pose ms (detector, NLF) |
 |---|---|---|---|---|---|
@@ -60,7 +61,9 @@ of `settings.py` still wins over the preset.
 
 Turns/s: the sample replayed live as above, both measured the same day. Joint
 angles and markers: mean error against COMFI's motion capture over 36 trials (6
-participants, 6 tasks). With `"budget"`, no trial's joint angles were worse by
+participants, 6 tasks), both presets run the same day too; the release's own
+figures, from a later run of the defaults, are on the [Accuracy](accuracy.md)
+page. With `"budget"`, no trial's joint angles were worse by
 more than 0.22 deg. Its inverse kinematics fits 2 frames at a time instead of
 10: 0.8 ms per frame instead of 6, with 15 to 25 % more jitter from one frame
 to the next in the joint angles (6 trials). `scripts/python/core/run_ocp_codegen.py`

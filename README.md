@@ -15,7 +15,7 @@
   <img src="https://img.shields.io/badge/python-3.10-D53920" alt="Python 3.10">
   <img src="https://img.shields.io/badge/ROS%202-Humble-D53920" alt="ROS 2 Humble">
   <img src="https://img.shields.io/badge/runs%20on-Linux%20%2B%20NVIDIA%20GPU-D53920" alt="Runs on Linux with an NVIDIA GPU">
-  <a href="https://doi.org/10.5281/zenodo.17223909"><img src="https://img.shields.io/badge/validated%20on-COMFI-D53920" alt="Validated on the COMFI dataset"></a>
+  <a href="https://doi.org/10.5281/zenodo.17223909"><img src="https://img.shields.io/badge/evaluated%20on-COMFI-D53920" alt="Evaluated on the COMFI dataset"></a>
 </p>
 
 <p align="center">
@@ -115,9 +115,10 @@ scripts/bash/fetch_models.sh
 python3 scripts/python/core/run_ocp_codegen.py --backend acados --profile realtime
 ```
 
-The first downloads the network weights and builds a TensorRT engine of the
-detector for each camera count. The second generates and compiles the solver,
-in about a minute.
+The first downloads the network weights and builds the TensorRT engines for
+this GPU: the detector's, for each camera count and for tiled detection, and
+NLF's. The second generates and compiles the solver, one per preset, in about
+two minutes.
 
 **3. Run the sample.**
 
@@ -146,7 +147,7 @@ python3 scripts/python/eval/compare_to_mocap.py \
     --plots output/2112/eval
 ```
 
-It prints the error of every joint angle and marker (about 9° and 45 mm on
+It prints the error of every joint angle and marker (about 9° and 43 mm on
 average on this trial) and draws them in `output/2112/eval/`.
 
 ## What you get
@@ -155,20 +156,14 @@ average on this trial) and draws them in `output/2112/eval/`.
 |---|---|
 | `joint_angles.csv` | One row per frame: pelvis position (m) and orientation (quaternion), then the 36 joint angles (rad), with names such as `Right_Knee_Flexion_Extension[rad]` |
 | `markers.csv` | The fused 3D landmarks (m), in the world frame |
-| `run_info.json` | The configuration of the run and the person's calibrated model |
+| `reba.csv` | One row per frame: the posture REBA score and its parts |
+| `run_info.json` | Offline runs only: the configuration of the run and the person's calibrated model |
 | `camera_<id>.mkv` | Live runs only: each camera's video, recorded as the camera streamed it |
 
 The joint names, their order and the model are described in
 [docs/outputs.md](docs/outputs.md).
 
 ## Use your own cameras
-
-<!--
-  Setup video. A README plays only videos uploaded through GitHub's web editor:
-  edit this file on github.com, delete this comment, drag
-  docs/assets/how_to_setup.mp4 onto the editor at this spot, and keep the
-  https://github.com/user-attachments/assets/... line GitHub inserts.
--->
 
 **What you need**
 
@@ -236,7 +231,7 @@ to process. The settings you are most likely to change:
 | Setting | Default | What it does |
 |---|---|---|
 | `preset` | `"standard"` | `"budget"` for a GPU or CPU that cannot keep up: twice the throughput, the same joint angles ([Throughput](docs/throughput.md#presets)). |
-| `cameras` | `(0, 2, 4, 6)` | The calibrated cameras to use. The first one is the reference. |
+| `cameras` | `(0, 2, 4, 6)` | The calibrated cameras to use, by calibration id. The first with a world pose is the reference. |
 | `human_height`, `human_weight`, `human_gender` | `1.80`, `70.0`, `'m'` | The person, for live runs. Offline runs read it from the dataset. |
 | `no_trial` | `"test"` | Name of the live recording: `output/<no_trial>/`. |
 | `SAVE_VID`, `SAVE_CSV`, `record_on_start` | `True`, `True`, `True` | What a live run records, and whether it starts at once. |
@@ -251,9 +246,20 @@ time step `fs`, the horizon `N`, the estimated landmarks): `run_ocp_codegen.py
 
 ## Accuracy
 
-RT-COSMIK was evaluated on [COMFI](https://doi.org/10.5281/zenodo.17223909): 18
-participants, six demanding industrial tasks (two of them with a collaborative
-robot), against marker-based motion capture processed through the same model.
+RT-COSMIK is evaluated on [COMFI](https://doi.org/10.5281/zenodo.17223909), a
+dataset of industrial tasks recorded with cameras and marker-based motion
+capture at once. This release's defaults (the full model, four cameras), run on
+36 COMFI trials of 6 participants, are off motion capture by 10.7° over the
+joint angles, 26 mm at the pelvis and 56 mm over the markers, on average; their
+posture REBA is within 0.71 points of motion capture's, at the same risk level
+on 71 % of frames. Details in [docs/accuracy.md](docs/accuracy.md).
+
+### Published evaluation (paper, 29-DoF model)
+
+The paper evaluated an earlier configuration on 18 participants performing six
+demanding industrial tasks (two of them with a collaborative robot), against
+motion capture processed through the same model. These figures compare camera
+layouts and methods; they do not validate this release's defaults.
 
 <p align="center">
   <img src="docs/assets/tasks.jpg" width="100%" alt="The six tasks of the evaluation. Top: RT-COSMIK's estimate drawn over a camera image. Bottom: the same instant in 3D, with the motion capture reference in black, RT-COSMIK in green, and a 2D-keypoint baseline in yellow.">
@@ -275,15 +281,16 @@ Means across participants, whole body, on an RTX 4500 Ada GPU and an Intel
 i9-14900K. On the same data, a 2D-keypoint baseline (RTMPose with OpenCap's
 marker augmenter) reached 13.1° with four cameras. Errors are lowest on the
 trunk and legs (3 to 4° for lumbar and knee flexion) and highest on elbow
-pronation–supination and ankle inversion–eversion. The evaluation used a 7-frame
-horizon and a 5 Hz filter (the defaults are 10 frames and 10 Hz), with the
-thoracic and wrist joints frozen for the comparison; details are in the paper.
+pronation–supination and ankle inversion–eversion. The evaluation's model had
+the thoracic and wrist joints frozen (29 degrees of freedom), with a 7-frame
+horizon and a 5 Hz filter (the defaults are the full model, 10 frames and
+10 Hz); details are in the paper.
 
 ## Related repositories
 
 | Repository | What it is for |
 |---|---|
-| [COMFI](https://doi.org/10.5281/zenodo.17223909) | Multimodal industrial dataset used for validation: videos, motion capture, robot states, forces |
+| [COMFI](https://doi.org/10.5281/zenodo.17223909) | Multimodal industrial dataset used for the evaluation: videos, motion capture, robot states, forces |
 | [comfi-examples](https://github.com/Gepetto/comfi-examples) | Scripts to download and visualize COMFI |
 
 ## Documentation
@@ -292,14 +299,18 @@ The [RT-COSMIK book](https://gepetto.github.io/rt-cosmik/) gathers the guides,
 how-tos and the API reference generated from the code. Its pages can also be
 read here:
 
+- [Quick start](docs/getting-started.md): the sample trial, from the install to the comparison with motion capture
+- [Your own cameras](docs/own-cameras.md): placing, calibrating and running a rig
 - [Installation](docs/installation.md): the Docker image, the VS Code dev container, a native install
 - [Overview](docs/overview.md): how the pipeline works, and where each stage lives in the code
 - [Configuration](docs/configuration.md): every setting of `settings.py`
+- [Throughput](docs/throughput.md): what each front-end setting and preset costs, and which to choose
 - [Outputs and the human model](docs/outputs.md): files, joint names, units and frames
 - [Data format and camera conventions](docs/data-format.md): running on your own recordings
 - [Recorded data and evaluation](docs/offline.md): batch processing and comparison with motion capture
 - [Live capture](docs/live.md): cameras, recording, replays and timings
 - [Inverse kinematics](docs/inverse-kinematics.md): solvers, profiles and code generation
+- [Accuracy](docs/accuracy.md): this release against motion capture, and the paper's evaluation
 - How-to: [use your own pose estimator](docs/howto/pose-estimator.md),
   [run the IK on your own markers](docs/howto/ik-from-markers.md),
   [publish to ROS 2](docs/howto/ros2.md)

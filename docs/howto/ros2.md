@@ -19,8 +19,9 @@ ros2 launch rtcosmik_ros start.launch.py
 ```
 
 `--base-paths` points colcon at `ros2/` alone: over the whole checkout it would
-stop at RT-COSMIK's own `setup.py` and never find the bridge. Outside Docker,
-build from any colcon workspace the same way, with the path of your checkout's
+stop at RT-COSMIK's own `setup.py` and never find the bridge. The build is
+local to the container: rebuild it in each new container. Outside Docker, build
+from any colcon workspace the same way, with the path of your checkout's
 `ros2/`.
 
 The node opens the cameras of `settings.cameras`, as `run_pipeline.py --online`
@@ -62,7 +63,7 @@ message holds one `DiagnosticStatus`, named `rtcosmik: person tracking`:
 A person lost is a `lost` status. A pipeline that stalled, stopped or crashed
 publishes no status at all: while tracking, one arrives every 17-40 ms (on the
 sample, 24 ms median, 39 ms at the 99th percentile), and the frame the model is
-calibrated on takes about 1 s. So no status for more than about 2 s means the
+calibrated on takes 1.3 to 1.6 s. So no status for more than about 2 s means the
 pipeline is not running; diagnostics tools call that STALE.
 
 ## Cameras and a change of person
@@ -122,7 +123,7 @@ participants (51 to 95 kg) lifting:
 `scripts/python/eval/derive_surface_table.py`. On nine COMFI trials of those
 six, each fitted with the table of the other five, the capsules lie 19 mm (RMS)
 from the person's surface points over the rest of the trial, against 26 mm for
-the 16 fixed capsules the bridge published before; on the sample replay the
+the 16 fixed capsules of earlier versions; on the sample replay the
 landmarks lie within 2 cm of the fitted surface (median). The surface costs the
 bridge 1.7 s more to start and 315 MiB of GPU memory (NLF's TorchScript
 model), and each of the 20 frames that sample it about 10 to 60 ms. The
@@ -149,7 +150,7 @@ What the bridge publishes is pinned in
 launch arguments, the frame IDs and TF frames, the joint names and their order,
 the landmark markers and the collision capsules' order. A test replays the sample
 through the bridge and compares; it needs ROS 2 sourced, the GPU, the models and
-the sample, and takes about a minute:
+the sample. The bridge's tests, that one included, take about five minutes:
 
 ```bash
 RTCOSMIK_ROS_TESTS=1 python3 -m pytest ros2/rtcosmik_ros/test

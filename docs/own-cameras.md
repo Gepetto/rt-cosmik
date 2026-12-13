@@ -18,17 +18,23 @@ and two operators tracked live next to a robot.
 - **For calibration**, a printed checkerboard, and a wand (an ArUco marker on a
   stick) to set the world frame.
 
+## 0. Install
+
+Steps 1 and 2 of the [Quick start](getting-started.md): the container, the
+models and the solver.
+
 ## 1. Place the cameras
 
 Frame the whole working area in every view: `run_cameras.py` shows every
 attached camera's live image in the viewer, at the URL it prints (Ctrl-C
-stops). Then place the cameras for what you measure (see
-[Accuracy](accuracy.md)):
+stops):
 
 ```bash
 python3 scripts/python/core/run_cameras.py
 ```
 
+Then place the cameras for what you measure (from the paper's evaluation; see
+[Accuracy](accuracy.md#deployment-guidelines)):
 
 - **Joint angles only**, for ergonomics: one camera is almost as accurate as
   four.

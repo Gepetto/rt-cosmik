@@ -8,8 +8,8 @@ edit the value:
 ```python
 class Settings(DefaultSettings):
     ...
-    # The cameras to use, by index (/dev/video<index>), in order; the first is
-    # the reference of the triangulated points. ...
+    # The cameras to use, by calibration id (camera_<id>: the /dev/video number
+    # each was calibrated as, found again by USB port), in order; ...
     cameras = (0, 2)
 ```
 
@@ -54,7 +54,7 @@ such as `cam_calib_path = "/data/rig/calibration"`.
 
 | Setting | Default | Meaning |
 |---|---|---|
-| `cameras` | `(0, 2, 4, 6)` | Calibrated cameras to use, in order; the first is the reference. `--cameras` overrides it. |
+| `cameras` | `(0, 2, 4, 6)` | Calibrated cameras to use, by calibration id, in order; the first with a world pose is the reference. `--cameras` overrides it. |
 | `fs` | `40` | Camera frame rate (Hz). The acados solver bakes its time step from it: regenerate it after a change. |
 | `width`, `height` | `1280`, `720` | Image size the cameras stream. |
 | `fourcc` | `"MJPG"` | Camera stream format: `"MJPG"`, or raw `"YUYV"`. |
@@ -88,10 +88,12 @@ Offline runs of a dataset read the person from the dataset's metadata instead
 | Setting | Default | Meaning |
 |---|---|---|
 | `no_trial` | `"test"` | Name of the live recording: results go to `output/<no_trial>/`. |
-| `SAVE_CSV` | `True` | Live runs save the landmarks and the joint angles. |
+| `SAVE_CSV` | `True` | Live runs save the landmarks, the joint angles and the posture REBA. |
 | `SAVE_VID` | `True` | Live runs save each camera's video, as the camera streamed it. |
 | `record_on_start` | `True` | Start recording with the run; otherwise `s` starts and `q` stops it. |
 | `record_hotkeys` | `False` | Also listen to `s` and `q` through the desktop keyboard (needs a display); the terminal keys work regardless. |
+| `output_dir` | *computed*: `output` | Where every run's results go. |
+| `SAVE_DIR` | *computed*: `output_dir/<no_trial>` | The live recording's folder. |
 
 ## Pose estimation
 

@@ -36,9 +36,11 @@ class Settings(DefaultSettings):
     # human_gender = "m"                # "m" or "f"
 
     ### CAMERAS ################################################################
-    # The cameras to use, by index (/dev/video<index>), in order; the first is
-    # the reference of the triangulated points. Each must be calibrated, and the
-    # detector engines built for this many cameras (fetch_models.sh).
+    # The cameras to use, by calibration id (camera_<id>: the /dev/video number
+    # each was calibrated as, found again by USB port), in order; the first with
+    # a world pose is the reference of the triangulated points. Each must be
+    # calibrated, and the detector engines built for this many cameras
+    # (fetch_models.sh).
     # --cameras overrides it.
     # cameras = (0, 2, 4, 6)
     # The frame rate. The moving-horizon solver is generated for it: run
@@ -52,8 +54,9 @@ class Settings(DefaultSettings):
     # cam_calib_path = None             # None: <checkout>/config/cam_params
 
     ### RECORDING ##############################################################
-    # What live runs save: each camera's video, and the landmarks and joint
-    # angles (offline runs always save their CSV files, unless --no-save).
+    # What live runs save: each camera's video, and the CSV files of the
+    # landmarks, the joint angles and the posture REBA (offline runs always save
+    # their CSV files, unless --no-save).
     # SAVE_VID = True
     # SAVE_CSV = True
     # Live runs record from the start; with record_on_start = False, "s" starts
@@ -68,7 +71,8 @@ class Settings(DefaultSettings):
     ### VIEWER #################################################################
     # Offline replays of a dataset trial draw the room around the body: floor,
     # cameras, and for COMFI's robot tasks the table and the robot. Whatever the
-    # dataset does not provide is left out; live runs show the body alone.
+    # dataset does not provide is left out; live runs show the cameras and the
+    # body, without the room.
     # viewer_scene = True
 
     ### CALIBRATION ############################################################
@@ -131,16 +135,17 @@ class Settings(DefaultSettings):
     ### INVERSE KINEMATICS #####################################################
     # "mhe": moving horizon estimation; "sbs": a QP frame by frame.
     # ik_type = "mhe"                   # "mhe" or "sbs"
-    # The moving horizon's solver, "acados" or "fatrop" (the validated
-    # reference), and its profile: "realtime" bounds the cost of a frame,
+    # The moving horizon's solver, "acados" or "fatrop" (the reference acados
+    # is compared with), and its profile: "realtime" bounds the cost of a frame,
     # "accurate" converges fully. Each is generated apart, for N frames: run
     # run_ocp_codegen.py after changing any of the three.
     # mhe_backend = "acados"            # "acados" or "fatrop"
     # mhe_profile = "realtime"          # "realtime" or "accurate"
     # N = 10                            # frames the horizon fits at once
     # cost_weights = [1, 1e-3, 1e-5]    # landmarks, state, acceleration
-    # fatrop only: "c" loads the solver run_ocp_codegen.py compiled into
-    # <checkout>/ocp/fatrop/; "python" runs the CasADi function directly.
+    # fatrop only: "c" loads the solver run_ocp_codegen.py compiled under the
+    # solvers' folder (acados_export_dir), in fatrop/; "python" runs the CasADi
+    # function directly.
     # ik_code = "c"                     # "c" or "python"
     # Move a shoulder pinned on a joint limit to its other, equivalent angle
     # triple (docs/inverse-kinematics.md, "Shoulder branch").
@@ -151,8 +156,9 @@ class Settings(DefaultSettings):
     # (docs/inverse-kinematics.md, "Recovery after a gap").
     # restart_residual = 0.020          # m
     # restart_interval = 1.0            # s
-    # acados: where the generated code goes (None: <checkout>/ocp, or
-    # RTCOSMIK_OCP_DIR) and its installation (None: ACADOS_SOURCE_DIR).
+    # Where both backends' generated solvers go (None: <checkout>/ocp;
+    # RTCOSMIK_OCP_DIR wins over it), and acados' installation (None:
+    # ACADOS_SOURCE_DIR).
     # acados_export_dir = None
     # acados_source_dir = None
 

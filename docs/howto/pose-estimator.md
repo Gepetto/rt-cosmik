@@ -146,12 +146,12 @@ result = pipeline.process(frames)              # result.markers, result.q, resul
 `check_views(views, cameras, 43)` raises on output that breaks the contract
 above, such as millimetres instead of metres or a camera listed as valid
 without landmarks: worth calling in your estimator's tests. The live pipeline
-and the ROS 2 node run NLF.
+and the ROS 2 node run the estimator `pose_estimator` names (NLF or
+InstantHMR).
 
 ## A different set of landmarks
 
 The 43 landmarks are tied to the model: each is registered on a segment
 (`SGTS_MKS_MAPPING` in `rtcosmik.human_model.model_utils`), and the solver is
-generated for the landmarks it tracks (`keys_to_track_list`). An estimator with
-other landmarks needs both updated, `marker_names` to match, and the solver
-regenerated.
+generated for the estimated landmarks (`marker_names`). An estimator with other
+landmarks needs both updated, and the solver regenerated.
