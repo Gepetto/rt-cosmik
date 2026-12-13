@@ -9,6 +9,7 @@ import glob
 import importlib.util
 import os
 import sys
+import time
 
 import cv2
 import numpy as np
@@ -168,17 +169,27 @@ GROUND_POSITIONS = [(0.0, 0.0, 0.0), (0.4, 0.0, 0.0), (0.0, 0.2, 0.0)]
 ROBOT_POSITIONS = [(0.0, 0.2, 0.0), (0.0, -0.2, 0.0), (-0.4, 0.2, 0.0), (-0.4, -0.2, 0.0)]
 
 
-def wand_shots(positions):
-    """``{camera_id: [image]}``: the wand held tip down, its marker facing camera 0."""
+def world_point(position):
+    """A point given in world coordinates, in camera 0's frame."""
+    return WORLD_ORIGIN + WORLD_AXES @ np.asarray(position, dtype=float)
+
+
+def wand_views(tip):
+    """``{camera_id: image}``: the wand held tip down at ``tip`` (camera 0's frame), its marker facing camera 0."""
     right, down = np.array([-1.0, 0.0, 0.0]), np.array([0.0, -1.0, 0.0])
+    # The tip lies along the marker's up edge, which points to the floor.
+    centre = tip + np.asarray(TIP_OFFSET)[1] * down
+    return {camera_id: render_marker(axes.T @ (centre - centre_of_camera),
+                                     axes.T @ right, axes.T @ down)
+            for camera_id, (axes, centre_of_camera) in PLACEMENTS.items()}
+
+
+def wand_shots(positions):
+    """``{camera_id: [image]}``: the wand at each position."""
     shots = {camera_id: [] for camera_id in PLACEMENTS}
     for position in positions:
-        tip = WORLD_ORIGIN + WORLD_AXES @ np.asarray(position)
-        # The tip lies along the marker's up edge, which points to the floor.
-        centre = tip + np.asarray(TIP_OFFSET)[1] * down
-        for camera_id, (axes, centre_of_camera) in PLACEMENTS.items():
-            shots[camera_id].append(render_marker(axes.T @ (centre - centre_of_camera),
-                                                  axes.T @ right, axes.T @ down))
+        for camera_id, image in wand_views(world_point(position)).items():
+            shots[camera_id].append(image)
     return shots
 
 
@@ -192,10 +203,8 @@ def write_wand_shots(images_root, positions):
     return str(images_root)
 
 
-@pytest.fixture
-def calibrated(tmp_path):
-    """The rig's exact intrinsics and stereo pair, so that only the wand is measured."""
-    root = str(tmp_path / "cam_params")
+def exact_calibration(root):
+    """The rig's exact intrinsics and stereo pair in ``root``, so that only the wand is measured."""
     for camera_id in PLACEMENTS:
         files.save_intrinsics(K, np.zeros((1, 5)), 0.0, camera_id, root)
     axes, centre = PLACEMENTS[2]
@@ -203,6 +212,11 @@ def calibrated(tmp_path):
     files.save_stereo_pose(K, np.zeros((1, 5)), K, np.zeros((1, 5)), axes.T,
                            (-axes.T @ centre).reshape(3, 1), 0.0, 0, 2, root)
     return root
+
+
+@pytest.fixture
+def calibrated(tmp_path):
+    return exact_calibration(str(tmp_path / "cam_params"))
 
 
 def assert_camera_0_placed(root):
@@ -273,54 +287,17 @@ def test_one_camera_gets_a_world_pose(rig, calibrated, tmp_path):
 
 
 class FakeRig:
-    """Cameras that show the wand at its next position each time SPACE is pressed.
+    """Cameras showing their images in turn, one per read, ``frame_time`` apart on
+    the rig's clock; q once all are read.
 
     As in OpenCV, the keys reach the script only through a window it opened.
     """
 
-    def __init__(self, shots, keys):
-        self.shots, self.keys = shots, list(keys)
-        self.position = 0
+    def __init__(self, shots, frame_time=1 / 40):
+        self.shots, self.frame_time = shots, frame_time
+        self.reads = {}
         self.window = False
         self.unheard = 0
-
-    def device(self, index, api=None):
-        rig = self
-
-        class Device:
-            def set(self, *_):
-                return True
-
-            def read(self):
-                images = rig.shots[index]
-                return True, images[min(rig.position, len(images) - 1)].copy()
-
-            def release(self):
-                pass
-
-        return Device()
-
-    def imshow(self, name, image):
-        self.window = True
-
-    def wait_key(self, delay):
-        if not self.window:
-            self.unheard += 1
-            if self.unheard > 100:
-                raise RuntimeError("no window: the operator's keys never reach the script")
-            return -1
-        key = self.keys.pop(0)
-        if key == 32:  # the images just read are saved; the wand moves on
-            self.position += 1
-        return key
-
-
-class FakeVideo(FakeRig):
-    """Cameras showing their images in turn, one per read; q once all are read."""
-
-    def __init__(self, shots):
-        super().__init__(shots, keys=())
-        self.reads = {}
 
     def device(self, index, api=None):
         rig = self
@@ -341,11 +318,28 @@ class FakeVideo(FakeRig):
 
         return Device()
 
+    def monotonic(self):
+        return max(self.reads.values(), default=0) * self.frame_time
+
+    def imshow(self, name, image):
+        self.window = True
+
     def wait_key(self, delay):
         if not self.window:
-            return super().wait_key(delay)
+            self.unheard += 1
+            if self.unheard > 100:
+                raise RuntimeError("no window: the operator's keys never reach the script")
+            return -1
         ended = all(self.reads[index] >= len(self.shots[index]) for index in self.reads)
         return ord("q") if ended else -1
+
+    def patch(self, monkeypatch):
+        """Put the rig in place of OpenCV's cameras, window and keys, and of the clock."""
+        monkeypatch.setattr(cv2, "VideoCapture", self.device)
+        monkeypatch.setattr(cv2, "imshow", self.imshow)
+        monkeypatch.setattr(cv2, "waitKey", self.wait_key)
+        monkeypatch.setattr(cv2, "destroyAllWindows", lambda: None)
+        monkeypatch.setattr(time, "monotonic", self.monotonic)
 
 
 #: Frames the board is held at each pose, and moved between two poses.
@@ -357,24 +351,76 @@ def held(images):
     return [image for image in images for _ in range(HOLD_FRAMES)]
 
 
-def test_capture_saves_and_finishes_without_the_check_window(rig, calibrated, tmp_path,
-                                                            monkeypatch):
-    # --no-show leaves out the check window; capturing still needs its own.
-    fake = FakeRig(wand_shots(ROBOT_POSITIONS), keys=[32] * 4 + [ord("q")])
-    monkeypatch.setattr(cam_utils, "list_cameras", lambda: {0: "fake", 2: "fake"})
-    monkeypatch.setattr(cv2, "VideoCapture", fake.device)
-    monkeypatch.setattr(cv2, "imshow", fake.imshow)
-    monkeypatch.setattr(cv2, "waitKey", fake.wait_key)
-    monkeypatch.setattr(cv2, "destroyAllWindows", lambda: None)
-    images = str(tmp_path / "images")
+# --- the wand saved once held still (ticket 75b) -------------------------------
 
-    run_script("set_world_frame", "--cameras", "0", "2", "--robot",
-               "--cam-params", calibrated, "--images", images, live=True)
+#: The wand held at each position for WAND_HOLD_FRAMES frames, longer than the
+#: hold, and carried between positions in WAND_MOVE_FRAMES, lifted 0.3 m.
+WAND_FRAME_TIME, WAND_HOLD_FRAMES, WAND_MOVE_FRAMES = 0.25, 12, 4
 
+
+def moving_wand(positions):
+    """The wand held at each position in turn, lifted and carried between them.
+
+    Returns ``{camera_id: [image]}`` and ``{camera_id: [image at each position]}``.
+    """
+    points = [world_point(position) for position in positions]
+    up = WORLD_AXES[:, 2]
+    tips = []
+    for index, point in enumerate(points):
+        if index:
+            for step in range(1, WAND_MOVE_FRAMES + 1):
+                fraction = step / (WAND_MOVE_FRAMES + 1)
+                carried = points[index - 1] + fraction * (point - points[index - 1])
+                tips.append((carried + 0.3 * np.sin(np.pi * fraction) * up, False))
+        tips.append((point, True))
+    shots = {camera_id: [] for camera_id in PLACEMENTS}
+    still = {camera_id: [] for camera_id in PLACEMENTS}
+    for tip, held_there in tips:
+        for camera_id, image in wand_views(tip).items():
+            shots[camera_id] += [image] * (WAND_HOLD_FRAMES if held_there else 1)
+            if held_there:
+                still[camera_id].append(image)
+    return shots, still
+
+
+@pytest.fixture(scope="module")
+def pointed(rig, tmp_path_factory):
+    """set_world_frame.py live, the wand pointed at the robot positions in turn, no key pressed.
+
+    With --no-show, which leaves out the check window: capturing needs its own.
+    The images folder holds a previous capture's extra image.
+    """
+    shots, still = moving_wand(ROBOT_POSITIONS)
+    images = tmp_path_factory.mktemp("pointed")
+    previous = images / "images_world_cam_0" / "color"
+    previous.mkdir(parents=True)
+    cv2.imwrite(str(previous / "img_4.png"), np.full((HEIGHT, WIDTH, 3), 255, np.uint8))
+    root = exact_calibration(str(tmp_path_factory.mktemp("cam_params")))
+    fake = FakeRig(shots, frame_time=WAND_FRAME_TIME)
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(cam_utils, "list_cameras", lambda: {0: "fake", 2: "fake"})
+        fake.patch(patch)
+        run_script("set_world_frame", "--cameras", "0", "2", "--robot",
+                   "--cam-params", root, "--images", str(images), live=True)
+    return str(images), root, still, fake
+
+
+def test_the_wand_is_saved_at_each_position_once_held_still(pointed):
+    images, _, still, _ = pointed
     for camera_id in PLACEMENTS:
-        assert sorted(os.listdir(os.path.join(images, f"images_world_cam_{camera_id}", "color"))) \
-            == [f"img_{index}.png" for index in range(4)]
-    assert_camera_0_placed(calibrated)
+        folder = os.path.join(images, f"images_world_cam_{camera_id}", "color")
+        names = sorted(os.listdir(folder))
+        # One image per position, never the wand moving, and the previous
+        # capture's image gone.
+        assert names == [f"img_{index}.png" for index in range(len(ROBOT_POSITIONS))]
+        for name, image in zip(names, still[camera_id]):
+            assert np.array_equal(cv2.imread(os.path.join(folder, name)), image)
+
+
+def test_the_capture_ends_by_itself_after_the_last_position(pointed):
+    _, root, _, fake = pointed
+    assert fake.reads[0] < len(fake.shots[0])  # nobody pressed q: the frames were not all read
+    assert_camera_0_placed(root)
 
 
 # --- after recabling: the cameras found by their USB port (ticket 72) ----------
@@ -394,25 +440,22 @@ def recabled(monkeypatch, root, fake):
     monkeypatch.setattr(cam_utils, "list_cameras", lambda: {i: "fake" for i in RECABLED})
     monkeypatch.setattr(cam_utils, "camera_bus_info", RECABLED.get)
     monkeypatch.setattr(files, "camera_hardware_info", lambda index: {"bus_info": RECABLED[index]})
-    monkeypatch.setattr(cv2, "VideoCapture", fake.device)
-    monkeypatch.setattr(cv2, "imshow", fake.imshow)
-    monkeypatch.setattr(cv2, "waitKey", fake.wait_key)
-    monkeypatch.setattr(cv2, "destroyAllWindows", lambda: None)
+    fake.patch(monkeypatch)
 
 
 def test_the_world_frame_pairs_each_view_with_its_intrinsics_after_recabling(
         rig, calibrated, tmp_path, monkeypatch):
-    shots = wand_shots(ROBOT_POSITIONS)
+    shots, still = moving_wand(ROBOT_POSITIONS)
     other = [np.full_like(image, 255) for image in shots[2]]
     recabled(monkeypatch, calibrated,
-             FakeRig({0: shots[0], 2: other, 4: shots[2]}, keys=[32] * 4 + [ord("q")]))
+             FakeRig({0: shots[0], 2: other, 4: shots[2]}, frame_time=WAND_FRAME_TIME))
     images = str(tmp_path / "images")
 
     run_script("set_world_frame", "--cameras", "0", "2", "--robot",
                "--cam-params", calibrated, "--images", images, live=True)
 
     saved = cv2.imread(os.path.join(images, "images_world_cam_2", "color", "img_0.png"))
-    assert np.array_equal(saved, shots[2][0])          # /dev/video4's view, not /dev/video2's
+    assert np.array_equal(saved, still[2][0])          # /dev/video4's view, not /dev/video2's
     assert_camera_0_placed(calibrated)
 
 
@@ -423,8 +466,8 @@ def test_calibrating_again_takes_the_cameras_the_ids_name(rig, tmp_path, monkeyp
         key=lambda path: int(os.path.basename(path)[4:-4]))] for camera_id in PLACEMENTS}
     root = str(tmp_path / "cam_params")
     os.makedirs(root)
-    recabled(monkeypatch, root, FakeVideo({0: held(shots[0]), 4: held(shots[2]),
-                                         2: held([np.full_like(i, 255) for i in shots[2]])}))
+    recabled(monkeypatch, root, FakeRig({0: held(shots[0]), 4: held(shots[2]),
+                                       2: held([np.full_like(i, 255) for i in shots[2]])}))
     with open(os.path.join(root, "cameras.yaml"), "a") as handle:
         handle.write("- {id: 6, bus_info: port-d, label: far}\n")
 
@@ -476,13 +519,10 @@ def captured(rig, tmp_path_factory):
     previous.mkdir(parents=True)
     cv2.imwrite(str(previous / "img_99.png"), np.full((HEIGHT, WIDTH, 3), 255, np.uint8))
     root = str(tmp_path_factory.mktemp("cam_params"))
-    fake = FakeVideo(shots)
+    fake = FakeRig(shots)
     with pytest.MonkeyPatch.context() as patch:
         patch.setattr(cam_utils, "list_cameras", lambda: {0: "fake", 2: "fake"})
-        patch.setattr(cv2, "VideoCapture", fake.device)
-        patch.setattr(cv2, "imshow", fake.imshow)
-        patch.setattr(cv2, "waitKey", fake.wait_key)
-        patch.setattr(cv2, "destroyAllWindows", lambda: None)
+        fake.patch(patch)
         run_script("calibrate_cameras", "--cameras", "0", "2", "--cam-params", root,
                    "--images", str(images), live=True)
     return str(images), root, still

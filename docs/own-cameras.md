@@ -56,7 +56,11 @@ capture replaces the previous capture's images of its cameras. A single camera
 gets its intrinsics only.
 
 Then, in `set_world_frame.py`, point the wand at each position of the world
-frame, in order, pressing SPACE at each one (`q` finishes):
+frame in turn, and hold it still there for 2 seconds: a bar fills meanwhile,
+moving restarts it, and the position is saved with a green flash and a beep
+from the terminal. Then move to the next one, which the window names. The
+capture ends with the last position (`q` stops it before). The positions, in
+order:
 
 - on the floor: the origin, a point along x, and a point of the floor on the
   y side;

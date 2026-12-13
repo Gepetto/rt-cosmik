@@ -4,6 +4,9 @@
     default    a frame marked on the ground, 3 pointed positions
     --robot    the robot base, 4 pointed positions
 
+Hold the wand still at each position in turn: it is saved after a couple of
+seconds, and the capture ends with the last position.
+
 Only the first camera gets a world pose; the others are placed from it through
 the stereo pairs of calibrate_cameras.py.
 
@@ -19,6 +22,7 @@ if str(SRC_ROOT) not in sys.path:
 import argparse
 import glob
 import os
+import time
 
 import cv2
 import numpy as np
@@ -28,7 +32,7 @@ from rtcosmik.camera.cam_utils import (
     chain_relative_poses, intrinsics_path, load_cam_params, select_live_cameras)
 from rtcosmik.calibration.files import save_world_pose
 from rtcosmik.calibration.world_frame import (
-    fuse_world_anchor, ground_frame, invert_pose, robot_frame, wand_detector,
+    HOLD, WandHold, fuse_world_anchor, ground_frame, invert_pose, robot_frame, wand_detector,
     wand_pose_in_camera, wand_positions_in_camera)
 
 # With fewer cameras a disagreement cannot be blamed on one of them: the
@@ -37,11 +41,16 @@ MIN_CAMERAS_TO_FUSE = 3
 CHECK_AXIS_LENGTH = 0.1  # m, axes drawn on the check image
 DISAGREEMENT_WARN_DEG = 5.0
 
-# frame -> (construction, pointed positions, description)
+# frame -> (construction, what to point at in turn, description)
 FRAMES = {
-    "ground": (ground_frame, 3, "a frame marked on the ground"),
-    "robot": (robot_frame, 4, "the robot base"),
+    "ground": (ground_frame, ("the origin", "a point along x", "a point of the floor on the y side"),
+               "a frame marked on the ground"),
+    "robot": (robot_frame, ("a point beside the base, on its y side", "the point across the base",
+                            "a point behind the base, on its y side", "the point across from it"),
+              "the robot base"),
 }
+GREEN, WHITE = (0, 200, 0), (255, 255, 255)
+FLASH = 0.3  # s, a green frame around the views once a position is saved
 
 
 def images_glob(images_root, camera_id):
@@ -49,7 +58,7 @@ def images_glob(images_root, camera_id):
 
 
 def draw_wand_overlay(shown, corners, camera_matrix, dist_coeffs):
-    """Draw the wand's axes and its tip, where SPACE would record it."""
+    """Draw the wand's axes and its tip, the point a hold records."""
     pose = wand_pose_in_camera(corners[0], camera_matrix, dist_coeffs)
     if pose is None:
         return
@@ -69,8 +78,44 @@ def draw_wand_overlay(shown, corners, camera_matrix, dist_coeffs):
                 cv2.FONT_HERSHEY_SIMPLEX, 1.2, (0, 0, 255), 3)
 
 
-def capture(root, camera_ids, images_root, required_images, intrinsics):
-    """SPACE saves one image per camera, once per pointed position.
+def draw_capture(frames, camera_ids, detections, intrinsics, positions, saved, countdown,
+                 flash):
+    """Every camera's view with the wand drawn, over a line naming the next position
+    and the countdown of its hold."""
+    tiles = []
+    for frame, camera_id in zip(frames, camera_ids):
+        shown = frame.copy()
+        corners, ids = detections[camera_id]
+        if ids is not None:
+            cv2.aruco.drawDetectedMarkers(shown, corners, ids)
+            draw_wand_overlay(shown, corners, *intrinsics[camera_id])
+        else:
+            cv2.putText(shown, "no wand", (24, 130),
+                        cv2.FONT_HERSHEY_SIMPLEX, 1.4, (0, 0, 255), 3)
+        tile = cv2.resize(shown, (640, 480), interpolation=cv2.INTER_NEAREST)
+        cv2.putText(tile, f"cam {camera_id}", (12, 34), cv2.FONT_HERSHEY_SIMPLEX, 0.9, GREEN, 2)
+        if flash:
+            cv2.rectangle(tile, (0, 0), (639, 479), GREEN, 12)
+        tiles.append(tile)
+    view = np.hstack(tiles)
+
+    line = np.zeros((40, view.shape[1], 3), np.uint8)
+    if saved < len(positions):
+        cv2.rectangle(line, (12, 10), (12 + int(150 * countdown), 30), GREEN, -1)
+        cv2.rectangle(line, (12, 10), (162, 30), WHITE, 1)
+        cv2.putText(line, f"position {saved + 1} of {len(positions)}: {positions[saved]}",
+                    (180, 28), cv2.FONT_HERSHEY_SIMPLEX, 0.7, WHITE, 2)
+    return np.vstack([view, line])
+
+
+def capture(root, camera_ids, images_root, positions, intrinsics):
+    """Save one image per camera at each position, once the wand is held still there.
+
+    The wand is pointed at each of ``positions`` in turn and held still for
+    HOLD seconds (world_frame.WandHold): a countdown fills meanwhile, any
+    movement restarts it. The capture ends with the last position; ESC or q
+    stops it before. The previous capture's images of these cameras are
+    deleted first.
 
     Each camera is the device behind its id (select_live_cameras): by its USB
     port when the calibration in ``root`` records one, so a recabled or
@@ -88,48 +133,51 @@ def capture(root, camera_ids, images_root, required_images, intrinsics):
     folders = [os.path.dirname(images_glob(images_root, c)) for c in camera_ids]
     for folder in folders:
         os.makedirs(folder, exist_ok=True)
+        previous = glob.glob(os.path.join(folder, "img_*.png"))
+        for path in previous:
+            os.remove(path)
+        if previous:
+            print(f"Deleted the previous capture's {len(previous)} images in {folder}")
 
     detector = wand_detector()
-    print(f"Point the wand at each of the {required_images} positions.")
-    print("SPACE saves one image per camera, ESC or q finishes.")
-    saved = 0
+    hold = WandHold()
+    print(f"Point the wand at each of the {len(positions)} positions in turn and hold it "
+          f"still for {HOLD:g} s:\neach is saved by itself. ESC or q stops.")
+    print(f"  position 1 of {len(positions)}: {positions[0]}")
+    saved, flash_until = 0, 0.0
     try:
-        while True:
+        while saved < len(positions):
             frames = [cap.read()[1] for cap in captures]
             if any(frame is None for frame in frames):
                 continue
-
-            tiles = []
+            detections = {}
             for frame, camera_id in zip(frames, camera_ids):
-                shown = frame.copy()
-                corners, ids, _ = detector.detectMarkers(
-                    cv2.cvtColor(shown, cv2.COLOR_BGR2GRAY))
-                if ids is not None:
-                    cv2.aruco.drawDetectedMarkers(shown, corners, ids)
-                    draw_wand_overlay(shown, corners, *intrinsics[camera_id])
-                else:
-                    cv2.putText(shown, "no wand", (24, 130),
-                                cv2.FONT_HERSHEY_SIMPLEX, 1.4, (0, 0, 255), 3)
-                tile = cv2.resize(shown, (640, 480), interpolation=cv2.INTER_NEAREST)
-                cv2.putText(tile, f"cam {camera_id}  {saved}/{required_images}",
-                            (12, 34), cv2.FONT_HERSHEY_SIMPLEX, 0.9, (0, 255, 0), 2)
-                tiles.append(tile)
-            cv2.imshow("world frame", np.hstack(tiles))
-
-            key = cv2.waitKey(1) & 0xFF
-            if key == 32:  # SPACE
+                corners, ids, _ = detector.detectMarkers(cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY))
+                detections[camera_id] = (corners, ids)
+            now = time.monotonic()
+            markers = {camera_id: None if ids is None else corners[0]
+                       for camera_id, (corners, ids) in detections.items()}
+            if hold.offer(markers, now):
                 for frame, folder in zip(frames, folders):
                     cv2.imwrite(os.path.join(folder, f"img_{saved}.png"), frame)
                 saved += 1
-                print(f"  saved position {saved}/{required_images}")
-                if saved == required_images:
-                    print("  all positions captured")
-            elif key in (27, ord("q")):
+                flash_until = now + FLASH
+                following = (f"; next, {saved + 1}: {positions[saved]}"
+                             if saved < len(positions) else "")
+                print(f"\a  saved position {saved} of {len(positions)}{following}")
+            cv2.imshow("world frame", draw_capture(frames, camera_ids, detections, intrinsics,
+                                                   positions, saved, hold.progress(now),
+                                                   now < flash_until))
+
+            key = cv2.waitKey(1) & 0xFF
+            if key in (27, ord("q")):
                 break
     finally:
         for cap in captures:
             cap.release()
         cv2.destroyAllWindows()
+    if saved == len(positions):
+        print("  all positions captured")
 
 
 def save_world_frame_check(camera_ids, reference, world_R_cam, world_T_cam, relative,
@@ -191,7 +239,8 @@ def main():
     args = parser.parse_args()
 
     cameras, root = args.cameras, args.cam_params
-    build_frame, required_images, frame_name = FRAMES["robot" if args.robot else "ground"]
+    build_frame, positions, frame_name = FRAMES["robot" if args.robot else "ground"]
+    required_images = len(positions)
 
     intrinsics = {}
     for camera_id in cameras:
@@ -202,7 +251,7 @@ def main():
         intrinsics[camera_id] = load_cam_params(path)
 
     if not args.from_images:
-        capture(root, cameras, args.images, required_images, intrinsics)
+        capture(root, cameras, args.images, positions, intrinsics)
 
     reference = cameras[0]
 

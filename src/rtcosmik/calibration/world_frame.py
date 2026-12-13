@@ -30,6 +30,64 @@ def wand_pose_in_camera(marker_corners, camera_matrix, dist_coeffs):
     return tip, rvec, tvec
 
 
+#: The wand is still while its marker's corners move less than this (px) on
+#: average between consecutive frames, in every camera that sees it. Its tip,
+#: estimated from the marker, jumps by centimetres from frame to frame even
+#: on a still wand: stillness is judged on the corners.
+STILL_PX = 2.0
+#: A position is saved once the wand has been held still this long (s).
+HOLD = 2.0
+
+
+class WandHold:
+    """When the wand is held at a position long enough to save it.
+
+    ``offer`` takes each set of frames read as the marker's corners in each
+    camera, None where it is not seen, with the time, and says whether to save
+    them: once the wand has been still for HOLD seconds, any movement
+    restarting the countdown. After a save, the next position counts only once
+    the wand has moved away by its marker's width in some camera's image, so
+    that holding on does not save the same point again.
+    """
+
+    def __init__(self):
+        self.previous = {}
+        self.since = None  # when the wand became still
+        self.saved = None  # {camera_id: (marker centre, marker side)} at the last save
+        self.away = True
+
+    def offer(self, corners, now):
+        """Take one set of frames' marker corners, ``{camera_id: corners or None}``: whether to save it."""
+        seen = {camera_id: np.asarray(found, dtype=float).reshape(4, 2)
+                for camera_id, found in corners.items() if found is not None}
+        if not self.away:
+            self.away = any(
+                np.linalg.norm(points.mean(axis=0) - self.saved[camera_id][0])
+                >= self.saved[camera_id][1]
+                for camera_id, points in seen.items() if camera_id in self.saved)
+        still = bool(seen) and all(
+            camera_id in self.previous
+            and np.linalg.norm(points - self.previous[camera_id], axis=1).mean() < STILL_PX
+            for camera_id, points in seen.items())
+        self.previous = seen
+        if not (still and self.away):
+            self.since = None
+            return False
+        if self.since is None:
+            self.since = now
+        if now - self.since < HOLD:
+            return False
+        self.saved = {camera_id: (points.mean(axis=0),
+                                  np.linalg.norm(points - np.roll(points, 1, axis=0), axis=1).mean())
+                      for camera_id, points in seen.items()}
+        self.away, self.since = False, None
+        return True
+
+    def progress(self, now):
+        """How much of the hold is over, from 0 to 1: the countdown for the window."""
+        return 0.0 if self.since is None else min(1.0, (now - self.since) / HOLD)
+
+
 def wand_positions_in_camera(images_pattern, camera_matrix, dist_coeffs, expected):
     """The wand tip in camera coordinates, one (3,) position per image, in sorted order."""
     names = sorted(glob.glob(images_pattern))

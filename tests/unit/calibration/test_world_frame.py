@@ -175,3 +175,57 @@ def test_image_without_the_wand_is_an_error(wand, tmp_path):
     cv2.imwrite(str(tmp_path / "img_0.png"), np.full((480, 640, 3), 255, np.uint8))
     with pytest.raises(ValueError, match="wand not found"):
         wf.wand_positions_in_camera(str(tmp_path / "*.png"), K, NO_DISTORTION, expected=1)
+
+
+# --- the wand saved once held still (ticket 75b) -------------------------------
+
+FRAME = 0.25  # s between frames: exact in binary, so the hold's arithmetic is too
+
+
+def marker_at(x, y, side=50.0):
+    """The marker's corners as detectMarkers gives them, its top-left at (x, y) px."""
+    return np.array([[[x, y], [x + side, y], [x + side, y + side], [x, y + side]]], np.float32)
+
+
+def offered(hold, markers, start=0.0):
+    """Offer each set of markers one frame apart: the times a position was saved."""
+    return [start + FRAME * frame for frame, corners in enumerate(markers)
+            if hold.offer(corners, start + FRAME * frame)]
+
+
+def test_a_wand_held_still_is_saved_once_the_hold_is_over():
+    hold = wf.WandHold()
+    assert offered(hold, [{0: marker_at(300, 200)}] * 16) == [0.25 + wf.HOLD]
+    # Held on at the same point: no countdown until the wand moves away.
+    assert hold.progress(10.0) == 0.0
+
+
+def test_moving_restarts_the_countdown():
+    hold = wf.WandHold()
+    markers = [{0: marker_at(300, 200)}] * 6 + [{0: marker_at(305, 200)}] * 12
+    # Still from 0.25 s, moved 5 px at 1.5 s, still again from 1.75 s.
+    assert offered(hold, markers) == [1.75 + wf.HOLD]
+
+
+def test_the_countdown_fills_while_the_wand_is_still():
+    hold = wf.WandHold()
+    offered(hold, [{0: marker_at(300, 200)}] * 2)  # still since 0.25 s
+    assert hold.progress(0.25 + wf.HOLD / 2) == 0.5
+
+
+def test_the_same_point_is_not_saved_twice():
+    hold = wf.WandHold()
+    assert len(offered(hold, [{0: marker_at(300, 200)}] * 12)) == 1
+    # Held on, then moved by less than the marker's width (50 px): not a new position.
+    assert offered(hold, [{0: marker_at(300, 200)}] * 12 + [{0: marker_at(330, 200)}] * 12,
+                   start=3.0) == []
+    # Moved away by more than its width: the next position.
+    assert len(offered(hold, [{0: marker_at(400, 200)}] * 12, start=9.0)) == 1
+
+
+def test_the_wand_must_be_still_in_every_camera_that_sees_it():
+    hold = wf.WandHold()
+    moving = [{0: marker_at(300, 200), 2: marker_at(100 + 5.0 * frame, 200)} for frame in range(16)]
+    assert offered(hold, moving) == []
+    # A camera that does not see the wand holds nothing back.
+    assert len(offered(hold, [{0: marker_at(300, 200), 2: None}] * 12, start=5.0)) == 1
