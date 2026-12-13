@@ -43,7 +43,7 @@ detailed in [outputs.md](outputs.md).
 Useful flags:
 
 ```bash
---cameras 0 2          # use a subset; the first is the triangulation reference frame
+--cameras 0 2          # use a subset; the first is the reference camera
                        # a single camera works too (NLF's monocular 3D is used)
 --out DIR              # write somewhere other than output/<participant>/<task>
 --no-save              # visualise only

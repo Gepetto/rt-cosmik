@@ -34,9 +34,10 @@ PAGES = [
      "landmarks, per view.",
      ["front_end.views", "front_end.precomputed", "front_end.estimator", "front_end.nlf.estimator",
       "front_end.instanthmr.estimator", "front_end.mhr"]),
-    ("triangulation.md", "Multi-view fusion",
-     "Turning the landmarks of every view into one set of 3D points.",
-     ["triangulation.triangulation"]),
+    ("fusion.md", "Multi-view fusion",
+     "Turning the landmarks of every view into one set of 3D points in the world, "
+     "and what is missing.",
+     ["fusion.fusion"]),
     ("filtering.md", "Filtering",
      "The causal low-pass filter applied to the fused landmarks.",
      ["filtering.iir"]),

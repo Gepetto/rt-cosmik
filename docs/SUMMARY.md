@@ -32,7 +32,7 @@
     - [Cameras and calibration](api/camera.md)
     - [Calibration](api/calibration.md)
     - [Pose estimation](api/front_end.md)
-    - [Multi-view fusion](api/triangulation.md)
+    - [Multi-view fusion](api/fusion.md)
     - [Filtering](api/filtering.md)
     - [Pipeline and solver](api/pipeline.md)
     - [Inverse kinematics](api/ik.md)

@@ -30,7 +30,7 @@ import numpy as np
 from rtcosmik.filtering.iir import MarkerFilter
 from rtcosmik.human_model.collision_body import fit_collision_body, surface_points
 from rtcosmik.pipeline.solver import HumanSolver
-from rtcosmik.triangulation.triangulation import FUSION_RULES, reconstruct_3d
+from rtcosmik.fusion import FUSION_RULES, Fusion
 
 LOGGER = logging.getLogger(__name__)
 
@@ -122,8 +122,8 @@ class FrameResult:
 
     Attributes:
         status: see :class:`FrameStatus`.
-        fused: (J, 3) fused landmarks in the reference camera frame; NaN for a
-            landmark no view saw.
+        fused: (J, 3) fused landmarks in the world frame, before the filter;
+            NaN for a landmark no view saw.
         markers: (J, 3) filtered landmarks in the world frame, as given to the IK.
         q: the IK configuration; on the CALIBRATING frame, the one calibration
             returned.
@@ -186,7 +186,7 @@ class FramePipeline:
 
     Raises:
         ValueError: ``settings.fusion`` is not one of
-            :data:`~rtcosmik.triangulation.triangulation.FUSION_RULES`, or a
+            :data:`~rtcosmik.fusion.FUSION_RULES`, or a
             One-Euro parameter is out of range; ``collision_body`` with a front
             end that does not locate the surface.
     """
@@ -200,6 +200,8 @@ class FramePipeline:
                              f"expected one of {FUSION_RULES}")
         self.settings = settings
         self.calibration = calibration
+        # What may be fused, how, and in the world frame (rtcosmik.fusion).
+        self._fusion = Fusion(calibration, len(settings.marker_names), settings.fusion)
         height, weight, gender = subject or (None, None, None)
         # Built first too: a bad filter parameter fails before the models load.
         self._filter = MarkerFilter(len(settings.marker_names), settings)
@@ -214,6 +216,8 @@ class FramePipeline:
         # The person's collision body: None until fitted, after each calibration.
         self._fits_body = collision_body
         self._surface_owner = surface_points()[1] if collision_body else None
+        self._surface_fusion = (Fusion(calibration, len(surface_points()[0]), settings.fusion)
+                                if collision_body else None)
         self.collision_body = None
         self._surface_samples = []
         self._calibrated_frame = None
@@ -320,33 +324,20 @@ class FramePipeline:
         if len(views.poses3d) != self.calibration.num_cameras:
             raise ValueError(f"{len(views.poses3d)} views but the calibration has "
                              f"{self.calibration.num_cameras} cameras")
-        if offline:
-            # Whatever came out of the black image, a held box included.
-            views = views._replace(
-                keypoints=[None if i in offline else k for i, k in enumerate(views.keypoints)],
-                poses3d=[None if i in offline else p for i, p in enumerate(views.poses3d)],
-                valid_cam_ids=[i for i in views.valid_cam_ids if i not in offline],
-                held=tuple(i for i in views.held if i not in offline))
-        held = tuple(views.held)
-        if held and set(views.valid_cam_ids) <= set(held):
-            # Every view was held: nothing left to fuse (see the docstring).
-            views = views._replace(poses3d=[None] * len(views.poses3d), valid_cam_ids=[])
-        p3d = reconstruct_3d(views, self.calibration.projections,
-                             weighting=self.settings.fusion)
+        # Whatever came out of an offline camera's black image, a held box
+        # included, is left out, and so is every view when all were held.
+        fused = self._fusion(views, offline)
         timings["reconstruct"] = (time.perf_counter() - t_pose) * 1e3
-        if len(p3d) == 0:
+        held, fused_views, missing = fused.held, fused.views, fused.missing
+        if not fused_views:
             self._lost += 1
             return FrameResult(FrameStatus.LOST, timings_ms=timings,
                                consecutive_lost=self._lost, held_views=held,
                                offline_views=offline)
-        # The views fuse_camera_poses3d takes: those with a 3D pose.
-        fused_views = tuple(i for i, pose in enumerate(views.poses3d)
-                            if pose is not None and len(pose) > 0)
         valid_views = len(fused_views)
-        missing = ~np.isfinite(p3d).all(axis=1)
         if missing.any():
             self._lost += 1
-            return FrameResult(FrameStatus.LOST, fused=p3d, timings_ms=timings,
+            return FrameResult(FrameStatus.LOST, fused=fused.points, timings_ms=timings,
                                valid_views=valid_views, fused_views=fused_views,
                                consecutive_lost=self._lost, missing=missing,
                                held_views=held, offline_views=offline)
@@ -355,10 +346,8 @@ class FramePipeline:
             # Restart the filter from this frame (see the docstring).
             self._filter = MarkerFilter(len(self.settings.marker_names), self.settings)
 
-        world_R, world_T = self.calibration.world_R, self.calibration.world_T
-        p3d_in_world = np.array([np.dot(world_R, point) + world_T for point in p3d])
         # One frame in, one filtered frame out: the filter is stateful.
-        markers = self._filter(p3d_in_world)
+        markers = self._filter(fused.points)
         mks_dict = dict(zip(self.settings.marker_names, markers))
 
         t_ik = time.perf_counter()
@@ -382,7 +371,7 @@ class FramePipeline:
         changed, self._change = self._change, None
         body = self._sample_surface(status, q, offline, timings) if self._fits_body else None
         # A copy: the solver may return a view of a state it overwrites next frame.
-        return FrameResult(status, fused=p3d, markers=markers, q=np.array(q, copy=True),
+        return FrameResult(status, fused=fused.points, markers=markers, q=np.array(q, copy=True),
                            timings_ms=timings, valid_views=valid_views,
                            fused_views=fused_views, missing=missing,
                            restarted=restarted, held_views=held,
@@ -400,18 +389,11 @@ class FramePipeline:
                 or (self._frame - self._calibrated_frame) % SURFACE_EVERY):
             return None
         t0 = time.perf_counter()
-        views = self.front_end.surface()
-        if offline:   # as the landmarks' views (see process)
-            views = views._replace(
-                poses3d=[None if i in offline else p for i, p in enumerate(views.poses3d)],
-                valid_cam_ids=[i for i in views.valid_cam_ids if i not in offline],
-                held=tuple(i for i in views.held if i not in offline))
-        points = reconstruct_3d(views, self.calibration.projections, weighting=self.settings.fusion)
+        surface = self._surface_fusion(self.front_end.surface(), offline)
         timings["surface"] = (time.perf_counter() - t0) * 1e3
-        if len(points) == 0:
+        if not surface.views:
             return None
-        world_R, world_T = np.asarray(self.calibration.world_R), np.asarray(self.calibration.world_T)
-        self._surface_samples.append((np.array(q, copy=True), points @ world_R.T + world_T))
+        self._surface_samples.append((np.array(q, copy=True), surface.points))
         if len(self._surface_samples) < SURFACE_SAMPLES:
             return None
         t0 = time.perf_counter()

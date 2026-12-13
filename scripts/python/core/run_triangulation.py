@@ -24,7 +24,8 @@ from rtcosmik.utils.mp_utils import create_camera_shared_ressources, run_session
 from rtcosmik.utils.VideoReader import OfflineVideoSource
 from rtcosmik.utils.dataset import TRIAL_CLI_EPILOG, add_trial_arguments, resolve_trial
 from rtcosmik.model_weights import estimator_arguments
-from rtcosmik.triangulation.triangulation import reconstruct_3d
+from rtcosmik.fusion import Fusion
+from rtcosmik.pipeline.frame_pipeline import Calibration
 
 from multiprocessing import set_start_method
 
@@ -117,11 +118,15 @@ def main(args):
         vis_markers = vis["markers"]
         vis_markers2 = vis["markers2"]
 
+        # Camera 0's own pose is in its frame, the reference one; the fused
+        # points are in the world frame already.
         world_M_cam = np.eye(4, dtype=np.float64)
         world_M_cam[:3, :3] = world_R1_cam
         world_M_cam[:3, 3] = world_T1_cam
         vis_markers.set_transform(world_M_cam)
-        vis_markers2.set_transform(world_M_cam)
+        fusion = Fusion(Calibration(intrinsics=mtxs, projections=projections, world_R=world_R1_cam,
+                                    world_T=world_T1_cam),
+                        len(settings.marker_names), settings.fusion)
 
         paths = video_paths
 
@@ -144,9 +149,10 @@ def main(args):
                 nlf_out, infer_ms, yres, boxes = est.estimate_from_frames(frames)
 
                 views = extract_views(nlf_out, NUM_CAMERAS)
-                p3d = reconstruct_3d(views, projections, weighting=settings.fusion)
-                if len(p3d) == 0:
+                fused = fusion(views)
+                if not fused.views:
                     continue
+                p3d = fused.points
 
                 poses_triangul = torch.from_numpy(p3d).to(dtype=torch.float32)
                 poses_cam0=nlf_out['poses3d'][0]/1000

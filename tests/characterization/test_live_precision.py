@@ -14,12 +14,11 @@ import numpy as np
 import pytest
 import torch
 
-from replay import fixture_dir, load_views
+from replay import fixture_dir, in_reference_frame, load_views
 
 from rtcosmik.config_loader import settings
 from rtcosmik.filtering.iir import MarkerFilter
 from rtcosmik.pipeline.solver import HumanSolver
-from rtcosmik.triangulation.triangulation import reconstruct_3d
 
 MARKERS_ATOL = 1e-6  # m
 Q_ATOL = 1e-5        # rad for joint angles, m for the free-flyer translation
@@ -27,17 +26,17 @@ Q_ATOL = 1e-5        # rad for joint angles, m for the free-flyer translation
 
 def _former_live_chain(frontend, subject):
     """The live loop's chain before ticket 04, float32 cast included."""
-    projections = frontend["projections"]
+    fusion = in_reference_frame(frontend)
     world_R1_cam, world_T1_cam = frontend["world_R1_cam"], frontend["world_T1_cam"]
     marker_filter = MarkerFilter(len(settings.marker_names), settings)
     solver = HumanSolver(settings, gender=subject["gender"], height=subject["height"],
                          weight=subject["weight"])
     markers, qs, first = [], [], True
     for views in load_views(frontend):
-        p3d = reconstruct_3d(views, projections)
-        if len(p3d) == 0:
+        fused = fusion(views)
+        if not fused.views:
             continue
-        p3d_np = torch.from_numpy(p3d).to(dtype=torch.float32)
+        p3d_np = torch.from_numpy(fused.points).to(dtype=torch.float32)
         p3d_in_world = np.array([np.dot(world_R1_cam, point) + world_T1_cam for point in p3d_np])
         augmented = marker_filter(p3d_in_world)
         mks_dict = dict(zip(settings.marker_names, augmented))

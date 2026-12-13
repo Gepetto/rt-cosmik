@@ -33,20 +33,25 @@ built in this way: `pose_estimator = "instanthmr"` in `settings.py`
 
 A complete loop, from your estimator's output to joint angles, using
 RT-COSMIK's own fusion, filter and solver. `synchronized_images` and
-`my_estimator` stand for your acquisition and your estimator.
+`my_estimator` stand for your acquisition and your estimator. The
+[pipeline](#using-it-in-the-pipeline) runs the same chain and also recovers
+after a gap and flags held views: prefer it when you can.
 
 ```python
 from rtcosmik.camera.cam_utils import load_camera_parameters, load_world_transformation
 from rtcosmik.config_loader import settings
 from rtcosmik.filtering.iir import MarkerFilter
 from rtcosmik.front_end import Views
+from rtcosmik.fusion import Fusion
+from rtcosmik.pipeline.frame_pipeline import Calibration
 from rtcosmik.pipeline.solver import HumanSolver
-from rtcosmik.triangulation.triangulation import reconstruct_3d
 
 cameras = [0, 2, 4, 6]
 calibration = "data/comfi_sample/cam_params/2112"
 mtxs, dists, projections, _, _ = load_camera_parameters(calibration, cameras)
 world_R, world_T = load_world_transformation(calibration, cameras[0])
+rig = Calibration(intrinsics=mtxs, projections=projections, world_R=world_R, world_T=world_T)
+fusion = Fusion(rig, len(settings.marker_names), settings.fusion)
 
 marker_filter = MarkerFilter(len(settings.marker_names), settings)
 solver = HumanSolver(settings, height=1.77, weight=62.0, gender="f")
@@ -56,10 +61,10 @@ for images in synchronized_images():           # one image per camera
     views = Views(keypoints=[None] * len(cameras), poses3d=poses3d,
                   uncertainties=sigma,
                   valid_cam_ids=[c for c, p in enumerate(poses3d) if p is not None])
-    points = reconstruct_3d(views, projections)       # (43, 3), reference camera frame
-    if len(points) == 0:
-        continue                                      # nobody seen in this frame
-    landmarks = marker_filter(points @ world_R.T + world_T)   # world frame, filtered
+    fused = fusion(views)                       # (43, 3), world frame, NaN where unseen
+    if fused.missing.any():
+        continue                                # nobody, or a landmark no view saw
+    landmarks = marker_filter(fused.points)     # filtered
     q = solver.solve(dict(zip(settings.marker_names, landmarks)))
 ```
 
@@ -67,24 +72,26 @@ for images in synchronized_images():           # one image per camera
 `joint_angles.csv` (see [Outputs](../outputs.md)). The first frame calibrates
 the model to the person, who should stand still. The solver must have been
 generated for the frame rate of your images (`fs`, see
-[Inverse kinematics](../inverse-kinematics.md)).
+[Inverse kinematics](../inverse-kinematics.md)). The filter takes complete
+frames only, and refuses a missing landmark.
 
 ## Estimators that only give 2D points
 
 Keypoint detectors give pixel positions rather than metric 3D points. Pass them
-to `triangulate_points` instead of `reconstruct_3d`: it triangulates each
-landmark from every camera that saw it, weighted by the uncertainties when they
-are given, and returns the same `(43, 3)` array in the reference camera frame.
+to `triangulate_points` instead of `fusion`: it triangulates each landmark from
+every camera that saw it, weighted by the uncertainties when they are given,
+and returns the same kind of result, in the world frame. A landmark fewer than
+two cameras saw is missing.
 
 ```python
-from rtcosmik.triangulation.triangulation import triangulate_points
+from rtcosmik.fusion import triangulate_points
 
-points = triangulate_points(keypoints, mtxs, dists, projections, uncertainties=sigma)
+fused = triangulate_points(keypoints, rig, dists, len(settings.marker_names), uncertainties=sigma)
 ```
 
-`keypoints` holds one `(43, 2)` array of pixels per camera, or `None`. It needs
-at least two cameras, and degrades when cameras face each other, where 3D
-fusion does not.
+`keypoints` holds one `(43, 2)` array of pixels per camera, or `None`; `rig`
+is the `Calibration` above. It needs at least two cameras,
+and degrades when cameras face each other, where 3D fusion does not.
 
 ## Using it in the pipeline
 

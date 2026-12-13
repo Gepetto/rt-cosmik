@@ -23,7 +23,7 @@ from rtcosmik.front_end.estimator import PoseEstimator
 from rtcosmik.front_end.nlf import crops
 from rtcosmik.front_end.views import extract_views
 from rtcosmik.model_weights import estimator_arguments
-from rtcosmik.triangulation.triangulation import reconstruct_3d
+from rtcosmik.fusion import Fusion
 from rtcosmik.utils.mp_utils import StopRequest
 
 LOGGER = logging.getLogger(__name__)
@@ -191,7 +191,7 @@ class DisplayConsumer(Process):
 
     Without ``with_triangul``, the landmarks of every view are drawn over its
     image in an OpenCV window. With it, the views are fused into 3D points
-    (:func:`~rtcosmik.triangulation.triangulation.reconstruct_3d`) and drawn
+    (:class:`~rtcosmik.fusion.Fusion`, by ``settings.fusion``) and drawn
     in the 3D viewer, in the world frame: midline blue, right side green,
     left side red, medial arm points black. Used by
     ``run_nlf_inference.py`` and ``run_triangulation.py``.
@@ -244,6 +244,7 @@ class DisplayConsumer(Process):
 
         self.estimator_args = estimator_arguments(settings, num_cameras, "nlf")
         self.marker_names=settings.marker_names
+        self.fusion_rule = settings.fusion
 
         self.mtxs=mtxs
         self.dists=dists
@@ -278,13 +279,13 @@ class DisplayConsumer(Process):
             if self.world_R1_cam is None or self.world_T1_cam is None:
                 raise TypeError("with_triangul=True requires world_R1_cam and world_T1_cam")
 
-            world_M_cam = np.eye(4, dtype=np.float64)
-            world_M_cam[:3, :3] = self.world_R1_cam
-            world_M_cam[:3, 3] = self.world_T1_cam
-            vis_markers.set_transform(world_M_cam)
-
             if self.dists is None or self.projections is None:
                 raise TypeError("For triangulation, please provide dists and projections")
+            # The fused points come in the world frame.
+            from rtcosmik.pipeline.frame_pipeline import Calibration
+            fusion = Fusion(Calibration(intrinsics=self.mtxs, projections=self.projections,
+                                        world_R=self.world_R1_cam, world_T=self.world_T1_cam),
+                            len(self.marker_names), self.fusion_rule)
 
             # Names aligned 1-to-1 with nlf_indices order
             J = len(self.marker_names)
@@ -323,10 +324,10 @@ class DisplayConsumer(Process):
 
                     nlf_out, infer_ms, yres, boxes = est.estimate_from_frames(frames)
 
-                    views = extract_views(nlf_out, self.num_cameras)
-                    p3d = reconstruct_3d(views, self.projections)
-                    if len(p3d) == 0:
+                    fused = fusion(extract_views(nlf_out, self.num_cameras))
+                    if not fused.views:
                         continue
+                    p3d = fused.points
 
                     poses_triangul = torch.from_numpy(p3d).to(dtype=torch.float32)
 

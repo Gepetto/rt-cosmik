@@ -11,10 +11,11 @@ import logging
 import numpy as np
 import pytest
 
-from replay import fixture_dir, load_views
+from replay import fixture_dir, fused_in_world, load_views
 from test_pipeline_characterization import Q_ATOL
 
 from rtcosmik.front_end import Views
+from rtcosmik.fusion import Fusion
 from rtcosmik.pipeline.frame_pipeline import (
     Calibration, FramePipeline, FrameStatus)
 
@@ -65,7 +66,8 @@ def test_frame_pipeline_matches_reference():
     assert set(statuses[1:]) == {FrameStatus.TRACKING}
     assert set(valid_views) == {frontend["projections"].shape[0]}
     np.testing.assert_array_equal(np.asarray(out["frame"]), reference["frame"])
-    np.testing.assert_array_equal(np.asarray(out["fused"]), reference["fused"])
+    # The recorded fused points are in the reference camera's frame.
+    np.testing.assert_array_equal(np.asarray(out["fused"]), fused_in_world(reference["fused"], frontend))
     np.testing.assert_array_equal(np.asarray(out["markers"]), reference["markers"])
     np.testing.assert_allclose(np.asarray(out["q"]), reference["q"], rtol=0, atol=Q_ATOL)
 
@@ -383,7 +385,6 @@ def _two_poses(held=()):
 
 
 def test_a_held_view_next_to_a_fresh_one_is_flagged_and_fused(stub_solver):
-    from rtcosmik.triangulation.triangulation import reconstruct_3d
     pipeline = _pipeline([_two_poses(), _two_poses(held=(1,))])
 
     results = [pipeline.process(None) for _ in range(2)]
@@ -391,8 +392,7 @@ def test_a_held_view_next_to_a_fresh_one_is_flagged_and_fused(stub_solver):
     assert [r.status for r in results] == [FrameStatus.CALIBRATING, FrameStatus.DEGRADED]
     assert [r.held_views for r in results] == [(), (1,)]
     assert (results[1].valid_views, results[1].fused_views) == (C, (0, 1))
-    np.testing.assert_array_equal(results[1].fused,
-                                  reconstruct_3d(_two_poses(), _calibration().projections))
+    np.testing.assert_array_equal(results[1].fused, Fusion(_calibration(), J)(_two_poses()).points)
 
 
 def test_a_frame_whose_every_view_is_held_is_lost(stub_solver):
@@ -427,7 +427,6 @@ def _image():
 
 def test_a_camera_without_a_frame_is_left_out_and_the_frame_degraded(stub_solver):
     from rtcosmik.config_loader import settings
-    from rtcosmik.triangulation.triangulation import reconstruct_3d
     # A black image stands in for the camera's: the detector engines take one
     # image per camera. Whatever comes out for it, even a held box, is dropped.
     front_end = ImageFrontEnd([_two_poses(), _two_poses(held=(1,))])
@@ -442,7 +441,7 @@ def test_a_camera_without_a_frame_is_left_out_and_the_frame_degraded(stub_solver
     assert (degraded.offline_views, degraded.fused_views, degraded.valid_views,
             degraded.held_views) == ((1,), (0,), 1, ())
     alone = _two_poses()._replace(poses3d=[_two_poses().poses3d[0], None], valid_cam_ids=[0])
-    np.testing.assert_array_equal(degraded.fused, reconstruct_3d(alone, _calibration().projections))
+    np.testing.assert_array_equal(degraded.fused, Fusion(_calibration(), J)(alone).points)
     assert results[0].offline_views == ()
 
 
@@ -494,7 +493,6 @@ def test_a_broken_filter_setting_is_refused_before_the_front_end_loads(stub_solv
 
 
 def test_the_configured_fusion_rule_is_used(stub_solver):
-    from rtcosmik.triangulation.triangulation import reconstruct_3d
     # Three views of one body, the third 0.3 m off: median and mean disagree.
     projections = np.stack([np.hstack([np.eye(3), np.zeros((3, 1))])] * 3)
     calibration = Calibration(intrinsics=None, projections=projections,
@@ -507,8 +505,7 @@ def test_the_configured_fusion_rule_is_used(stub_solver):
         pipeline = FramePipeline(_settings_with(fusion=rule), calibration,
                                  front_end=RecordedFrontEnd([views]))
         fused[rule] = pipeline.process(None).fused
-        np.testing.assert_array_equal(fused[rule],
-                                      reconstruct_3d(views, projections, weighting=rule))
+        np.testing.assert_array_equal(fused[rule], Fusion(calibration, J, rule)(views).points)
     assert np.abs(fused["median"] - fused["mean"]).min() > 0.05
 
 
@@ -662,16 +659,19 @@ def test_recalibrating_does_not_filter_the_previous_person_in(stub_solver):
 # ---- calibration, then the body fitted to it ----
 
 class SurfaceFrontEnd(RecordedFrontEnd):
-    """Recorded views, and 5 surface points in every view on demand."""
+    """Recorded views, and the collision body's surface points in every view on
+    demand, as many as the fit has owners for (surface_points)."""
 
     def __init__(self, views):
         super().__init__(views)
         self.surface_calls = 0
 
     def surface(self):
+        from rtcosmik.human_model.collision_body import surface_points
         self.surface_calls += 1
-        pose = np.random.default_rng(1).normal(size=(5, 3)).astype(np.float32)
-        return Views([np.zeros((5, 2), np.float32)] * C, [pose] * C, None, list(range(C)))
+        count = len(surface_points()[0])
+        pose = np.random.default_rng(1).normal(size=(count, 3)).astype(np.float32)
+        return Views([np.zeros((count, 2), np.float32)] * C, [pose] * C, None, list(range(C)))
 
 
 @pytest.fixture
@@ -682,7 +682,7 @@ def fake_fit(monkeypatch):
     fits = []
 
     def fit(model, samples, owner):
-        assert all(points.shape == (5, 3) for _, points in samples)
+        assert all(points.shape == (len(owner), 3) for _, points in samples)
         fits.append(len(samples))
         return types.SimpleNamespace(capsules=(), fit=len(fits))
 

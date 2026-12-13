@@ -140,6 +140,8 @@ class MarkerFilter:
     def __init__(self, marker_count, settings):
         self.marker_count = marker_count
         self.channels = 3 * marker_count
+        names = list(getattr(settings, "marker_names", ()))
+        self._names = names if len(names) == marker_count else None
         self.iir = self.one_euro = None
         if settings.filter_type == "one_euro":
             self.one_euro = OneEuro(settings.fs, settings.one_euro_min_cutoff,
@@ -154,8 +156,20 @@ class MarkerFilter:
         """One ``(marker_count, 3)`` frame in, one filtered frame out.
 
         The first call seeds the filter state from that frame, so the output
-        starts at the signal rather than ramping up from zero.
+        starts at the signal rather than ramping up from zero. The filter keeps
+        state: a missing landmark (NaN) would stay in it for the rest of the
+        run, so a frame must be complete. After a gap, build a new filter, as
+        :class:`~rtcosmik.pipeline.frame_pipeline.FramePipeline` does.
+
+        Raises:
+            ValueError: a landmark is not finite; the error names them.
         """
+        rows = np.asarray(frame, dtype=float).reshape(self.marker_count, 3)
+        bad = np.flatnonzero(~np.isfinite(rows).all(axis=1))
+        if len(bad):
+            named = [self._names[i] for i in bad] if self._names else bad.tolist()
+            raise ValueError(f"landmarks {named} are not finite: the filter takes complete "
+                             "frames (skip a frame with a missing landmark)")
         if self.one_euro is not None:
             return self.one_euro(frame)
         flat = np.asarray(frame, dtype=float).reshape(1, self.channels)

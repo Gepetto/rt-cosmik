@@ -32,7 +32,7 @@ from rtcosmik.camera.cam_utils import load_camera_parameters, load_world_transfo
 from rtcosmik.human_model.collision_body import LAYOUT, vote  # noqa: E402
 from rtcosmik.front_end.estimator import EstimatorFrontEnd  # noqa: E402
 from rtcosmik.pipeline.frame_pipeline import Calibration, FramePipeline, FrameStatus  # noqa: E402
-from rtcosmik.triangulation.triangulation import reconstruct_3d  # noqa: E402
+from rtcosmik.fusion import Fusion  # noqa: E402
 from rtcosmik.utils.dataset import add_trial_arguments, load_subject, resolve_trial  # noqa: E402
 from rtcosmik.utils.VideoReader import OfflineVideoSource  # noqa: E402
 
@@ -66,6 +66,7 @@ def trial_shares(dataset, trial, vertices, cameras, max_frames):
     size = (settings.width, settings.height)
     front_end = EstimatorFrontEnd(settings, calibration, image_size=size, surface=vertices)
     pipeline = FramePipeline(settings, calibration, subject=load_subject(subject_path), front_end=front_end)
+    fusion = Fusion(calibration, len(vertices), settings.fusion)
     source = OfflineVideoSource(paths=[str(p) for p in video_paths], size_wh=size, loop=False)
     samples, calibrated, frame = [], None, -1
     try:
@@ -79,9 +80,9 @@ def trial_shares(dataset, trial, vertices, cameras, max_frames):
                 calibrated = frame
             if calibrated is None or result.status is FrameStatus.LOST or (frame - calibrated) % EVERY:
                 continue
-            points = reconstruct_3d(front_end.surface(), projections, weighting=settings.fusion)
-            if len(points):
-                samples.append((np.array(result.q, copy=True), points @ world_R.T + world_T))
+            surface = fusion(front_end.surface())
+            if surface.views:
+                samples.append((np.array(result.q, copy=True), surface.points))
     finally:
         source.release()
     votes = vote(pipeline.solver.model, samples)

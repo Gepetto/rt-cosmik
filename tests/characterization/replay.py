@@ -4,7 +4,8 @@ The chain below is the offline loop of ``scripts/python/core/run_pipeline.py``
 written out with the same public functions, in the same order and with the same
 arguments, minus display, saving and timing:
 
-    reconstruct_3d -> reference-camera-to-world transform -> MarkerFilter
+    fusion (rtcosmik.fusion, its points left in the reference camera's frame)
+    -> reference-camera-to-world transform -> MarkerFilter
     -> HumanSolver.calibrate on the first fused frame, HumanSolver.step after
 
 A frame no view saw fuses to nothing and is skipped, as there. The fixture is
@@ -22,8 +23,9 @@ sys.path.insert(0, str(REPO_ROOT / "src"))
 
 from rtcosmik.config_loader import settings  # noqa: E402
 from rtcosmik.front_end import Views  # noqa: E402
-from rtcosmik.triangulation.triangulation import reconstruct_3d  # noqa: E402
+from rtcosmik.fusion import Fusion  # noqa: E402
 from rtcosmik.filtering.iir import MarkerFilter  # noqa: E402
+from rtcosmik.pipeline.frame_pipeline import Calibration  # noqa: E402
 from rtcosmik.pipeline.solver import HumanSolver  # noqa: E402
 
 LOGGER = logging.getLogger(__name__)
@@ -50,6 +52,21 @@ def load_views(frontend):
         yield Views(keypoints, poses3d, uncertainties, valid_cam_ids)
 
 
+def in_reference_frame(frontend):
+    """Fusion of the recorded rig, its points left in the reference camera's
+    frame (an identity world pose), as the recorded ``fused`` is."""
+    return Fusion(Calibration(intrinsics=None, projections=frontend["projections"],
+                              world_R=np.eye(3), world_T=np.zeros(3)),
+                  len(settings.marker_names))
+
+
+def fused_in_world(fused, frontend):
+    """The recorded ``fused`` frames in the world frame, as the pipeline gives
+    them now: ``world_R @ point + world_T``, point by point."""
+    world_R, world_T = frontend["world_R1_cam"], frontend["world_T1_cam"]
+    return np.asarray([[np.dot(world_R, point) + world_T for point in frame] for frame in fused])
+
+
 def replay(frontend, subject):
     """Run the chain over every recorded frame.
 
@@ -62,7 +79,6 @@ def replay(frontend, subject):
         index into the recording), ``fused`` (reference-camera frame),
         ``markers`` (world frame, filtered, as passed to the IK) and ``q``.
     """
-    projections = frontend["projections"]
     world_R1_cam = frontend["world_R1_cam"]
     world_T1_cam = frontend["world_T1_cam"]
 
@@ -71,11 +87,13 @@ def replay(frontend, subject):
                          weight=subject["weight"], logger=LOGGER)
     first_sample = True
 
+    fusion = in_reference_frame(frontend)
     out = {"frame": [], "fused": [], "markers": [], "q": []}
     for frame, views in enumerate(load_views(frontend)):
-        p3d = reconstruct_3d(views, projections)
-        if len(p3d) == 0:
+        fused = fusion(views)
+        if not fused.views:
             continue
+        p3d = fused.points
 
         p3d_in_world = np.array([np.dot(world_R1_cam, point) + world_T1_cam for point in p3d])
         augmented_markers = marker_filter(p3d_in_world)
