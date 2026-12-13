@@ -11,9 +11,23 @@
 # restriction. The MHR mapping comes under the Apache License 2.0.
 set -euo pipefail
 
-ROOT_DIR="$(git -C "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")" rev-parse --show-toplevel)"
+# The repository this script belongs to, a Git checkout or not.
+ROOT_DIR="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../.." && pwd)"
+# shellcheck source=download.sh
+source "${ROOT_DIR}/scripts/bash/download.sh"
 WEIGHTS_DIR="${WEIGHTS_DIR:-${ROOT_DIR}/weights}"
 DIR="${WEIGHTS_DIR}/instanthmr"
+
+usage () {
+  echo "usage: $0"
+  echo "  InstantHMR's files into ${DIR} (WEIGHTS_DIR overrides ${ROOT_DIR}/weights)"
+}
+for arg in "$@"; do
+  case "${arg}" in
+    -h|--help) usage; exit 0 ;;
+    *) usage >&2; exit 2 ;;
+  esac
+done
 HF="https://huggingface.co/momolesang/InstantHMR/resolve/fcde80ffe1181c946ef99251484c80083e8faede"
 MHR="https://raw.githubusercontent.com/facebookresearch/MHR/eaa6b64da221e15cded4d0141bd85870beb5969d/tools/mhr_smpl_conversion/assets"
 
@@ -24,22 +38,9 @@ FILES=(
   "mhr2smplx_mapping.npz ${MHR} d6d023f9f483be73cd4491d0ddf217450627263405c9bc6bf43795dfff809af1"
 )
 
-mkdir -p "${DIR}"
 for entry in "${FILES[@]}"; do
   read -r name base sha <<< "${entry}"
-  out="${DIR}/${name}"
-  if [[ -f "${out}" ]] && echo "${sha}  ${out}" | sha256sum --check --status; then
-    echo "[OK] ${name} already present"
-    continue
-  fi
-  echo "[DL] ${name}"
-  curl -L --fail --retry 5 --retry-delay 2 -o "${out}.part" "${base}/${name}"
-  if ! echo "${sha}  ${out}.part" | sha256sum --check --status; then
-    rm -f "${out}.part"
-    echo "[ERR] ${name}: not the file this script expects (sha256)" >&2
-    exit 2
-  fi
-  mv "${out}.part" "${out}"
+  fetch_checked "${DIR}" "${name}" "${base}/${name}" "${sha}"
 done
 echo "[INFO] InstantHMR's files are in ${DIR}. The weights come under the SAM License;"
 echo "       instanthmr_model = \"medium\" is for non-commercial use only."

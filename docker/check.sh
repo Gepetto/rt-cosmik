@@ -38,7 +38,7 @@ RUN_ARGS=()
 printf 'Check mode: %s\nLogs: %s\n' "${MODE}" "${LOGS}"
 {
   echo "RT-COSMIK Docker check ${RUN_ID}; mode=${MODE}"
-  echo "commit: $(git -C "${REPO_ROOT}" log -1 --format='%h %s')"
+  echo "commit: $(git -C "${REPO_ROOT}" log -1 --format='%h %s' 2>/dev/null || echo '(not a Git checkout)')"
   echo "host: $(uname -srm)"
   docker --version
   nvidia-smi --query-gpu=name,driver_version --format=csv,noheader 2>/dev/null || true

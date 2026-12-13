@@ -1,66 +1,43 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# --instanthmr also fetches the files of settings.pose_estimator = "instanthmr"
-# (scripts/bash/fetch_instanthmr.sh; its weights come under the SAM License).
-INSTANTHMR=0
-for arg in "$@"; do
-  case "${arg}" in
-    --instanthmr) INSTANTHMR=1 ;;
-    *) echo "usage: $0 [--instanthmr]" >&2; exit 2 ;;
-  esac
-done
+# The models RT-COSMIK runs, into weights/ (WEIGHTS_DIR overrides): NLF, the
+# person detectors, and the TensorRT engines settings.py selects, built for
+# this GPU. Each download is checked against its sha256; one already checked
+# is kept. --instanthmr also fetches the files of settings.pose_estimator =
+# "instanthmr" (scripts/bash/fetch_instanthmr.sh; its weights come under the
+# SAM License).
 
-# -------- GitHub release asset downloader (generic) --------
-get_release_asset_url () {
-  local owner="$1" repo="$2" tag="$3" asset="$4"
-  python3 - <<PY
-import json, os, re, sys, urllib.request
-owner="${owner}"; repo="${repo}"; tag="${tag}"; asset="${asset}"
-api=f"https://api.github.com/repos/{owner}/{repo}/releases/tags/{tag}"
-headers={"Accept":"application/vnd.github+json","User-Agent":"fetch-assets"}
-tok=os.environ.get("GITHUB_TOKEN")
-if tok: headers["Authorization"]=f"Bearer {tok}"
-req=urllib.request.Request(api, headers=headers)
-data=json.load(urllib.request.urlopen(req))
-assets=data.get("assets", [])
-for a in assets:
-    if a.get("name")==asset:
-        print(a["browser_download_url"])
-        raise SystemExit(0)
-print("ERROR: asset not found:", asset, "in", f"{owner}/{repo}@{tag}", file=sys.stderr)
-print("Available:", [a.get("name") for a in assets], file=sys.stderr)
-raise SystemExit(2)
-PY
-}
-
-download_release_asset () {
-  local owner="$1" repo="$2" tag="$3" asset="$4" out="$5"
-  local url
-  url="$(get_release_asset_url "$owner" "$repo" "$tag" "$asset")"
-  echo "[DL] ${owner}/${repo}@${tag} :: ${asset}"
-  mkdir -p "$(dirname "$out")"
-  curl -L --retry 5 --retry-delay 2 -o "$out" "$url"
-}
-
-# -------- Paths --------
-ROOT_DIR="$(git -C "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")" rev-parse --show-toplevel)"
+# The repository this script belongs to, a Git checkout or not.
+ROOT_DIR="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../.." && pwd)"
+# shellcheck source=download.sh
+source "${ROOT_DIR}/scripts/bash/download.sh"
 WEIGHTS_DIR="${WEIGHTS_DIR:-${ROOT_DIR}/weights}"
 NLF_DIR="${NLF_DIR:-${WEIGHTS_DIR}/nlf}"
 YOLO_DIR="${YOLO_DIR:-${WEIGHTS_DIR}/yolo}"
 
+usage () {
+  echo "usage: $0 [--instanthmr]"
+  echo "  NLF and the person detectors into ${WEIGHTS_DIR} (WEIGHTS_DIR overrides),"
+  echo "  then the TensorRT engines settings.py selects, for this GPU."
+  echo "  --instanthmr  also InstantHMR's files (scripts/bash/fetch_instanthmr.sh)"
+}
+INSTANTHMR=0
+for arg in "$@"; do
+  case "${arg}" in
+    --instanthmr) INSTANTHMR=1 ;;
+    -h|--help) usage; exit 0 ;;
+    *) usage >&2; exit 2 ;;
+  esac
+done
+
 mkdir -p "${NLF_DIR}" "${YOLO_DIR}"
 
-# -------- NLF assets --------
-NLF_OWNER="isarandi"
-NLF_REPO="nlf"
-TAG_S="v0.2.2"
-ASSET_S="nlf_s_multi_0.2.2.torchscript"
-TAG_L="v0.3.2"
-ASSET_L="nlf_l_multi_0.3.2.torchscript"
-
-download_release_asset "${NLF_OWNER}" "${NLF_REPO}" "${TAG_S}" "${ASSET_S}" "${NLF_DIR}/${ASSET_S}"
-download_release_asset "${NLF_OWNER}" "${NLF_REPO}" "${TAG_L}" "${ASSET_L}" "${NLF_DIR}/${ASSET_L}"
+# -------- NLF --------
+# The model of settings.nlf_path, from NLF's GitHub release.
+fetch_checked "${NLF_DIR}" "nlf_s_multi_0.2.2.torchscript" \
+  "https://github.com/isarandi/nlf/releases/download/v0.2.2/nlf_s_multi_0.2.2.torchscript" \
+  "554281115fcc296816610c647c46b583fc26ec766843c82bc5a0bd1469576479"
 
 # -------- Detector weights download --------
 # All supported detectors are fetched so settings.yolo_model can be changed
@@ -71,43 +48,33 @@ download_release_asset "${NLF_OWNER}" "${NLF_REPO}" "${TAG_L}" "${ASSET_L}" "${N
 # selected in settings.py -- otherwise a default install pays 18 exports for
 # engines it will never load. Override YOLO_EXPORT_MODELS to build more.
 YOLO_MODELS="${YOLO_MODELS:-yolo11n yolo26n yolov10n}"
-# Which detector settings.py selects; fall back if the import is unavailable.
-SRC_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)/src"
-YOLO_SELECTED="$(PYTHONPATH="${SRC_DIR}" python3 -c \
-  'from rtcosmik.config_loader import settings; print(settings.yolo_model)' \
-  2>/dev/null || echo yolo11n)"
+# What settings.py selects: the detector, the image size of the per-view
+# engines (settings.yolo_imgsz) and <height>x<width> of the tiled one
+# (settings.yolo_tiled_imgsz). Engines built for anything else would not be
+# the ones a run looks for.
+SELECTED="$(PYTHONPATH="${ROOT_DIR}/src" python3 -c '
+from rtcosmik.config_loader import settings as s
+print(s.yolo_model, int(s.yolo_imgsz), "%dx%d" % tuple(s.yolo_tiled_imgsz))')" || {
+  echo "[ERR] cannot read settings.py (above): fix it, then run this script again" >&2
+  exit 1
+}
+read -r YOLO_SELECTED IMGSZ TILED_IMGSZ <<< "${SELECTED}"
 YOLO_EXPORT_MODELS="${YOLO_EXPORT_MODELS:-${YOLO_SELECTED}}"
-# The detector image size of the per-view engines (settings.yolo_imgsz).
-IMGSZ="$(PYTHONPATH="${SRC_DIR}" python3 -c \
-  'from rtcosmik.config_loader import settings as s; print(int(s.yolo_imgsz))' \
-  2>/dev/null || true)"
-if [[ -z "${IMGSZ}" ]]; then
-  IMGSZ=640
-  echo "[WARN] cannot read settings.yolo_imgsz; building the per-view engines for ${IMGSZ}"
-fi
-# <height>x<width> of the tiled detector image (settings.yolo_tiled_imgsz).
-TILED_IMGSZ="$(PYTHONPATH="${SRC_DIR}" python3 -c \
-  'from rtcosmik.config_loader import settings as s; print("%dx%d" % tuple(s.yolo_tiled_imgsz))' \
-  2>/dev/null || true)"
-if [[ -z "${TILED_IMGSZ}" ]]; then
-  TILED_IMGSZ="736x1280"
-  echo "[WARN] cannot read settings.yolo_tiled_imgsz; building the tiled engine for ${TILED_IMGSZ}"
-fi
 
 for MODEL in ${YOLO_MODELS}; do
   MODEL_PT="${YOLO_DIR}/${MODEL}.pt"
-  if [[ -f "${MODEL_PT}" ]]; then
-    echo "[OK] ${MODEL}.pt already present"
-    continue
-  fi
   if [[ "${MODEL}" == "yolov10n" ]]; then
     # v10 is not in the ultralytics asset releases.
-    download_release_asset "THU-MIG" "yolov10" "v1.1" "yolov10n.pt" "${MODEL_PT}"
+    fetch_checked "${YOLO_DIR}" "yolov10n.pt" \
+      "https://github.com/THU-MIG/yolov10/releases/download/v1.1/yolov10n.pt" \
+      "61b91ffc99b284792dca49bf40216945833cc2a515e1a742954e6e9327cfc19e"
+  elif [[ -f "${MODEL_PT}" ]]; then
+    echo "[OK] ${MODEL}.pt already present"
   else
     echo "[INFO] Downloading ${MODEL}.pt via ultralytics"
     ( cd "${YOLO_DIR}" && python3 -c "from ultralytics import YOLO; YOLO('${MODEL}.pt')" )
+    [[ -f "${MODEL_PT}" ]] || { echo "[ERR] ${MODEL}.pt not obtained" >&2; exit 2; }
   fi
-  [[ -f "${MODEL_PT}" ]] || { echo "[ERR] ${MODEL}.pt not obtained" >&2; exit 2; }
 done
 
 # -------- Export TensorRT engines, one per supported camera count --------
