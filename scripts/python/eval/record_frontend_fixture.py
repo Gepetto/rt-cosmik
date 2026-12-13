@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
 """Record the front end's per-view output on one offline trial, as a test fixture.
 
-Runs the current detector + NLF front end exactly as the offline path of
-``run_pipeline.py`` does (same settings, same calibration, same video source),
-and stores what :func:`rtcosmik.front_end.views.extract_views` returns for every frame.
+Runs the front end of the settings (detection and ``settings.pose_estimator``,
+:class:`~rtcosmik.front_end.estimator.EstimatorFrontEnd`) exactly as the offline
+path of ``run_pipeline.py`` does (same settings, same calibration, same video
+source), and stores the ``Views`` it gives for every frame, held views included.
 Everything downstream of the front end (fusion, world transform, filter, IK) can
 then be replayed on the CPU from this file, with no GPU and no model weights;
 see ``tests/characterization``.
@@ -38,8 +39,7 @@ import numpy as np
 import torch
 
 from rtcosmik.config_loader import settings
-from rtcosmik.front_end.nlf.estimator import NLFEstimator
-from rtcosmik.front_end.views import extract_views
+from rtcosmik.front_end.estimator import EstimatorFrontEnd
 from rtcosmik.camera.cam_utils import load_camera_parameters, load_world_transformation
 from rtcosmik.utils.VideoReader import OfflineVideoSource
 from rtcosmik.utils.dataset import add_trial_arguments, load_subject, resolve_trial
@@ -48,7 +48,8 @@ from rtcosmik.model_weights import estimator_arguments
 LOGGER = logging.getLogger(__name__)
 
 #: Bumped whenever the layout of frontend.npz changes.
-FIXTURE_FORMAT = 1
+#: 2: the held views of every frame (``held``), and the estimator in meta.json.
+FIXTURE_FORMAT = 2
 
 
 def _sha256(path):
@@ -93,7 +94,7 @@ class FrontendRecorder:
         self.keypoints, self.keypoints_present = [], []
         self.poses3d, self.poses3d_present = [], []
         self.uncertainties, self.uncertainties_present = [], []
-        self.valid = []
+        self.valid, self.held = [], []
 
     def add(self, views):
         C, J = self.num_cameras, self.num_points
@@ -118,6 +119,10 @@ class FrontendRecorder:
         valid[list(views.valid_cam_ids)] = True
         if list(views.valid_cam_ids) != list(np.flatnonzero(valid)):
             raise ValueError(f"valid_cam_ids not ascending: {views.valid_cam_ids}")
+        held = np.zeros(C, dtype=bool)
+        held[list(views.held)] = True
+        if tuple(views.held) != tuple(np.flatnonzero(held)):
+            raise ValueError(f"held not ascending: {views.held}")
 
         self.keypoints.append(keypoints)
         self.keypoints_present.append(kp_present)
@@ -126,6 +131,7 @@ class FrontendRecorder:
         self.uncertainties.append(uncertainties)
         self.uncertainties_present.append(unc_present)
         self.valid.append(valid)
+        self.held.append(held)
 
     @staticmethod
     def _checked(array, shape, dtype):
@@ -144,12 +150,13 @@ class FrontendRecorder:
             uncertainties=np.stack(self.uncertainties),
             uncertainties_present=np.array(self.uncertainties_present, dtype=bool),
             valid=np.stack(self.valid),
+            held=np.stack(self.held),
         )
 
 
 def main(args):
-    # The front end's numerics depend on the inference precision, which
-    # NLFEstimator sets itself (rtcosmik.front_end.estimator.set_inference_precision).
+    # The front end's numerics depend on the inference precision, which the
+    # estimator sets itself (rtcosmik.front_end.estimator.set_inference_precision).
     W, H = settings.width, settings.height
     cam_params_path, video_paths, subject_path, _ = resolve_trial(args)
     camera_ids = list(args.cameras)
@@ -161,12 +168,8 @@ def main(args):
     height, weight, gender = load_subject(subject_path)
 
     num_cameras = len(video_paths)
-    estimator_args = estimator_arguments(settings, num_cameras, "nlf")
-    est = NLFEstimator(
-        **estimator_args,
-        image_size=(W, H),
-        cam_Ks=mtxs,
-    )
+    estimator_args = estimator_arguments(settings, num_cameras)
+    front_end = EstimatorFrontEnd(settings, mtxs, image_size=(W, H))
 
     recorder = FrontendRecorder(num_cameras, len(settings.nlf_indices))
     src = OfflineVideoSource(paths=video_paths, size_wh=(W, H), loop=False)
@@ -175,8 +178,8 @@ def main(args):
             frames = src.read()
             if frames is None:
                 break
-            nlf_out, _, _, _ = est.estimate_from_frames(frames)
-            recorder.add(extract_views(nlf_out, num_cameras))
+            views, _ = front_end(frames)
+            recorder.add(views)
             if len(recorder.valid) % 100 == 0:
                 LOGGER.info("%d frames recorded", len(recorder.valid))
     finally:
@@ -205,6 +208,7 @@ def main(args):
         "code": {"commit": _git("rev-parse", "HEAD"),
                  "tracked_files_modified": None if dirty is None else bool(dirty)},
         "settings": {"width": W, "height": H, "device": str(settings.device),
+                     "pose_estimator": settings.pose_estimator,
                      "nlf_model": Path(settings.nlf_path).name,
                      "nlf_backend": settings.nlf_backend,
                      "detection_mode": estimator_args["detection"],

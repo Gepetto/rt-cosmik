@@ -13,9 +13,8 @@ import meshcat
 import meshcat.geometry as g
 
 import numpy as np
-import torch
-from rtcosmik.front_end.nlf.estimator import NLFEstimator, DisplayConsumer
-from rtcosmik.front_end.views import extract_views
+from rtcosmik.front_end.estimator import EstimatorFrontEnd
+from rtcosmik.front_end.preview import DisplayConsumer
 from rtcosmik.config_loader import settings
 from rtcosmik.camera.cam_utils import (
     anchor_first, load_camera_parameters, load_world_transformation, select_live_cameras)
@@ -23,7 +22,6 @@ from rtcosmik.camera.camera import Camera
 from rtcosmik.utils.mp_utils import create_camera_shared_ressources, run_session
 from rtcosmik.utils.VideoReader import OfflineVideoSource
 from rtcosmik.utils.dataset import TRIAL_CLI_EPILOG, add_trial_arguments, resolve_trial
-from rtcosmik.model_weights import estimator_arguments
 from rtcosmik.fusion import Fusion
 from rtcosmik.pipeline.frame_pipeline import Calibration
 
@@ -135,30 +133,21 @@ def main(args):
         src = OfflineVideoSource(paths=paths, size_wh=(W, H), loop=False)
         try:
 
-            est = NLFEstimator(
-                **estimator_arguments(settings, len(paths), "nlf"),
-                image_size=(W, H),
-                cam_Ks=mtxs,
-            )
+            front_end = EstimatorFrontEnd(settings, mtxs, image_size=(W, H))
 
             while True:
                 frames = src.read()
                 if frames is None:
                     break
 
-                nlf_out, infer_ms, yres, boxes = est.estimate_from_frames(frames)
-
-                views = extract_views(nlf_out, NUM_CAMERAS)
+                views, _ = front_end(frames)
                 fused = fusion(views)
                 if not fused.views:
                     continue
-                p3d = fused.points
 
-                poses_triangul = torch.from_numpy(p3d).to(dtype=torch.float32)
-                poses_cam0=nlf_out['poses3d'][0]/1000
-
-                if nlf_out['poses3d'][0].shape[0] > 0:
-                    points_all = poses_cam0.view(-1, 3).cpu().numpy().T
+                # Camera 0's own landmarks, in metres in its frame, beside the fused ones.
+                if views.poses3d[0] is not None:
+                    points_all = np.asarray(views.poses3d[0], dtype=np.float32).T
                 
                     colors = np.zeros_like(points_all)
                     colors[0, :] = 1.0  # R
@@ -169,7 +158,7 @@ def main(args):
                         g.PointCloud(position=points_all, color=colors, size=0.02)
                     )
 
-                    points_all2 = poses_triangul.view(-1, 3).cpu().numpy().T
+                    points_all2 = fused.points.astype(np.float32).T
                     colors2 = np.zeros_like(points_all2)
                     colors2[0, :] = 0.0  # R
                     colors2[1, :] = 0.0  # G

@@ -211,7 +211,7 @@ class FramePipeline:
         if not front_end:     # as `front_end or ...` did
             # Imported here so FramePipeline itself loads without the GPU stack.
             from rtcosmik.front_end.estimator import EstimatorFrontEnd
-            front_end = EstimatorFrontEnd(settings, calibration, surface=collision_body)
+            front_end = EstimatorFrontEnd(settings, calibration.intrinsics, surface=collision_body)
         self.front_end = front_end
         # The person's collision body: None until fitted, after each calibration.
         self._fits_body = collision_body

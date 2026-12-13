@@ -366,7 +366,7 @@ def test_detecting_when_lost_tracks_the_sample_like_detection_on_every_frame(gpu
         chosen = copy.copy(settings)
         chosen.detection_trigger = trigger
         chosen.nlf_backend, chosen.detection_mode = "torchscript", "per_view"   # as measured
-        front_end, views = EstimatorFrontEnd(chosen, calibration, image_size=(W, H)), []
+        front_end, views = EstimatorFrontEnd(chosen, calibration.intrinsics, image_size=(W, H)), []
 
         def recorded(frame_set, front_end=front_end, views=views):
             views.append(front_end(frame_set))

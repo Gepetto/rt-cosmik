@@ -225,7 +225,7 @@ def test_the_backends_give_the_same_landmarks_and_joint_angles_on_the_sample(nlf
         chosen = copy.copy(settings)
         chosen.nlf_backend, chosen.nlf_engine_path = backend, str(engine_path)
         chosen.detection_mode = "per_view"      # the backends compared on the same boxes
-        front_end, views = EstimatorFrontEnd(chosen, calibration, image_size=(W, H)), []
+        front_end, views = EstimatorFrontEnd(chosen, calibration.intrinsics, image_size=(W, H)), []
 
         def recorded(frame_set, front_end=front_end, views=views):
             views.append(front_end(frame_set))

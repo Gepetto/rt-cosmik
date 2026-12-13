@@ -49,7 +49,10 @@ def load_views(frontend):
         uncertainties = (frontend["uncertainties"][f]
                          if frontend["uncertainties_present"][f] else None)
         valid_cam_ids = [int(c) for c in np.flatnonzero(frontend["valid"][f])]
-        yield Views(keypoints, poses3d, uncertainties, valid_cam_ids)
+        # Fixtures from format 2 on hold the held views; earlier ones, none.
+        held = (tuple(int(c) for c in np.flatnonzero(frontend["held"][f]))
+                if "held" in frontend else ())
+        yield Views(keypoints, poses3d, uncertainties, valid_cam_ids, held)
 
 
 def in_reference_frame(frontend):

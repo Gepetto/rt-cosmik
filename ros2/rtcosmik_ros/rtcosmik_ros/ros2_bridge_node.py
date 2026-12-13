@@ -576,7 +576,7 @@ class RTCosmikMarkerBridge(Node):
                                       world_R=self._world_r1_cam, world_T=self._world_t1_cam)
             pipeline = FramePipeline(
                 settings, calibration,
-                front_end=EstimatorFrontEnd(settings, calibration,
+                front_end=EstimatorFrontEnd(settings, calibration.intrinsics,
                                             image_size=(self._frame_shape[1], self._frame_shape[0]),
                                             surface=True),
                 logger=self._core_logger, collision_body=True)

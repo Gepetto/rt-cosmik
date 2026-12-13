@@ -206,12 +206,13 @@ def estimator_arguments(settings, num_cameras, pose_estimator=None):
             "backend": settings.nlf_backend, "engine_path": settings.nlf_engine_path}
 
 
-def estimator_class(settings):
-    """The estimator class of ``settings.pose_estimator``, which
-    :func:`estimator_arguments` gives the arguments of: NLF's, or InstantHMR's
-    (the same detection, :class:`~rtcosmik.front_end.estimator.PoseEstimator`,
-    another model for the landmarks)."""
-    if settings.pose_estimator == "instanthmr":
+def estimator_class(settings, pose_estimator=None):
+    """The estimator class of ``pose_estimator`` (None for
+    ``settings.pose_estimator``), which :func:`estimator_arguments` gives the
+    arguments of: NLF's, or InstantHMR's (the same detection,
+    :class:`~rtcosmik.front_end.estimator.PoseEstimator`, another model for the
+    landmarks)."""
+    if (pose_estimator or settings.pose_estimator) == "instanthmr":
         from rtcosmik.front_end.instanthmr.estimator import InstantHMREstimator
         return InstantHMREstimator
     from rtcosmik.front_end.nlf.estimator import NLFEstimator

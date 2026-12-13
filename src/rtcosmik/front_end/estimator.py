@@ -666,32 +666,40 @@ class PoseEstimator:
 
 
 class EstimatorFrontEnd:
-    """The default front end: person detection and the pose estimator of
-    ``settings.pose_estimator``, then per-view ``Views``.
+    """The default front end: person detection and a pose estimator, then
+    per-view ``Views``; the one way to run an estimator on frames.
 
     Args:
+        settings: the settings; their ``pose_estimator`` unless one is given.
+        intrinsics: per-camera 3x3 K matrices, in camera order; their number is
+            the number of cameras.
         image_size: ``(width, height)`` of the frames; None for the settings' size.
         surface: also locate on demand (:meth:`surface`) the person's surface:
             True for the points of their collision body
             (:func:`~rtcosmik.human_model.collision_body.surface_points`), or a
             sequence of SMPL-X template vertices.
+        pose_estimator: ``"nlf"`` or ``"instanthmr"``; None for
+            ``settings.pose_estimator``. Placing the cameras asks for NLF.
     """
 
-    def __init__(self, settings, calibration, image_size=None, surface=False):
-        self._num_cameras = calibration.num_cameras
-        if settings.pose_estimator != "nlf" and settings.fusion == "invvar":
+    def __init__(self, settings, intrinsics, image_size=None, surface=False, pose_estimator=None):
+        pose_estimator = pose_estimator or settings.pose_estimator
+        self._num_cameras = len(intrinsics)
+        if pose_estimator != "nlf" and settings.fusion == "invvar":
             LOGGER.info("[INFO] fusion 'invvar': %s gives no uncertainties, so the views are "
-                        "weighted equally, as fusion 'mean' weights them", settings.pose_estimator)
-        self.estimator = estimator_class(settings)(
-            **estimator_arguments(settings, self._num_cameras),
+                        "weighted equally, as fusion 'mean' weights them", pose_estimator)
+        self.estimator = estimator_class(settings, pose_estimator)(
+            **estimator_arguments(settings, self._num_cameras, pose_estimator),
             image_size=image_size or (settings.width, settings.height),
-            cam_Ks=calibration.intrinsics,
+            cam_Ks=intrinsics,
             surface_indices=(surface_points()[0] if surface is True else list(surface) if surface
                              else None),
         )
+        self._last = None    # the last call's estimator output and tracked boxes
 
     def __call__(self, frames):
-        out, infer_ms, _, _ = self.estimator.estimate_from_frames(frames)
+        out, infer_ms, _, boxes = self.estimator.estimate_from_frames(frames)
+        self._last = (out, boxes)
         return (extract_views(out, self._num_cameras, held=self.estimator.held_views),
                 dict(infer_ms))
 
@@ -699,3 +707,16 @@ class EstimatorFrontEnd:
         """The person's surface points in the last frame's views, as ``Views``."""
         return extract_views(self.estimator.surface(), self._num_cameras,
                              held=self.estimator.held_views)
+
+    def draw(self, frames):
+        """``frames`` with the last call's landmarks and tracked box drawn over
+        each view, and its camera number: the frames that call took.
+
+        Raises:
+            RuntimeError: no frame was estimated yet.
+        """
+        if self._last is None:
+            raise RuntimeError("draw() needs a frame estimated first")
+        out, boxes = self._last
+        return self.estimator.visualize_frames(frames, out, boxes=boxes, draw_boxes=True,
+                                               put_text=True, text_prefix="cam")

@@ -203,6 +203,7 @@ python3 scripts/python/eval/frame_drops.py output/<run>/markers.csv
 
 ## Related entry points
 
-`run_nlf_inference.py` (pose estimation only) and `run_triangulation.py`
-(through triangulation) accept the same trial arguments, which is handy for
-isolating a stage.
+`run_pose_estimation.py` (the pose estimator of `settings.py` only, each
+view's landmarks and box drawn over its image) and `run_triangulation.py`
+(through fusion, in 3D) accept the same trial arguments, which is handy for
+isolating a stage or checking a rig.

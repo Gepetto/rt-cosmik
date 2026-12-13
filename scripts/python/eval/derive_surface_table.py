@@ -64,7 +64,7 @@ def trial_shares(dataset, trial, vertices, cameras, max_frames):
     calibration = Calibration(intrinsics=intrinsics, projections=projections, world_R=world_R,
                               world_T=world_T)
     size = (settings.width, settings.height)
-    front_end = EstimatorFrontEnd(settings, calibration, image_size=size, surface=vertices)
+    front_end = EstimatorFrontEnd(settings, intrinsics, image_size=size, surface=vertices)
     pipeline = FramePipeline(settings, calibration, subject=load_subject(subject_path), front_end=front_end)
     fusion = Fusion(calibration, len(vertices), settings.fusion)
     source = OfflineVideoSource(paths=[str(p) for p in video_paths], size_wh=size, loop=False)

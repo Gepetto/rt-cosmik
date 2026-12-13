@@ -1,4 +1,8 @@
 #!/usr/bin/env python3
+"""Run the pose estimator of the settings (settings.pose_estimator) live on the
+rig, or offline over one recorded trial, and show each view's landmarks and
+tracked box over its image: a check of the rig before a session.
+"""
 import sys
 from pathlib import Path
 
@@ -12,8 +16,8 @@ from pathlib import Path
 
 import cv2
 import numpy as np
-import torch
-from rtcosmik.front_end.nlf.estimator import NLFEstimator, DisplayConsumer
+from rtcosmik.front_end.estimator import EstimatorFrontEnd
+from rtcosmik.front_end.preview import DisplayConsumer
 from rtcosmik.config_loader import settings
 from rtcosmik.camera.cam_utils import (
     load_camera_parameters, select_live_cameras)
@@ -21,7 +25,6 @@ from rtcosmik.camera.camera import Camera
 from rtcosmik.utils.mp_utils import create_camera_shared_ressources, run_session
 from rtcosmik.utils.VideoReader import OfflineVideoSource
 from rtcosmik.utils.dataset import TRIAL_CLI_EPILOG, add_trial_arguments, resolve_trial
-from rtcosmik.model_weights import estimator_arguments
 
 from multiprocessing import set_start_method
 
@@ -104,11 +107,7 @@ def main(args):
         try:
 
 
-            est = NLFEstimator(
-                **estimator_arguments(settings, len(paths), "nlf"),
-                image_size=(W, H),
-                cam_Ks=mtxs,
-            )
+            front_end = EstimatorFrontEnd(settings, mtxs, image_size=(W, H))
 
             cv2.namedWindow("Visualization", cv2.WINDOW_NORMAL)
 
@@ -117,18 +116,11 @@ def main(args):
                 if frames is None:
                     break
 
-                nlf_out, infer_ms, yres, boxes = est.estimate_from_frames(frames)
+                _, infer_ms = front_end(frames)
 
                 print(f"Timings to perform inference = {infer_ms}")
 
-                vis_frames = est.visualize_frames(
-                    frames,
-                    nlf_out,
-                    boxes=boxes,
-                    draw_boxes=True,
-                    put_text=True,
-                    text_prefix="cam",
-                )
+                vis_frames = front_end.draw(frames)
                 vis = np.hstack(vis_frames)
 
                 cv2.imshow("Visualization", vis)
@@ -145,7 +137,7 @@ def main(args):
 
 if __name__ == "__main__":
     p = argparse.ArgumentParser(
-        description="Run NLF inference live, or offline over one recorded trial.",
+        description="Run the pose estimator live, or offline over one recorded trial.",
         epilog=TRIAL_CLI_EPILOG,
         formatter_class=argparse.RawDescriptionHelpFormatter,
     )

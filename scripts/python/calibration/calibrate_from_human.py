@@ -47,19 +47,17 @@ LOGGER = logging.getLogger(__name__)
 
 def landmarks(videos, cameras, intrinsics):
     """(F, C, J, 3) landmarks of the recording, in each camera's frame."""
-    from rtcosmik.model_weights import estimator_arguments
-    from rtcosmik.front_end.nlf.estimator import NLFEstimator
-    from rtcosmik.front_end.views import extract_views
+    from rtcosmik.front_end.estimator import EstimatorFrontEnd
     from rtcosmik.utils.VideoReader import OfflineVideoSource
 
-    estimator = NLFEstimator(**estimator_arguments(settings, len(cameras), "nlf"),
-                             image_size=(settings.width, settings.height), cam_Ks=intrinsics)
+    # The cameras are placed with NLF, whatever settings.pose_estimator.
+    front_end = EstimatorFrontEnd(settings, intrinsics, pose_estimator="nlf")
     source = OfflineVideoSource(paths=[videos / f"camera_{c}.mp4" for c in cameras],
                                 size_wh=(settings.width, settings.height), loop=False)
     poses = []
     try:
         while (frames := source.read()) is not None:
-            views = extract_views(estimator.estimate_from_frames(frames)[0], len(cameras))
+            views, _ = front_end(frames)
             poses.append(view_landmarks(views, len(settings.marker_names)))
     finally:
         source.release()

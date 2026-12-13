@@ -116,8 +116,9 @@ def test_landmarks_are_each_views_in_metres_from_the_settings_front_end(monkeypa
     assert source.size_wh == (settings.width, settings.height) and not source.loop
     assert source.released
     (estimator,) = FakeEstimator.built
-    expected = {**model_weights.estimator_arguments(settings, 2),
-                "image_size": (settings.width, settings.height), "cam_Ks": intrinsics}
+    expected = {**model_weights.estimator_arguments(settings, 2, "nlf"),
+                "image_size": (settings.width, settings.height), "cam_Ks": intrinsics,
+                "surface_indices": None}
     assert estimator.arguments.keys() == expected.keys()
     assert all(np.array_equal(estimator.arguments[k], v) if k == "cam_Ks"
                else estimator.arguments[k] == v for k, v in expected.items())

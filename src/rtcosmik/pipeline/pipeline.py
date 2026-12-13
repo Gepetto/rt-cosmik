@@ -154,7 +154,7 @@ class PipelineProcess(Process):
                                   world_R=self.world_R1_cam, world_T=self.world_T1_cam)
         pipeline = FramePipeline(
             self.settings, calibration, subject=self.subject,
-            front_end=EstimatorFrontEnd(self.settings, calibration,
+            front_end=EstimatorFrontEnd(self.settings, calibration.intrinsics,
                                         image_size=(self.frame_shape[1], self.frame_shape[0])),
             logger=self.logger)
         self.solver = pipeline.solver
