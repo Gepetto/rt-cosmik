@@ -1,6 +1,10 @@
 #!/usr/bin/env python3
 """Calibrate the cameras with a checkerboard: intrinsics, then each adjacent pair.
 
+Move the board through the working area, holding it still in each place: a set
+of images, one per camera, is saved by itself each time the board is still in a
+new place, and the window says when there are enough.
+
 A single camera, enough for joint angles, gets its intrinsics only, and so do
 cameras that never see the board together with --no-pairs: facing cameras, for
 instance, which calibrate_from_human.py then places.
@@ -15,7 +19,9 @@ SRC_ROOT = Path(__file__).resolve().parents[3] / "src"
 if str(SRC_ROOT) not in sys.path:
     sys.path.insert(0, str(SRC_ROOT))
 import argparse
+import glob
 import os
+import time
 
 import cv2
 import numpy as np
@@ -24,7 +30,8 @@ from rtcosmik.config_loader import settings
 from rtcosmik.camera.cam_utils import (
     intrinsics_path, load_cam_params, load_camera_manifest, select_live_cameras)
 from rtcosmik.calibration.checkerboard import (
-    calibrate_intrinsics, calibrate_stereo_pair, count_shared_checkerboard_views)
+    PAIR_VIEWS_GOAL, ShotSelector, calibrate_intrinsics, calibrate_stereo_pair,
+    checkerboard_grid, count_shared_checkerboard_views, find_checkerboard)
 from rtcosmik.calibration.files import save_camera_manifest, save_intrinsics, save_stereo_pose
 
 # A pair with fewer shared views is not solved.
@@ -35,8 +42,52 @@ def images_glob(images_root, camera_id):
     return os.path.join(images_root, f"images_calib_cam_{camera_id}", "color", "*.png")
 
 
-def capture(root, camera_ids, images_root):
-    """Show the live views; SPACE saves one image per camera.
+BARS = ("X", "Y", "Size", "Skew")
+TILE = (640, 480)
+GREEN, ORANGE, WHITE = (0, 200, 0), (0, 165, 255), (255, 255, 255)
+FLASH = 0.3  # s, a green frame around the views once saved
+
+
+def draw_capture(frames, camera_ids, corners, selector, size, flash, saved):
+    """Every camera's view, with the board's corners (coloured when still) and its
+    coverage bars, over a line with the pairs' shared views."""
+    bars, pairs = selector.progress()
+    tiles = []
+    for frame, camera_id in zip(frames, camera_ids):
+        tile = cv2.resize(frame, TILE, interpolation=cv2.INTER_NEAREST)
+        if corners[camera_id] is not None:
+            scale = np.array(TILE, np.float32) / frame.shape[1::-1]
+            cv2.drawChessboardCorners(tile, size, (corners[camera_id] * scale).astype(np.float32),
+                                      selector.still(camera_id))
+        cv2.putText(tile, f"cam {camera_id}", (12, 34), cv2.FONT_HERSHEY_SIMPLEX, 1.0, GREEN, 2)
+        cv2.rectangle(tile, (4, 48), (228, 54 + 26 * len(BARS)), (0, 0, 0), -1)
+        for row, (name, value) in enumerate(zip(BARS, bars[camera_id])):
+            top = 54 + 26 * row
+            cv2.rectangle(tile, (70, top), (70 + int(150 * value), top + 18),
+                          GREEN if value >= 1.0 else ORANGE, -1)
+            cv2.rectangle(tile, (70, top), (220, top + 18), WHITE, 1)
+            cv2.putText(tile, name, (12, top + 15), cv2.FONT_HERSHEY_SIMPLEX, 0.55, WHITE, 1)
+        if flash:
+            cv2.rectangle(tile, (0, 0), (TILE[0] - 1, TILE[1] - 1), GREEN, 12)
+        tiles.append(tile)
+    view = np.hstack(tiles)
+
+    status = [f"cam {a}-{b}: {count}/{PAIR_VIEWS_GOAL} shared" for (a, b), count in pairs.items()]
+    status.append(f"{saved} saved")
+    status.append("enough: q to calibrate" if selector.enough() else "q finishes")
+    line = np.zeros((40, view.shape[1], 3), np.uint8)
+    cv2.putText(line, "   ".join(status), (12, 28), cv2.FONT_HERSHEY_SIMPLEX, 0.7,
+                GREEN if selector.enough() else WHITE, 2)
+    return np.vstack([view, line])
+
+
+def capture(root, camera_ids, pairs, images_root):
+    """Show the live views and save the board's views by themselves; q finishes.
+
+    A set of images, one per camera, is saved each time the board is held still
+    in a new place (checkerboard.ShotSelector); bars on each view show how well
+    it is covered, and the window and the terminal say when there are enough.
+    The previous capture's images of these cameras are deleted first.
 
     Each camera is the device behind its id (select_live_cameras): by its USB
     port when the calibration in ``root`` records one, so calibrating some
@@ -55,28 +106,42 @@ def capture(root, camera_ids, images_root):
     folders = [os.path.dirname(images_glob(images_root, c)) for c in camera_ids]
     for folder in folders:
         os.makedirs(folder, exist_ok=True)
+        previous = glob.glob(os.path.join(folder, "img_*.png"))
+        for path in previous:
+            os.remove(path)
+        if previous:
+            print(f"Deleted the previous capture's {len(previous)} images in {folder}")
 
-    print("SPACE saves one image per camera, ESC or q finishes.")
-    saved = 0
+    size, _ = checkerboard_grid()
+    selector = None
+    print("Move the checkerboard through the working area and hold it still in each place:\n"
+          "each new view is saved by itself. ESC or q finishes.")
+    saved, told, flash_until = 0, False, 0.0
     try:
         while True:
             frames = [cap.read()[1] for cap in captures]
             if any(frame is None for frame in frames):
                 continue
-            tiles = [cv2.resize(f, (640, 480), interpolation=cv2.INTER_NEAREST)
-                     for f in frames]
-            for tile, camera_id in zip(tiles, camera_ids):
-                cv2.putText(tile, f"cam {camera_id}", (12, 34),
-                            cv2.FONT_HERSHEY_SIMPLEX, 1.0, (0, 255, 0), 2)
-            cv2.imshow("calibration", np.hstack(tiles))
-
-            key = cv2.waitKey(1) & 0xFF
-            if key == 32:  # SPACE
+            if selector is None:
+                selector = ShotSelector({camera_id: frame.shape[1::-1]
+                                         for camera_id, frame in zip(camera_ids, frames)},
+                                        pairs, size)
+            corners = {camera_id: find_checkerboard(frame, size, refine=False, fast=True)
+                       for camera_id, frame in zip(camera_ids, frames)}
+            if selector.offer(corners):
                 for frame, folder in zip(frames, folders):
                     cv2.imwrite(os.path.join(folder, f"img_{saved}.png"), frame)
                 saved += 1
-                print(f"  saved image set {saved}")
-            elif key in (27, ord("q")):
+                flash_until = time.monotonic() + FLASH
+                print(f"  saved view set {saved}")
+            if not told and selector.enough():
+                print("  enough views: q to calibrate")
+                told = True
+            cv2.imshow("calibration", draw_capture(frames, camera_ids, corners, selector, size,
+                                                   time.monotonic() < flash_until, saved))
+
+            key = cv2.waitKey(1) & 0xFF
+            if key in (27, ord("q")):
                 break
     finally:
         for cap in captures:
@@ -119,7 +184,8 @@ def main():
     cameras, root = args.cameras, args.cam_params
     labels = parse_labels(args.labels)
 
-    devices = {} if args.from_images else capture(root, cameras, args.images)
+    pairs = [] if args.no_pairs else list(zip(cameras[:-1], cameras[1:]))
+    devices = {} if args.from_images else capture(root, cameras, pairs, args.images)
 
     print("\nIntrinsics")
     for camera_id in cameras:
@@ -131,7 +197,6 @@ def main():
         print(f"  camera_{camera_id}: reprojection {float(reproj):.4f} px -> "
               f"{os.path.relpath(path, root)}")
 
-    pairs = [] if args.no_pairs else list(zip(cameras[:-1], cameras[1:]))
     if pairs:
         print("\nStereo pairs")
     else:

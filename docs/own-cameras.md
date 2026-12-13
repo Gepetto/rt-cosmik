@@ -43,12 +43,20 @@ python3 scripts/python/calibration/calibrate_cameras.py --cameras 0 2 4 6
 python3 scripts/python/calibration/set_world_frame.py --cameras 0 2 4 6
 ```
 
-In both, SPACE saves one image per camera and `q` finishes, in a window showing
-every camera: capturing needs a display. Move the checkerboard through the
-working area, keeping it visible to both cameras of each adjacent pair: cameras
-are paired in the order given, and a pair needs at least 6 shots seen by both.
-A single camera gets its intrinsics only. Then point the wand at each position
-of the world frame, in order:
+Both show every camera in a window: capturing needs a display. Move the
+checkerboard slowly through the working area and hold it still for a moment in
+each place: each time it is still somewhere new, one image per camera is saved
+by itself, and the views flash green. Bars on each view show how well the board
+has covered it: across (X), up and down (Y), close (Size) and tilted (Skew).
+Bring the board close to each camera and tilt it to fill them. Keep it visible
+to both cameras of each adjacent pair: cameras are paired in the order given,
+and a pair is calibrated from at least 6 views seen by both, 15 to be enough.
+The window and the terminal say when there are enough views; `q` finishes. A
+capture replaces the previous capture's images of its cameras. A single camera
+gets its intrinsics only.
+
+Then, in `set_world_frame.py`, point the wand at each position of the world
+frame, in order, pressing SPACE at each one (`q` finishes):
 
 - on the floor: the origin, a point along x, and a point of the floor on the
   y side;

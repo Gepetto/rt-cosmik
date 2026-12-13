@@ -315,6 +315,48 @@ class FakeRig:
         return key
 
 
+class FakeVideo(FakeRig):
+    """Cameras showing their images in turn, one per read; q once all are read."""
+
+    def __init__(self, shots):
+        super().__init__(shots, keys=())
+        self.reads = {}
+
+    def device(self, index, api=None):
+        rig = self
+        rig.reads[index] = 0
+
+        class Device:
+            def set(self, *_):
+                return True
+
+            def read(self):
+                images = rig.shots[index]
+                image = images[min(rig.reads[index], len(images) - 1)]
+                rig.reads[index] += 1
+                return True, image.copy()
+
+            def release(self):
+                pass
+
+        return Device()
+
+    def wait_key(self, delay):
+        if not self.window:
+            return super().wait_key(delay)
+        ended = all(self.reads[index] >= len(self.shots[index]) for index in self.reads)
+        return ord("q") if ended else -1
+
+
+#: Frames the board is held at each pose, and moved between two poses.
+HOLD_FRAMES, MOVE_FRAMES = 6, 3
+
+
+def held(images):
+    """Each image for HOLD_FRAMES frames: a board held still, then moved at once."""
+    return [image for image in images for _ in range(HOLD_FRAMES)]
+
+
 def test_capture_saves_and_finishes_without_the_check_window(rig, calibrated, tmp_path,
                                                             monkeypatch):
     # --no-show leaves out the check window; capturing still needs its own.
@@ -343,13 +385,12 @@ CALIBRATED_PORTS = {0: "port-a", 2: "port-b"}
 RECABLED = {0: "port-a", 2: "port-c", 4: "port-b"}
 
 
-def recabled(monkeypatch, root, device_shots, keys):
-    """``root``'s cameras.yaml as calibrated, the devices as recabled; returns the fake rig."""
+def recabled(monkeypatch, root, fake):
+    """``root``'s cameras.yaml as calibrated, the devices as recabled, showing ``fake``'s images."""
     import yaml
     with open(os.path.join(root, "cameras.yaml"), "w") as handle:
         yaml.safe_dump({"cameras": [{"id": i, "bus_info": port}
                                     for i, port in CALIBRATED_PORTS.items()]}, handle)
-    fake = FakeRig(device_shots, keys)
     monkeypatch.setattr(cam_utils, "list_cameras", lambda: {i: "fake" for i in RECABLED})
     monkeypatch.setattr(cam_utils, "camera_bus_info", RECABLED.get)
     monkeypatch.setattr(files, "camera_hardware_info", lambda index: {"bus_info": RECABLED[index]})
@@ -357,15 +398,14 @@ def recabled(monkeypatch, root, device_shots, keys):
     monkeypatch.setattr(cv2, "imshow", fake.imshow)
     monkeypatch.setattr(cv2, "waitKey", fake.wait_key)
     monkeypatch.setattr(cv2, "destroyAllWindows", lambda: None)
-    return fake
 
 
 def test_the_world_frame_pairs_each_view_with_its_intrinsics_after_recabling(
         rig, calibrated, tmp_path, monkeypatch):
     shots = wand_shots(ROBOT_POSITIONS)
     other = [np.full_like(image, 255) for image in shots[2]]
-    recabled(monkeypatch, calibrated, {0: shots[0], 2: other, 4: shots[2]},
-             keys=[32] * 4 + [ord("q")])
+    recabled(monkeypatch, calibrated,
+             FakeRig({0: shots[0], 2: other, 4: shots[2]}, keys=[32] * 4 + [ord("q")]))
     images = str(tmp_path / "images")
 
     run_script("set_world_frame", "--cameras", "0", "2", "--robot",
@@ -383,9 +423,8 @@ def test_calibrating_again_takes_the_cameras_the_ids_name(rig, tmp_path, monkeyp
         key=lambda path: int(os.path.basename(path)[4:-4]))] for camera_id in PLACEMENTS}
     root = str(tmp_path / "cam_params")
     os.makedirs(root)
-    recabled(monkeypatch, root, {0: shots[0], 2: [np.full_like(i, 255) for i in shots[2]],
-                                 4: shots[2]},
-             keys=[32] * len(shots[0]) + [ord("q")])
+    recabled(monkeypatch, root, FakeVideo({0: held(shots[0]), 4: held(shots[2]),
+                                         2: held([np.full_like(i, 255) for i in shots[2]])}))
     with open(os.path.join(root, "cameras.yaml"), "a") as handle:
         handle.write("- {id: 6, bus_info: port-d, label: far}\n")
 
@@ -397,3 +436,79 @@ def test_calibrating_again_takes_the_cameras_the_ids_name(rig, tmp_path, monkeyp
     assert cam_utils.load_camera_manifest(root) == {
         0: {"id": 0, "bus_info": "port-a"}, 2: {"id": 2, "bus_info": "port-b"},
         6: {"id": 6, "bus_info": "port-d", "label": "far"}}
+
+
+# --- capture: the views saved by themselves (ticket 75) ------------------------
+
+def moving_board():
+    """The board held at each of the rig's poses in turn, moved between them.
+
+    Returns ``{camera_id: [image]}`` and ``{camera_id: [image of a still pose]}``.
+    """
+    poses = board_poses()
+    frames = []
+    for index, (board_R, board_T) in enumerate(poses):
+        if index:
+            previous_R, previous_T = poses[index - 1]
+            for step in range(1, MOVE_FRAMES + 1):
+                fraction = step / (MOVE_FRAMES + 1)
+                frames.append((previous_R if fraction < 0.5 else board_R,
+                               previous_T + fraction * (board_T - previous_T), False))
+        frames.append((board_R, board_T, True))
+    shots, still = {}, {}
+    for camera_id, placement in PLACEMENTS.items():
+        images = [(render(R, T, *placement), is_still) for R, T, is_still in frames]
+        shots[camera_id] = [image for image, is_still in images
+                            for _ in range(HOLD_FRAMES if is_still else 1)]
+        still[camera_id] = [image for image, is_still in images if is_still]
+    return shots, still
+
+
+@pytest.fixture(scope="module")
+def captured(rig, tmp_path_factory):
+    """calibrate_cameras.py on the moving board, with no key pressed but the final q.
+
+    The images folder holds a previous, longer capture.
+    """
+    shots, still = moving_board()
+    images = tmp_path_factory.mktemp("captured")
+    previous = images / "images_calib_cam_0" / "color"
+    previous.mkdir(parents=True)
+    cv2.imwrite(str(previous / "img_99.png"), np.full((HEIGHT, WIDTH, 3), 255, np.uint8))
+    root = str(tmp_path_factory.mktemp("cam_params"))
+    fake = FakeVideo(shots)
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(cam_utils, "list_cameras", lambda: {0: "fake", 2: "fake"})
+        patch.setattr(cv2, "VideoCapture", fake.device)
+        patch.setattr(cv2, "imshow", fake.imshow)
+        patch.setattr(cv2, "waitKey", fake.wait_key)
+        patch.setattr(cv2, "destroyAllWindows", lambda: None)
+        run_script("calibrate_cameras", "--cameras", "0", "2", "--cam-params", root,
+                   "--images", str(images), live=True)
+    return str(images), root, still
+
+
+def saved_images(images, camera_id):
+    folder = os.path.join(images, f"images_calib_cam_{camera_id}", "color")
+    return [cv2.imread(os.path.join(folder, name)) for name in sorted(os.listdir(folder))]
+
+
+def test_only_the_board_held_still_is_saved(captured):
+    images, _, still = captured
+    for camera_id in PLACEMENTS:
+        saved = saved_images(images, camera_id)
+        assert len(saved) >= 6  # what a pair needs
+        # Each saved image is the board at one of its poses, never moving, and
+        # no pose twice: the previous capture's image is gone.
+        poses = [next((pose for pose, image in enumerate(still[camera_id])
+                       if np.array_equal(image, shot)), None) for shot in saved]
+        assert None not in poses
+        assert len(set(poses)) == len(poses)
+
+
+def test_the_views_saved_by_themselves_place_the_second_camera(captured):
+    _, root, _ = captured
+    _, _, _, rotations, translations = cam_utils.load_camera_parameters(root, camera_ids=[0, 2])
+    R, T = np.asarray(rotations[1]), np.ravel(translations[1])
+    assert np.linalg.norm(T) == pytest.approx(BASELINE, abs=0.005)
+    assert np.allclose(-R.T @ T, [BASELINE, 0.0, 0.0], atol=0.02)

@@ -1,4 +1,5 @@
 """Checkerboard calibration on rendered views of a board seen by cameras of known pose."""
+import glob
 import os
 import sys
 
@@ -144,3 +145,116 @@ def test_corner_order_must_agree_between_the_two_views():
     forward = np.array([[[0.0, 0.0]], [[10.0, 0.0]], [[10.0, 10.0]]])
     assert cb.corners_consistently_ordered(forward, forward + 50.0)
     assert not cb.corners_consistently_ordered(forward, forward[::-1])
+
+
+# --- the views kept while the board moves (ticket 75) --------------------------
+
+BOARD = (6, 7)  # corners per row, rows
+IMAGE = (WIDTH, HEIGHT)
+
+
+def corners_at(x, y, step=30.0, shear=0.0):
+    """A board's corners seen square on, its first corner at (x, y) px, ``step`` px apart.
+
+    ``shear`` slants its columns, as a tilted board does.
+    """
+    columns, rows = np.meshgrid(np.arange(BOARD[0]), np.arange(BOARD[1]))
+    points = np.stack([x + step * (columns + shear * rows), y + step * rows], axis=-1)
+    return points.reshape(-1, 1, 2).astype(np.float32)
+
+
+def held(selector, corners, frames=10):
+    """Offer the same corners ``frames`` times, as a board held still: how many sets were kept."""
+    return sum(selector.offer(corners) for _ in range(frames))
+
+
+def test_a_board_held_still_in_a_new_place_is_kept_once():
+    selector = cb.ShotSelector({0: IMAGE}, [], BOARD)
+    kept = [selector.offer({0: corners_at(250, 150)}) for _ in range(10)]
+    assert kept.count(True) == 1
+    assert not kept[0]  # still over several frames, not one
+
+
+def test_a_moving_board_is_never_kept():
+    selector = cb.ShotSelector({0: IMAGE}, [], BOARD)
+    assert not any(selector.offer({0: corners_at(100 + 3.0 * frame, 150)}) for frame in range(30))
+
+
+def test_a_set_waits_for_the_board_to_be_still_in_every_camera_that_sees_it():
+    # The cameras are not synchronised: a still view and a moving one may show
+    # two poses, and the moving one is blurred.
+    selector = cb.ShotSelector({0: IMAGE, 2: IMAGE}, [(0, 2)], BOARD)
+    assert not any(selector.offer({0: corners_at(250, 150), 2: corners_at(100 + 3.0 * frame, 150)})
+                   for frame in range(10))
+    # A camera that does not see the board holds nothing back.
+    assert held(selector, {0: corners_at(250, 150), 2: None}) == 1
+
+
+def test_a_view_close_to_a_kept_one_is_not_new():
+    selector = cb.ShotSelector({0: IMAGE}, [], BOARD)
+    assert held(selector, {0: corners_at(250, 150)}) == 1
+    assert held(selector, {0: corners_at(270, 160)}) == 0  # 20 px aside
+    assert held(selector, {0: corners_at(400, 150)}) == 1  # 150 px aside
+
+
+def test_a_board_at_the_edge_of_the_image_is_not_new():
+    # Its outer corners may be cut off or misplaced.
+    selector = cb.ShotSelector({0: IMAGE}, [], BOARD)
+    assert held(selector, {0: corners_at(4, 150)}) == 0
+
+
+def test_a_view_both_cameras_share_is_new_to_their_pair():
+    selector = cb.ShotSelector({0: IMAGE, 2: IMAGE}, [(0, 2)], BOARD)
+    left, right = corners_at(250, 150), corners_at(20, 150)
+    assert held(selector, {0: left, 2: None}) == 1
+    assert held(selector, {0: None, 2: right}) == 1
+    assert selector.progress()[1] == {(0, 2): 0}
+    # Each camera saw its view before, never both together.
+    assert held(selector, {0: left, 2: right}) == 1
+    assert selector.progress()[1] == {(0, 2): 1}
+
+
+def test_the_bars_fill_as_the_board_covers_the_image_close_and_tilted():
+    selector = cb.ShotSelector({0: IMAGE}, [], BOARD)
+    for x in (20, 250, 460):
+        for y in (20, 150, 280):
+            held(selector, {0: corners_at(x, y)})
+    x_spread, y_spread, size, skew = selector.progress()[0][0]
+    assert (x_spread, y_spread) == (1.0, 1.0)
+    assert size < 1.0 and skew == 0.0  # far, and never tilted
+    assert not selector.enough()
+
+    held(selector, {0: corners_at(200, 150, step=45)})
+    held(selector, {0: corners_at(200, 100, shear=0.3)})
+    assert selector.progress()[0][0] == [1.0, 1.0, 1.0, 1.0]
+    assert selector.enough()
+
+
+def test_enough_waits_for_each_pair_to_share_enough_views():
+    selector = cb.ShotSelector({0: IMAGE, 2: IMAGE}, [(0, 2)], BOARD)
+
+    def both(**place):
+        return {0: corners_at(**place), 2: corners_at(**place)}
+
+    held(selector, both(x=200, y=150, step=45))
+    held(selector, both(x=200, y=100, shear=0.3))
+    for x in (20, 240, 460):
+        for y in (20, 150, 280):
+            held(selector, both(x=x, y=y))
+    bars, pairs = selector.progress()
+    assert bars == {0: [1.0] * 4, 2: [1.0] * 4}
+    assert pairs == {(0, 2): 11}
+    assert not selector.enough()
+
+    for x in (130, 350):
+        for y in (20, 150):
+            held(selector, both(x=x, y=y))
+    assert selector.progress()[1] == {(0, 2): 15}
+    assert selector.enough()
+
+
+def test_the_quick_search_finds_the_board_and_gives_up_without_one(shots):
+    image = cv2.imread(sorted(glob.glob(shots[0]))[0])
+    assert cb.find_checkerboard(image, BOARD, refine=False, fast=True) is not None
+    blank = np.full((HEIGHT, WIDTH, 3), 255, np.uint8)
+    assert cb.find_checkerboard(blank, BOARD, refine=False, fast=True) is None
