@@ -1,17 +1,13 @@
-"""Recording control and CSV output, owned by the process that produces the data.
+"""Recording control and CSV output, in the process that produces the data.
 
-This used to live in ``ViewerProcess``: the viewer held the keyboard listener,
-the recording flag and the CSV writer, and received markers and joint angles over
-a queue. That coupled three unrelated jobs to the display, and forced the viewer
-process to rebuild the human model for itself -- which it did from ``settings``
-defaults, so it drew a differently sized person than the one being estimated.
+The pipeline process has the calibrated model and the results already, so it
+writes them directly, and the display stays a pure consumer that can be
+dropped when it falls behind.
 
-Recording belongs with the data, not with the drawing. The pipeline process has
-the calibrated model and the results already, so it writes them directly and the
-display becomes a pure consumer that can be dropped when it falls behind.
-
-The recording flag stays a shared ``Value`` because the video writers run as
-separate processes and read it.
+The recording flag is a shared ``Value``: the session's parent toggles it from
+the keyboard, and the pipeline process reads it. It gates the CSV files only:
+each camera process copies its stream to a video file for the whole session
+when ``SAVE_VID`` is on.
 """
 
 import logging
@@ -33,8 +29,8 @@ class Recorder:
             output, ``record_hotkeys`` the keyboard toggle, and
             ``record_on_start`` whether recording begins immediately.
         num_cameras: how many per-camera frame counters to record.
-        saving_flag: optional shared ``Value`` read by the video writers, so a
-            single toggle drives every recorder in the run.
+        saving_flag: optional shared ``Value`` the session's parent toggles
+            from the keyboard; None keeps the recorder's own state.
         logger: optional logger. Messages are pre-formatted rather than passed
             printf-style, because the ROS bridge injects an rclpy logger whose
             ``info(message, **kwargs)`` takes no positional format arguments.

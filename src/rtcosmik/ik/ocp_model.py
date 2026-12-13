@@ -1,19 +1,18 @@
 """Subject-independent OCP geometry, shared by the fatrop and acados MHE backends.
 
-Both backends bake the human's forward kinematics into generated code, so both
-recompile whenever a new person is calibrated -- 20-40 s, in the middle of a live
-session. Everything that differs between people is a *translation*: segment
-lengths (``jointPlacements[j].translation``) and marker offsets
+Both backends bake the human's forward kinematics into generated code: baked
+with one person's geometry, they had to recompile whenever a new person was
+calibrated -- 20-40 s, in the middle of a live session. Everything that differs
+between people is a *translation*: segment lengths
+(``jointPlacements[j].translation``) and marker offsets
 (``frames[f].placement.translation``). Turning those into solver parameters makes
 one generated artefact serve everybody.
 
-Measured on the real 43-dof model, 29 tracked markers (195 parameters):
+Measured on the 43-dof model with 29 tracked markers (195 parameters):
 
     FK regression, parameterized-at-default vs baked ......... 0.0
     subject A's generated FK fed subject B's p, vs B's baked .. 0.0
     acados solve time, baked vs parameterized ................ 0.59 -> 0.60 ms
-
-See ``docs/acados_mhe_ik.md`` for the full measurements.
 
 The dangerous failure mode is not a crash but *silent misalignment*: change
 ``marker_names``, ``SGTS_MKS_MAPPING`` or the URDF and a stale artefact
@@ -42,14 +41,14 @@ MANIFEST_NAME = "ocp_manifest.json"
 #: Measured on 120 frames of real marker data, 43 dof, N=10 (median / p95 / max
 #: solve ms, marker RMSE mm, median frame-to-frame |dq|):
 #:
-#:   acados SQP it=50 tol=1e-4   3.66 /  89.5 / 131.7   1.92   0.0053   <- old default
+#:   acados SQP it=50 tol=1e-4   3.66 /  89.5 / 131.7   1.92   0.0053   <- the default before
 #:   acados SQP it=50 tol=1e-6  11.73 / 185.0 / 212.7   1.03   0.0056
 #:   acados SQP it=10 tol=1e-6  12.31 /  43.2 /  45.8   1.03   0.0056
 #:   acados SQP_RTI              4.85 /   5.9 /   8.7   1.02   0.0049
 #:   fatrop it=100 tol=1e-6     35.70 /  41.0 /  45.7   1.07   0.0041
 #:   fatrop it=10  tol=1e-4     26.86 /  28.8 /  46.5   1.09   0.0042
 #:
-#: Two things this measurement settled. The old acados default was the worst of
+#: Two things this measurement settled. That former acados default was the worst of
 #: both worlds: a 131 ms tail *and* the worst marker fit, because tol=1e-4 stops
 #: before the marker term is properly minimised. And SQP_RTI is not the usual
 #: real-time compromise here -- it matches fully converged SQP on marker RMSE

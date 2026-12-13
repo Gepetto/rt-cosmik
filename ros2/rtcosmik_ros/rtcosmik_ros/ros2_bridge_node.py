@@ -530,7 +530,7 @@ class RTCosmikMarkerBridge(Node):
                        frame_set.stamps)
             return
         width, height = self._frame_shape[1], self._frame_shape[0]
-        source = OfflineVideoSource(paths=self._replay_sources, size_wh=(width, height), loop=False)
+        source = OfflineVideoSource(paths=self._replay_sources, size_wh=(width, height))
         count = 0
         try:
             while not self.stop_event.is_set():

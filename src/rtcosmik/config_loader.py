@@ -35,7 +35,7 @@ PRESETS = {
 }
 
 #: Settings that take one of a fixed set of values; any other value is refused
-#: when the settings load. Fusion follows triangulation.FUSION_RULES, the backend
+#: when the settings load. Fusion follows fusion.FUSION_RULES, the backend
 #: and profile ik.ocp_model.SOLVER_PROFILES (tests/unit/test_config_loader.py
 #: checks both); the others are compared as strings where they are read.
 CHOICES = {

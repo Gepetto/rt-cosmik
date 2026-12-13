@@ -149,7 +149,8 @@ EDGE = 8
 #: same pose, without blur.
 STILL_PX = 2.0
 STILL_FRAMES = 3
-#: Views shared by a pair for enough; calibrate_cameras.py solves one from 6.
+#: Views a pair shares for its calibration to be enough; calibrate_cameras.py
+#: solves a pair from fewer (its MIN_SHARED_VIEWS).
 PAIR_VIEWS_GOAL = 15
 
 

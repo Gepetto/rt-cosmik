@@ -4,10 +4,12 @@ from typing import List, Optional, Tuple
 from queue import Queue, Full, Empty
 import threading
 import os
+import logging
 from pathlib import Path
 import subprocess
 import numpy as np
-import cv2
+
+LOGGER = logging.getLogger(__name__)
 
 @dataclass
 class OfflineVideoSource:
@@ -21,7 +23,6 @@ class OfflineVideoSource:
         paths: the videos, in camera order.
         size_wh: ``(width, height)`` the frames are delivered at.
         queue_size: frames decoded ahead, per video.
-        loop: restart the videos at their end instead of ending.
     """
     # Sentinel pushed onto a stream's queue when that stream reaches its end.
     _EOF = object()
@@ -30,13 +31,10 @@ class OfflineVideoSource:
     paths: List[Path]
     size_wh: Tuple[int, int]
     queue_size: int = 2  # Keeps 2 frames in flight per stream to maintain speed
-    # Offline processing needs the streams to end so the caller's loop can
-    # terminate; looping forever is only useful for open-ended live previews.
-    loop: bool = False
 
     # Internal engine tracking
     _procs: List[subprocess.Popen] = field(default_factory=list, init=False)
-    # Changed from a single Queue to a List of independent Queues
+    # One queue per video, read in lockstep.
     _queues: List[Queue] = field(default_factory=list, init=False)
     _running: bool = field(default=False, init=False)
     _threads: List[threading.Thread] = field(default_factory=list, init=False)
@@ -46,8 +44,7 @@ class OfflineVideoSource:
         self._queues = [Queue(maxsize=self.queue_size) for _ in self.paths]
         # Spawn ffmpeg processes now, as a one-time setup cost -- num_cameras
         # and paths are fixed for the run, so there's no reason to defer this
-        # to the first read() call. Previously this landed inside the first
-        # measured read_times entry as a startup spike.
+        # to the first read() call, whose timing it would otherwise spike.
         try:
             self._start_pipes()
         except Exception:
@@ -69,24 +66,12 @@ class OfflineVideoSource:
                 clean_env.pop(key)
  
         for stream_idx, p in enumerate(self.paths):
-            
-            '''
-            To save output videos to check if they are synchronized
-            filter_graph = (
-                f"scale={w}:{h},"
-                "drawtext=fontfile=/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf:"
-                "text='FRAME\\: %{n}':x=20:y=20:fontcolor=white:fontsize=28:box=1:boxcolor=black@0.6,"
-                "drawtext=fontfile=/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf:"
-                "text='TIME\\: %{pts \\: hms}':x=20:y=60:fontcolor=white:fontsize=28:box=1:boxcolor=black@0.6"
-            )
-            '''
             filter_graph=f"scale={w}:{h}"
  
             command = [
                 'ffmpeg',
                 '-loglevel', 'error',
                 "-hwaccel", 'auto',
-                *(['-stream_loop', '-1'] if self.loop else []),
                 '-i', str(p),
                 '-vf', filter_graph,
                 '-f', 'image2pipe',
@@ -202,11 +187,9 @@ class OfflineVideoSource:
         return False
 
     def release(self):
-        """Thread-safe teardown sequence that safely cleans up pipes 
-        and filters out annoying OS shutdown artifacts.
+        """Stop the decoders and their reader threads, and close their pipes.
 
-        Idempotent: calling it twice, or after __del__ has already run, is a
-        no-op rather than an error.
+        Idempotent: calling it twice is a no-op rather than an error.
         """
         if not self._procs and not self._threads:
             self._running = False
@@ -223,8 +206,8 @@ class OfflineVideoSource:
  
         # Actually WAIT for it to exit before touching stderr. proc.stderr.read()
         # below blocks until EOF, which only arrives once the process is dead --
-        # with -stream_loop -1, ffmpeg finishes its current frame before honoring
-        # SIGTERM, so without this wait/kill step, release() (and therefore the
+        # ffmpeg finishes its current frame before honoring SIGTERM, so without
+        # this wait/kill step, release() (and therefore the
         # whole program) could hang indefinitely on shutdown, only resolved by
         # repeated Ctrl+C forwarding SIGINT into that blocking read.
         for proc in self._procs:
@@ -258,7 +241,7 @@ class OfflineVideoSource:
                             stderr_output = proc.stderr.read()
                             if stderr_output:
                                 for line in stderr_output.decode('utf-8', errors='ignore').splitlines():
-                                    print(f"[FFmpeg Error] {line}")
+                                    LOGGER.warning("[FFmpeg Error] %s", line)
                         except Exception:
                             pass
                         proc.stderr.close()
@@ -279,13 +262,3 @@ class OfflineVideoSource:
  
         self._procs = []
         self._threads = []
-    
-def list_videos(data_dir: Path) -> List[Path]:
-    """The ``.mp4`` files of ``data_dir``, sorted by name.
-
-    Raises:
-        FileNotFoundError: ``data_dir`` does not exist.
-    """
-    if not data_dir.exists():
-        raise FileNotFoundError(f"data dir does not exist: {data_dir}")
-    return [p for p in sorted(data_dir.iterdir()) if p.suffix.lower() in [".mp4"]]

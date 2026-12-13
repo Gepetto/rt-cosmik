@@ -74,6 +74,25 @@ def _joint_axis_in_parent(joint, joint_type):
     return axis / norm
 
 
+def _add_meshes(link_elem, tag, geometry_model, frame_id, material_name=None):
+    """Add to a link a ``<visual>`` or ``<collision>`` (``tag``) per mesh of
+    ``geometry_model`` attached to frame ``frame_id``, with ``material_name``."""
+    for geom in geometry_model.geometryObjects:
+        if geom.parentFrame != frame_id or not geom.meshPath:
+            continue
+        element = ET.SubElement(link_elem, tag)
+        xyz = geom.placement.translation
+        rpy = pin.rpy.matrixToRpy(geom.placement.rotation)
+        ET.SubElement(element, "origin", xyz=f"{xyz[0]:.6f} {xyz[1]:.6f} {xyz[2]:.6f}",
+                      rpy=f"{rpy[0]:.6f} {rpy[1]:.6f} {rpy[2]:.6f}")
+        scale = geom.meshScale
+        ET.SubElement(ET.SubElement(element, "geometry"), "mesh",
+                      filename=_mesh_to_package_uri(geom.meshPath),
+                      scale=f"{scale[0]:.6f} {scale[1]:.6f} {scale[2]:.6f}")
+        if material_name is not None:
+            ET.SubElement(element, "material", name=material_name)
+
+
 def save_scaled_urdf(new_model_name, new_model_path, scaled_model, visual_model=None, collision_model=None):
     """
     Save a scaled Pinocchio model as a URDF file.
@@ -82,6 +101,8 @@ def save_scaled_urdf(new_model_name, new_model_path, scaled_model, visual_model=
         new_model_name (str): Name of the robot model in the URDF root.
         new_model_path (str | Path): Output URDF path.
         scaled_model (pin.Model): Scaled Pinocchio model.
+        visual_model, collision_model (pin.GeometryModel, optional): their
+            meshes are written as each link's visual and collision geometry.
     """
     output_path = Path(new_model_path)
     urdf = ET.Element("robot", name=str(new_model_name))
@@ -102,26 +123,20 @@ def save_scaled_urdf(new_model_name, new_model_path, scaled_model, visual_model=
     for frame in body_frames:
         body_frames_by_joint_id[frame.parentJoint].append(frame)
 
-    # Prefer first non-virtual BODY frame as canonical link for each joint.
+    # Each joint's canonical link, its first non-virtual BODY frame, which also
+    # carries the joint's inertia.
     joint_id_to_link_name = {}
     for joint_id, frames in body_frames_by_joint_id.items():
         non_virtual = [f for f in frames if "virtual" not in f.name]
         chosen = non_virtual[0] if non_virtual else frames[0]
         joint_id_to_link_name[joint_id] = chosen.name
 
-    # One inertial carrier link per joint group.
-    mass_carrier_by_joint = {}
-    for joint_id, frames in body_frames_by_joint_id.items():
-        non_virtual = [f for f in frames if "virtual" not in f.name]
-        chosen = non_virtual[0] if non_virtual else frames[0]
-        mass_carrier_by_joint[joint_id] = chosen.name
-
     for frame in body_frames:
         link_name = frame.name
         parent_joint_idx = frame.parentJoint
         parent_inertia = scaled_model.inertias[parent_joint_idx]
 
-        if frame.name == mass_carrier_by_joint[parent_joint_idx]:
+        if frame.name == joint_id_to_link_name[parent_joint_idx]:
             mass = float(parent_inertia.mass)
             com = np.asarray(parent_inertia.lever).reshape(3)
             inertia_matrix = np.asarray(parent_inertia.inertia).reshape(3, 3)
@@ -150,65 +165,14 @@ def save_scaled_urdf(new_model_name, new_model_path, scaled_model, visual_model=
             izz=f"{inertia_matrix[2, 2]:.9g}",
         )
 
-        # Visual geometry
+        frame_id = scaled_model.getFrameId(link_name)
+        material_name = ("body_color_L" if "left_" in link_name
+                         else "body_color_R" if "right_" in link_name
+                         else "body_color")
         if visual_model is not None:
-            frame_id = scaled_model.getFrameId(link_name)
-            for geom in visual_model.geometryObjects:
-                if geom.parentFrame == frame_id:
-                    mesh_path = geom.meshPath
-                    if not mesh_path:
-                        continue
-                    visual_elem = ET.SubElement(link_elem, "visual")
-                    placement = geom.placement
-                    xyz = placement.translation
-                    rpy = pin.rpy.matrixToRpy(placement.rotation)
-                    ET.SubElement(
-                        visual_elem,
-                        "origin",
-                        xyz=f"{xyz[0]:.6f} {xyz[1]:.6f} {xyz[2]:.6f}",
-                        rpy=f"{rpy[0]:.6f} {rpy[1]:.6f} {rpy[2]:.6f}"
-                    )
-                    geometry_elem = ET.SubElement(visual_elem, "geometry")
-                    scale = geom.meshScale
-                    ET.SubElement(
-                        geometry_elem,
-                        "mesh",
-                        filename=_mesh_to_package_uri(mesh_path),
-                        scale=f"{scale[0]:.6f} {scale[1]:.6f} {scale[2]:.6f}"
-                    )
-                    material_name = (
-                        "body_color_L" if "left_" in link_name
-                        else "body_color_R" if "right_" in link_name
-                        else "body_color"
-                    )
-                    ET.SubElement(visual_elem, "material", name=material_name)
-
-        # Collision geometry
+            _add_meshes(link_elem, "visual", visual_model, frame_id, material_name)
         if collision_model is not None:
-            frame_id = scaled_model.getFrameId(link_name)
-            for geom in collision_model.geometryObjects:
-                if geom.parentFrame == frame_id:
-                    mesh_path = geom.meshPath
-                    if not mesh_path:
-                        continue
-                    collision_elem = ET.SubElement(link_elem, "collision")
-                    placement = geom.placement
-                    xyz = placement.translation
-                    rpy = pin.rpy.matrixToRpy(placement.rotation)
-                    ET.SubElement(
-                        collision_elem,
-                        "origin",
-                        xyz=f"{xyz[0]:.6f} {xyz[1]:.6f} {xyz[2]:.6f}",
-                        rpy=f"{rpy[0]:.6f} {rpy[1]:.6f} {rpy[2]:.6f}"
-                    )
-                    geometry_elem = ET.SubElement(collision_elem, "geometry")
-                    scale = geom.meshScale
-                    ET.SubElement(
-                        geometry_elem,
-                        "mesh",
-                        filename=_mesh_to_package_uri(mesh_path),
-                        scale=f"{scale[0]:.6f} {scale[1]:.6f} {scale[2]:.6f}"
-                    )
+            _add_meshes(link_elem, "collision", collision_model, frame_id)
 
     # Detect free-flyer to skip it in URDF tree joints.
     has_freeflyer = False

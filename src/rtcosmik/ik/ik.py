@@ -26,18 +26,16 @@ except ImportError:
     AcadosModel = AcadosOcp = AcadosOcpSolver = None
 
 def quadprog_solve_qp(P: np.ndarray, q: np.ndarray, G: np.ndarray=None, h: np.ndarray=None, A: np.ndarray=None, b: np.ndarray=None):
-    """_Set up the qp solver using quadprog API_
+    """Solve the QP min 1/2 x'Px + q'x subject to Gx <= h and Ax = b, with quadprog.
 
     Args:
-        P (np.ndarray): _Hessian matrix of the qp_
-        q (np.ndarray): _Gradient vector of the qp_
-        G (np.ndarray, optional): _Inequality constraints matrix_. Defaults to None.
-        h (np.ndarray, optional): _Vector for inequality constraints_. Defaults to None.
-        A (np.ndarray, optional): _Equality constraints matrix_. Defaults to None.
-        b (np.ndarray, optional): _Vector for equality constraints_. Defaults to None.
+        P (np.ndarray): the Hessian.
+        q (np.ndarray): the gradient.
+        G, h (np.ndarray, optional): the inequality constraints.
+        A, b (np.ndarray, optional): the equality constraints.
 
     Returns:
-        _launch solve_qp of quadprog solver_
+        np.ndarray: the solution x.
     """
     qp_G = .5 * (P + P.T) + np.eye(P.shape[0])*(1e-8)   # make sure P is symmetric, pos,def
     qp_a = -q
@@ -52,19 +50,18 @@ def quadprog_solve_qp(P: np.ndarray, q: np.ndarray, G: np.ndarray=None, h: np.nd
     return quadprog.solve_qp(qp_G, qp_a, qp_C, qp_b, meq)[0] 
 
 class RT_IK:
-    """_Class to manage multi body IK problem using qp solver quadprog_
-    """
-    def __init__(self,model: pin.Model, dict_m: Dict, q0: np.ndarray, keys_to_track_list: List, dt: float, omega: Dict, dict_dof_to_keypoints=None, with_freeflyer=True) -> None:
-        """_Init of the class _
-
+    """Multi-body IK, frame by frame: a QP solved with quadprog (or IPOPT, for
+    :meth:`solve_ik_sample_casadi`)."""
+    def __init__(self,model: pin.Model, dict_m: Dict, q0: np.ndarray, keys_to_track_list: List, dt: float, omega: Dict, with_freeflyer=True) -> None:
+        """
         Args:
-            model (pin.Model): _Pinocchio biomechanical model_
-            dict_m (Dict): _a dictionnary containing the measures of the landmarks_
-            q0 (np.ndarray): _initial configuration_
-            keys_to_track_list (List): _name of the points to track from the dictionnary_
-            dt (float): _Sampling rate of the data_
-            dict_dof_to_keypoints (Dict): _a dictionnary linking frame of pinocchio model to measurements. Default to None if the pinocchio model has the same frame naming than the measurements_
-            with_freeflyer (boolean): _tells if the pinocchio model has a ff or not. Default to True.
+            model (pin.Model): the Pinocchio human model, its marker frames named as the landmarks.
+            dict_m (Dict): landmark name -> measured position.
+            q0 (np.ndarray): the initial configuration.
+            keys_to_track_list (List): the landmarks to track.
+            dt (float): the time between two frames (s).
+            omega (Dict): landmark name -> its weight, for :meth:`solve_ik_sample_casadi`.
+            with_freeflyer (boolean): whether the model has a free-flyer root joint.
         """
         self._model = model
         self._nq = self._model.nq
@@ -72,13 +69,9 @@ class RT_IK:
         self._data = self._model.createData()
         self._dict_m = dict_m
         self._q0 = q0
-        self._dt = dt # TO SET UP : FRAMERATE OF THE DATA
+        self._dt = dt
         self._with_freeflyer = with_freeflyer
         self._keys_to_track_list = keys_to_track_list
-        # Ensure dict_dof_to_keypoints is either a valid dictionary or None
-        self._dict_dof_to_keypoints = dict_dof_to_keypoints if dict_dof_to_keypoints is not None else None
-        # Reverse keys and values
-        self._dict_keypoints_to_dof = {value: key for key, value in dict_dof_to_keypoints.items()} if dict_dof_to_keypoints is not None else None
 
         # Casadi framework 
         self._cmodel = cpin.Model(self._model)
@@ -93,48 +86,22 @@ class RT_IK:
         self._new_key_list = []
         cfunction_list = []
 
-        if self._dict_dof_to_keypoints:
-            for key in self._keys_to_track_list:
-                index_mk = self._cmodel.getFrameId(key)
-                if index_mk >= len(self._model.frames.tolist()): # Check that the frame is in the model
-                    new_index_mk = self._cmodel.getFrameId(self._dict_keypoints_to_dof[key])
-                    new_key = self._dict_keypoints_to_dof[key].replace('.','')
-                    self._new_key_list.append(new_key)
-                    function_mk = casadi.Function(f'f_{new_key}',[cq],[self._cdata.oMf[new_index_mk].translation])
-                    cfunction_list.append(function_mk)
-                elif index_mk < len(self._model.frames.tolist()): # Check that the frame is in the model
-                    new_key = key.replace('.','')
-                    self._new_key_list.append(key)
-                    function_mk = casadi.Function(f'f_{new_key}',[cq],[self._cdata.oMf[index_mk].translation])
-                    cfunction_list.append(function_mk)
-        else:
-            for key in self._keys_to_track_list:
-                index_mk = self._cmodel.getFrameId(key)
-                if index_mk < len(self._model.frames.tolist()): # Check that the frame is in the model
-                    new_key = key.replace('.','')
-                    self._new_key_list.append(key)
-                    function_mk = casadi.Function(f'f_{new_key}',[cq],[self._cdata.oMf[index_mk].translation])
-                    cfunction_list.append(function_mk)
+        for key in self._keys_to_track_list:
+            index_mk = self._cmodel.getFrameId(key)
+            if index_mk < len(self._model.frames.tolist()): # Check that the frame is in the model
+                new_key = key.replace('.','')
+                self._new_key_list.append(key)
+                function_mk = casadi.Function(f'f_{new_key}',[cq],[self._cdata.oMf[index_mk].translation])
+                cfunction_list.append(function_mk)
 
         self._cfunction_dict=dict(zip(self._new_key_list,cfunction_list))
-
-        # Create a list of keys excluding the specified key
-        self._keys_list = [key for key in self._dict_m.keys() if key !='Time']
 
         pin.forwardKinematics(self._model, self._data, self._q0)
         pin.updateFramePlacements(self._model, self._data)
 
         markers_est_pos = []
-        if self._dict_dof_to_keypoints:
-            # If a mapping dictionary is provided, use it
-            for key in self._keys_to_track_list:
-                frame_id = self._dict_dof_to_keypoints.get(key)
-                if frame_id:
-                    markers_est_pos.append(self._data.oMf[self._model.getFrameId(frame_id)].translation.reshape((3, 1)))
-        else:
-            # Direct linking with Pinocchio model frames
-            for key in self._keys_to_track_list:
-                markers_est_pos.append(self._data.oMf[self._model.getFrameId(key)].translation.reshape((3, 1)))
+        for key in self._keys_to_track_list:
+            markers_est_pos.append(self._data.oMf[self._model.getFrameId(key)].translation.reshape((3, 1)))
 
         self._dict_m_est = dict(zip(self._keys_to_track_list, markers_est_pos))
 
@@ -150,19 +117,17 @@ class RT_IK:
         self._c = 0.5 # Backtracking line search factor 
         self._beta = 0.8 # Reduction factor 
 
-        # #TODO: Change the mapping and adapt it to the model
-        # self._mapping_joint_angle = dict(zip(['FF_TX','FF_TY','FF_TZ','FF_Rquat0','FF_Rquat1','FF_Rquat2','FF_Rquat3','L5S1_FE','L5S1_RIE','RShoulder_FE','RShoulder_AA','RShoulder_RIE','RElbow_FE','RElbow_PS','RHip_FE','RHip_AA','RHip_RIE','RKnee_FE','RAnkle_FE'],np.arange(0,self._nq,1)))
         self.omega = omega
 
     def calculate_RMSE_dicts(self, meas:Dict, est:Dict)->float:
-        """_Calculate the RMSE between a dictionnary of markers measurements and markers estimations_
+        """The RMSE between measured and estimated landmarks, over the tracked ones.
 
         Args:
-            meas (Dict): _Measured markers_
-            est (Dict): _Estimated markers_
+            meas (Dict): landmark name -> measured position.
+            est (Dict): landmark name -> estimated position.
 
         Returns:
-            float: _RMSE value for all the markers_
+            float: the RMSE, over every coordinate of every tracked landmark.
         """
 
         # Initialize lists to store all the marker positions
@@ -189,16 +154,13 @@ class RT_IK:
         pin.updateFramePlacements(self._model, self._data)  
 
         for key in self._keys_to_track_list:
-            if self._dict_keypoints_to_dof is not None:
-                frame_id = self._model.getFrameId(self._dict_keypoints_to_dof[key])
-            else:
-                frame_id = self._model.getFrameId(key)
+            frame_id = self._model.getFrameId(key)
             self._dict_m_est[key] = self._data.oMf[frame_id].translation.reshape((3, 1))
 
 
     def solve_ik_sample_quadprog(self)->np.ndarray:
-        """_Solve the ik optimisation problem : q* = argmin(||P_m - P_e||^2 + lambda|q_init - q|) st to q_min <= q <= q_max for a given sample _
-        """
+        """Solve the IK for this frame: q* = argmin(||P_m - P_e||^2 + lambda|q_init - q|)
+        subject to q_min <= q <= q_max, by a few damped QP steps with a line search."""
 
         q0=pin.normalize(self._model,self._q0)
         
@@ -243,10 +205,7 @@ class RT_IK:
 
                 mu_ii=self._damping*np.dot(v_ii.T,v_ii)
 
-                if self._dict_keypoints_to_dof is not None :
-                    J_ii=pin.computeFrameJacobian(self._model,self._data,q0,self._model.getFrameId(self._dict_keypoints_to_dof[marker_name]),pin.ReferenceFrame.LOCAL_WORLD_ALIGNED)
-                else :
-                    J_ii=pin.computeFrameJacobian(self._model,self._data,q0,self._model.getFrameId(marker_name),pin.ReferenceFrame.LOCAL_WORLD_ALIGNED)
+                J_ii=pin.computeFrameJacobian(self._model,self._data,q0,self._model.getFrameId(marker_name),pin.ReferenceFrame.LOCAL_WORLD_ALIGNED)
                 
                 J_ii_reduced=J_ii[:3,:]
 
@@ -256,7 +215,6 @@ class RT_IK:
                 q_ii=np.matmul(-self._K_ii*v_ii.T,J_ii_reduced)
                 q+=q_ii.flatten()
 
-            # print('Solving ...')
             dq=quadprog_solve_qp(P,q,G,h)
 
             # Line search, restarted from the full step at every iteration: shrinking
@@ -299,19 +257,14 @@ class RT_IK:
 
         cost = 0
 
-        if self._dict_dof_to_keypoints:
-            for key in self._cfunction_dict.keys():
-                cost+=self.omega[key]*casadi.sumsqr(self._dict_m[self._dict_dof_to_keypoints[key]]-self._cfunction_dict[key](Q))
-
-        else:
-            for key in self._cfunction_dict.keys():
-                cost+=self.omega[key]*casadi.sumsqr(self._dict_m[key]-self._cfunction_dict[key](Q))
+        for key in self._cfunction_dict.keys():
+            cost+=self.omega[key]*casadi.sumsqr(self._dict_m[key]-self._cfunction_dict[key](Q))
 
         # Set the constraint for the joint limits
         if self._with_freeflyer:
             for i in range(7,self._nq):
                 opti.subject_to(opti.bounded(self._model.lowerPositionLimit[i],Q[i],self._model.upperPositionLimit[i]))
-                opti.subject_to(casadi.sumsqr(Q[3:7])==1)
+            opti.subject_to(casadi.sumsqr(Q[3:7])==1)
         else : 
             for i in range(self._nq):
                 opti.subject_to(opti.bounded(self._model.lowerPositionLimit[i],Q[i],self._model.upperPositionLimit[i]))
@@ -340,7 +293,8 @@ class RT_IK:
         try:
             sol = opti.solve()
             q = sol.value(Q)
-        except:
+        except Exception:
+            # IPOPT stopped short (iteration limit, infeasible): its last iterate.
             q= opti.debug.value(Q)
         
         return q
@@ -370,8 +324,6 @@ class RT_SWIKA_FATROP:
         keys_to_track: names of the landmarks the OCP is built for, all fitted
             until :meth:`set_tracked_markers` weights some out.
         N: number of frames in the window.
-        dict_dof_to_keypoints: mapping from model frame names to landmark names,
-            when they differ; None when the frames carry the landmark names.
         with_freeflyer: whether the model has a free-flyer root joint.
         code: ``"c"`` loads the compiled solver ``run_ocp_codegen.py``
             generated; ``"python"`` evaluates the CasADi function directly.
@@ -388,7 +340,7 @@ class RT_SWIKA_FATROP:
                    'lower', 'upper', 'marker_weights']
 
     def __init__(self, pin_model: pin.Model, keys_to_track: List, N: int,
-                 dict_dof_to_keypoints: Dict=None, with_freeflyer=True,
+                 with_freeflyer=True,
                  code: str = 'python', max_iter: int = None, export_dir: str = None,
                  solver_options: Dict = None):
         # Initialize the Pinocchio model
@@ -398,16 +350,12 @@ class RT_SWIKA_FATROP:
         self._nx = self._nq + self._nv
         self._nu = self._nv
         self._with_freeflyer = with_freeflyer
-        self._max_iter = max_iter  # folded into _solver_options below, so it is fingerprinted
 
         self._N = N
 
         self._keys_to_track = keys_to_track
         # A weight per marker, an input too, so a subset needs no regeneration.
         self._marker_weights = np.ones(len(keys_to_track))
-
-        # Ensure dict_dof_to_keypoints is either a valid dictionary or None
-        self._dict_dof_to_keypoints = dict_dof_to_keypoints if dict_dof_to_keypoints is not None else None
 
         self._code = code
         self._compiled = None
@@ -695,10 +643,10 @@ class RT_SWIKA_FATROP:
 
 
 class RT_SWIKA_ACADOS:
-    """Acados backend for the sliding-window MHE IK, reproducing RT_SWIKA_FATROP exactly.
+    """Acados backend for the sliding-window MHE IK, solving RT_SWIKA_FATROP's problem.
 
-    This solves the *same* optimization problem as :class:`RT_SWIKA_FATROP` (the validated
-    fatrop reference); acados is used purely as a faster, code-generated solver.
+    This solves the same optimization problem as :class:`RT_SWIKA_FATROP` (the
+    reference backend); acados is used purely as a faster, code-generated solver.
     The ``solve()`` signature is identical to ``RT_SWIKA_FATROP.solve()`` so the two are
     interchangeable behind a simple backend ``if`` switch in the caller.
 
@@ -716,7 +664,7 @@ class RT_SWIKA_ACADOS:
 
     Notes:
       * Arrival cost is *soft* (``w1 ||x_k - X0||^2`` with ``X0`` = previous newest
-        estimate), exactly as RT_SWIKA_FATROP -- there is NO hard clamp on ``x_0``.
+        estimate), as in RT_SWIKA_FATROP -- there is NO hard clamp on ``x_0``.
       * Acados counts *intervals* (``N_horizon``), so ``N_horizon = N - 1`` to obtain
         the same ``N`` nodes and ``N`` tracked measurements as RT_SWIKA_FATROP.
       * The subject's geometry (joint placements and landmark offsets) is a
@@ -745,7 +693,7 @@ class RT_SWIKA_ACADOS:
     }
 
     def __init__(self, pin_model: pin.Model, keys_to_track: List, N: int, dt: float,
-                 dict_dof_to_keypoints: Dict = None, with_freeflyer: bool = True,
+                 with_freeflyer: bool = True,
                  build: bool = True,
                  export_dir: str = None, acados_source_dir: str = None,
                  max_iter: int = None, solver_options: Dict = None) -> None:
@@ -770,8 +718,6 @@ class RT_SWIKA_ACADOS:
         self._nmc = 3 * self._n_markers
         # Set into the weight matrix at runtime, so a subset needs no regeneration.
         self._marker_weights = np.ones(self._n_markers)
-        self._max_iter = max_iter  # folded into _solver_options below, so it is fingerprinted
-        self._dict_dof_to_keypoints = dict_dof_to_keypoints
 
         # Subject-dependent geometry becomes a solver parameter, so one generated
         # artefact serves every person. Defaults come from the model passed in, so
@@ -779,7 +725,6 @@ class RT_SWIKA_ACADOS:
         (self._cmodel, self._p_sym, self._p_value,
          self._joint_ids, self._frame_ids) = ocp_model.parameterize(
             self._pin_model, self._keys_to_track)
-        self._cdata = self._cmodel.createData()
         self._prebuilt = not build
         self._params_set = False
         self._solver_options = dict(self.DEFAULT_SOLVER_OPTIONS)

@@ -12,8 +12,7 @@ from rtcosmik.camera.sources import (FIRST_FRAME_TIMEOUT, NO_FRAME_TIMEOUT, REOP
 from rtcosmik.utils.mp_utils import StopRequest, abort_barrier
 import numpy as np
 from datetime import datetime
-import multiprocessing as mp
-from multiprocessing import Process, Array, Value, Lock, Barrier, Event, Queue
+from multiprocessing import Process, Array, Value, Lock, Barrier, Event
 import logging
 
 LOGGER = logging.getLogger(__name__)

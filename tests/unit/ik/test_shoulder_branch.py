@@ -9,6 +9,9 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "src"))
 
 from rtcosmik.ik import shoulder_branch as sb
 
+#: The hold at 40 Hz, as the pipeline computes it from HOLD_SECONDS.
+HOLD = round(sb.HOLD_SECONDS * 40)
+
 
 @pytest.fixture(scope="module")
 def model():
@@ -56,7 +59,7 @@ def _window(model, pinned, side="left", nodes=7):
 def test_window_pinned_on_a_limit_moves_to_the_free_branch(model, side):
     X, U, cq, cv = _window(model, (179.5, 150, -45), side)
     before = _placements(model, X[:model.nq, -1].copy())
-    reseed = sb.BranchReseed(model)
+    reseed = sb.BranchReseed(model, HOLD)
     assert reseed(X, U) == [side]
     np.testing.assert_allclose(np.degrees(X[cq, -1]), (-0.5, 30, 135), atol=1e-9)
     np.testing.assert_allclose(X[model.nq + np.array(cv), 0], (0.1, -0.2, 0.3))
@@ -67,22 +70,22 @@ def test_window_pinned_on_a_limit_moves_to_the_free_branch(model, side):
 def test_window_inside_its_limits_is_left_alone(model):
     X, U, cq, _ = _window(model, (40, 120, -30))
     kept = X.copy()
-    assert sb.BranchReseed(model)(X, U) == []
+    assert sb.BranchReseed(model, HOLD)(X, U) == []
     np.testing.assert_array_equal(X, kept)
 
 
 def test_no_move_when_the_other_branch_is_outside_the_limits(model):
     X, U, _, _ = _window(model, (179.5, 150, 10))      # other branch: rotation 190 deg
-    assert sb.BranchReseed(model)(X, U) == []
+    assert sb.BranchReseed(model, HOLD)(X, U) == []
 
 
 def test_a_moved_shoulder_is_held_for_a_while(model):
     X, U, cq, _ = _window(model, (179.5, 150, -45))
-    reseed = sb.BranchReseed(model)
+    reseed = sb.BranchReseed(model, HOLD)
     assert reseed(X, U) == ["left"]
     X[cq, :] = np.radians([[179.5], [150], [-45]])
     assert reseed(X, U) == []
-    for _ in range(sb.HOLD_FRAMES - 1):
+    for _ in range(HOLD - 1):
         reseed(X.copy(), U)
     assert reseed(X, U) == ["left"]
 
@@ -97,13 +100,10 @@ def test_hold_follows_the_frame_rate(model):
     assert reseed(X, U) == ["left"]
 
 
-def test_hold_at_the_default_rate_is_half_a_second():
-    assert sb.HOLD_FRAMES == round(sb.HOLD_SECONDS * 40)
-
 
 def test_a_single_pinned_posture_moves_to_the_free_branch(model):
     q = _pose(model, (179.5, 150, -45), (10, 20, 30))
-    moved = sb.BranchReseed(model).posture(q.copy())
+    moved = sb.BranchReseed(model, HOLD).posture(q.copy())
     cq, _ = sb.columns(model, "left")
     np.testing.assert_allclose(np.degrees(moved[cq]), (-0.5, 30, 135), atol=1e-9)
     np.testing.assert_allclose(_placements(model, moved), _placements(model, q), atol=1e-9)

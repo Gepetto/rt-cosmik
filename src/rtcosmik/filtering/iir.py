@@ -24,7 +24,6 @@ class IIR:
     num_channel: int
     sampling_frequency: int
 
-    raw_enabled: bool = field(repr=False, default=False)
     coeffs: List[tuple] = field(init=False, repr=False, default_factory=list)
     past_zi: List[np.ndarray] = field(init=False, repr=False, default=None)
 
@@ -49,11 +48,6 @@ class IIR:
             initial_zi *= first_sample
             self.past_zi.append(initial_zi)
 
-    def set_raw_enabled(self, state: bool) -> None:
-        """Pass samples through unfiltered while ``state`` is True; resets the filter state."""
-        self.raw_enabled = state
-        self.past_zi = None
-
     def add_filter(self, order: int, cutoff: Union[Sequence, int, float], filter_type: str) -> None:
         """
         Add filter into cascading pipeline
@@ -67,14 +61,6 @@ class IIR:
             order, cutoff, filter_type, output='sos', fs=self.sampling_frequency)
 
         self.coeffs.append(new_filter_coeff)
-
-    def add_sos(self, sos: np.ndarray) -> None:
-        """
-        Add sos filter into cascading pipeline
-
-        :param ndarray sos: A filter coefficient.
-        """
-        self.coeffs.append(sos)
 
     def filter(self, raw_signal: Union[List, np.ndarray]) -> np.ndarray:
         """
@@ -90,14 +76,10 @@ class IIR:
         elif isinstance(raw_signal, np.ndarray):
             filt_signal = raw_signal.T
 
-        # If raw_mode then return
-        if self.raw_enabled:
-            return filt_signal.T
-
         # Check input correctness
         signal_dim = filt_signal.shape
         if len(signal_dim) != 2:
-            raise DimensionError(f'Input signal dimension must be equal to 2')
+            raise DimensionError('Input signal dimension must be equal to 2')
         if signal_dim[0] != self.num_channel:
             raise DimensionError(
                 f'Number of channels must be equal to {self.num_channel}')
@@ -122,9 +104,9 @@ class MarkerFilter:
 
     :class:`IIR` is stateful -- every call advances ``past_zi`` by as many
     samples as it is handed -- so it must be fed exactly one new sample per
-    frame. Handing it a buffer of the last N frames instead, as this pipeline
-    once did, re-feeds N-1 samples it has already consumed and advances its
-    state N steps per real sample. That is not the filter the settings describe:
+    frame. Handing it a buffer of the last N frames instead re-feeds N-1
+    samples it has already consumed and advances its state N steps per real
+    sample. That is not the filter the settings describe:
     at N = 7 the gain at 3 Hz was 0.78 where a true 4th-order 5 Hz Butterworth
     gives 0.99, and the response moved non-monotonically with N (0.97, 0.88,
     0.78, 1.02 at N = 3, 5, 7, 10) -- a response that depends on the horizon

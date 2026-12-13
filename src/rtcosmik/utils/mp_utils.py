@@ -27,12 +27,21 @@ LOGGER = logging.getLogger(__name__)
 def create_shared_buffer(shape, dtype):
     """Create shared memory buffer for camera frames"""
     # Convert numpy dtype to ctype
-    ctype = np.ctypeslib.as_ctypes_type(dtype)  # Fix typo: as_ctypes_type
+    ctype = np.ctypeslib.as_ctypes_type(dtype)
     size = int(np.prod(shape))
     return mp.Array(ctype, size, lock=False)
 
 def create_camera_shared_ressources(num_cameras, frame_shape):
-    """Create shared resources for camera processes"""
+    """The shared memory the camera processes write and the pipeline reads.
+
+    Returns:
+        tuple: ``(camera_buffers, camera_timestamps, camera_locks,
+        frame_counters, barrier, stop_event)``: per camera (lists, in camera
+        order) its image buffer of ``frame_shape`` uint8, its capture time (a
+        26-character ISO string), the lock guarding both and its frame
+        counter; then the barrier the cameras start at and the event that
+        stops the session.
+    """
     camera_buffers = []
     camera_timestamps = []
     camera_locks = []

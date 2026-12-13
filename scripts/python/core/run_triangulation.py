@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Run the pose estimator of the settings live on the rig, or offline over one
-recorded trial, fuse the views into 3D points, and show them in the viewer, by
-side, with the cameras and their images: a check of the rig and its calibration
-before a session.
+recorded trial, fuse the views into 3D points, and show them in the viewer,
+coloured by side, with the cameras and their images: a check of the rig and its
+calibration before a session.
 """
 import sys
 from pathlib import Path
@@ -58,7 +58,8 @@ def main(args):
 
 if __name__ == "__main__":
     p = argparse.ArgumentParser(
-        description="Run triangulation live, or offline over one recorded trial.",
+        description="Run the pose estimator and fuse its views, live or offline over one "
+                    "recorded trial, and show the fused points in the viewer.",
         epilog=TRIAL_CLI_EPILOG,
         formatter_class=argparse.RawDescriptionHelpFormatter,
     )

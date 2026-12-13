@@ -232,8 +232,7 @@ def preview_offline(settings, mode, camera_ids, video_paths, calibration=None, l
             front_end = EstimatorFrontEnd(settings, calibration.intrinsics,
                                           image_size=(settings.width, settings.height))
         preview = Preview(recording, mode, camera_ids, calibration, front_end, settings)
-        source = OfflineVideoSource(paths=video_paths, size_wh=(settings.width, settings.height),
-                                    loop=False)
+        source = OfflineVideoSource(paths=video_paths, size_wh=(settings.width, settings.height))
         frame = 0
         while (frames := source.read()) is not None:
             preview.show(frame, frames)

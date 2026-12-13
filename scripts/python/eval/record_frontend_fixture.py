@@ -83,7 +83,7 @@ def _versions():
 class FrontendRecorder:
     """Accumulates one :class:`~rtcosmik.front_end.views.Views` per frame into dense arrays.
 
-    A view that saw nobody, or a field NLF did not report, is kept as a "present"
+    A view that saw nobody, or a field the estimator did not report, is kept as a "present"
     flag set to False, so the exact ``Views`` (None entries included) can be
     rebuilt from the arrays.
     """
@@ -174,7 +174,7 @@ def main(args):
     front_end = EstimatorFrontEnd(settings, calibration.intrinsics, image_size=(W, H))
 
     recorder = FrontendRecorder(num_cameras, len(settings.nlf_indices))
-    src = OfflineVideoSource(paths=video_paths, size_wh=(W, H), loop=False)
+    src = OfflineVideoSource(paths=video_paths, size_wh=(W, H))
     try:
         while True:
             frames = src.read()

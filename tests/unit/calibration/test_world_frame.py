@@ -80,7 +80,7 @@ def two_cameras():
 
 def test_exact_measurements_fuse_to_the_reference_pose():
     measured, relative = two_cameras()
-    R, T, spread = wf.fuse_world_anchor(measured, relative, reference=0)
+    R, T, spread = wf.fuse_world_anchor(measured, relative)
     assert np.allclose(R, measured[0][0], atol=1e-9)
     assert np.allclose(T, measured[0][1], atol=1e-9)
     assert max(angle for angle, _ in spread.values()) < 1e-6
@@ -93,7 +93,7 @@ def test_positions_are_weighted_by_inverse_variance():
     measured = {0: (np.eye(3), np.zeros(3)), 2: (np.eye(3), np.array([-1.0, 0.5, 0.0]))}
     relative = {0: (np.eye(3), np.zeros(3)), 2: (np.eye(3), np.array([1.0, 0.0, 0.0]))}
     _, T, spread = wf.fuse_world_anchor(
-        measured, relative, reference=0,
+        measured, relative,
         wand_rot_deg=np.degrees(0.01 * np.sqrt(3)), wand_pos_mm=10.0)
     assert np.allclose(T, [0.0, 0.1, 0.0])
     assert spread[0][1] == pytest.approx(0.1)
@@ -104,7 +104,7 @@ def test_a_distant_camera_rotation_error_stays_out_of_the_position():
     measured, relative = two_cameras()
     R2, T2 = measured[2]
     noisy = {0: measured[0], 2: (rot_y(np.radians(6)) @ R2, T2)}
-    _, T, spread = wf.fuse_world_anchor(noisy, relative, reference=0)
+    _, T, spread = wf.fuse_world_anchor(noisy, relative)
     # Camera 2's own estimate is off by 6 degrees over its ~2 m baseline.
     assert spread[2][1] > 0.1
     assert np.linalg.norm(T - measured[0][1]) < 0.01
@@ -112,14 +112,14 @@ def test_a_distant_camera_rotation_error_stays_out_of_the_position():
 
 def test_cameras_without_a_relative_pose_are_left_out():
     measured, relative = two_cameras()
-    _, _, spread = wf.fuse_world_anchor(measured, {0: relative[0]}, reference=0)
+    _, _, spread = wf.fuse_world_anchor(measured, {0: relative[0]})
     assert set(spread) == {0}
 
 
 def test_no_common_camera_is_an_error():
     measured, _ = two_cameras()
     with pytest.raises(ValueError):
-        wf.fuse_world_anchor(measured, {}, reference=0)
+        wf.fuse_world_anchor(measured, {})
 
 
 # --- the wand tip, from rendered images of its marker ------------------------

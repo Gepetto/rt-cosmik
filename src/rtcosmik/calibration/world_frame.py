@@ -150,8 +150,7 @@ def average_rotations(rotations):
         np.sum([np.asarray(R, dtype=float).reshape(3, 3) for R in rotations], axis=0))
 
 
-def fuse_world_anchor(world_poses, relative_poses, reference,
-                      wand_rot_deg=4.0, wand_pos_mm=10.0):
+def fuse_world_anchor(world_poses, relative_poses, wand_rot_deg=4.0, wand_pos_mm=10.0):
     """Fuse every camera's wand measurement into the reference camera's world pose.
 
     Rotations are averaged evenly. Positions are weighted by inverse variance,
@@ -161,7 +160,6 @@ def fuse_world_anchor(world_poses, relative_poses, reference,
     Args:
         world_poses (dict): ``{camera_id: (R, T)}`` measured, camera in world.
         relative_poses (dict): ``{camera_id: (R, T)}`` with ``p_cam = R @ p_ref + T``.
-        reference (int): camera the anchor is for.
         wand_rot_deg, wand_pos_mm (float): expected error of one wand measurement.
 
     Returns:

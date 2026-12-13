@@ -65,7 +65,7 @@ def trial_shares(dataset, trial, vertices, cameras, max_frames):
     front_end = EstimatorFrontEnd(settings, calibration.intrinsics, image_size=size, surface=vertices)
     pipeline = FramePipeline(settings, calibration, subject=load_subject(subject_path), front_end=front_end)
     fusion = Fusion(calibration, len(vertices), settings.fusion)
-    source = OfflineVideoSource(paths=[str(p) for p in video_paths], size_wh=size, loop=False)
+    source = OfflineVideoSource(paths=[str(p) for p in video_paths], size_wh=size)
     samples, calibrated, frame = [], None, -1
     try:
         while frame + 1 < max_frames:

@@ -282,7 +282,7 @@ def main():
             f"the reference camera {reference} has no usable wand measurement")
 
     relative = chain_relative_poses(root, cameras)
-    fused_R, fused_T, spread = fuse_world_anchor(measured, relative, reference)
+    fused_R, fused_T, spread = fuse_world_anchor(measured, relative)
 
     if len(measured) >= MIN_CAMERAS_TO_FUSE:
         world_R_cam, world_T_cam = fused_R, fused_T

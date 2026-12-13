@@ -13,12 +13,9 @@ import signal
 
 import time
 from dataclasses import replace
-from pathlib import Path
 
 import numpy as np
 import rerun as rr
-import torch
-import pinocchio as pin 
 
 from rtcosmik.config_loader import settings
 from rtcosmik.model_weights import detection_for
@@ -40,7 +37,7 @@ from rtcosmik.pipeline.pipeline import PipelineProcess
 from rtcosmik.front_end.precomputed import PrecomputedFrontEnd
 
 from multiprocessing import set_start_method, Value, Event as MPEvent
-from collections import deque, OrderedDict
+from collections import OrderedDict
 
 import logging
 
@@ -157,7 +154,7 @@ def main(args):
         NUM_CAMERAS = len(camera_ids)
         FRAME_SHAPE = (H, W, 3)
         camera_buffers, camera_timestamps, camera_locks, frame_counters, camera_barrier, stop_event = create_camera_shared_ressources(NUM_CAMERAS, FRAME_SHAPE)
-        # Shared with the video writers so one toggle drives every recorder.
+        # The keys toggle it here; the pipeline's CSV recorder reads it.
         saving_flag = Value('b', settings.record_on_start)
         # Replay sources hold their first frame until this is set.
         calibrated_event = MPEvent()
@@ -165,8 +162,7 @@ def main(args):
         recalibrate_event = MPEvent()
 
         # Recording is a stream copy alongside capture, so it costs no decode
-        # and no re-encode -- which is why the online path can now save video at
-        # all.
+        # and no re-encode.
         record_paths = [None] * NUM_CAMERAS
         if settings.SAVE_VID:
             os.makedirs(settings.SAVE_DIR, exist_ok=True)
@@ -214,7 +210,7 @@ def main(args):
             viewer_url=None if server is None else server.grpc_url,
         )
 
-        # Display and recording now live inside the pipeline process, where the
+        # Display and recording live inside the pipeline process, where the
         # calibrated model and the results already are.
         processes = camera_processes + [pipeline]
 
@@ -275,9 +271,7 @@ def main(args):
 
         subject_height, subject_weight, subject_gender = load_subject(subject_path)
 
-        # loop=False so the run ends at the end of the videos instead of
-        # restarting them, which is what makes sweeping over trials possible.
-        src = OfflineVideoSource(paths=paths, size_wh=(W, H), loop=False)
+        src = OfflineVideoSource(paths=paths, size_wh=(W, H))
         # Set before the setup, which a Ctrl-C may interrupt: the summary and
         # run_info.json below read them.
         saver = front_end = calibrated = calibration_ms = None
@@ -288,7 +282,7 @@ def main(args):
         view = {}   # "run": what draws the run, set up by the first frame drawn
         stage_ms = {"read": [], "pose": [], "reconstruct": [], "ik": [],
                     "display": [], "save": [], "frame": []}
-        # NLFEstimator already reports its own split; it was being discarded.
+        # The pose estimator's own split of its time (NLF reports it).
         pose_parts = {"yolo": [], "h2d+pre": [], "nlf": []}
         try:
 
@@ -305,7 +299,8 @@ def main(args):
                 LOGGER.info("Writing markers.csv, joint_angles.csv and reba.csv to %s", out_dir)
 
             # Front end, fusion, world transform, filter and IK (docs/adr/0005).
-            # The front end is NLF, or landmarks an offline estimator computed.
+            # The front end is the pose estimator of the settings, or landmarks
+            # an offline estimator computed.
             front_end = (PrecomputedFrontEnd(settings, calibration, args.landmarks, camera_ids)
                          if args.landmarks else None)
             pipeline = FramePipeline(
@@ -386,8 +381,7 @@ def main(args):
                 stage_ms["display"].append(display_ms)
                 stage_ms["save"].append(save_ms)
                 t1=time.perf_counter()
-                # perf_counter is in SECONDS; this used to be printed as "ms",
-                # understating every timing by a factor of 1000.
+                # perf_counter is in seconds.
                 stage_ms["read"].append((t_read-t0)*1e3)
                 stage_ms["pose"].append(frame_ms["pose"])
                 stage_ms["reconstruct"].append(frame_ms["reconstruct"])
@@ -442,7 +436,7 @@ def main(args):
                 headless = np.median(stage_ms["frame"]) - np.median(stage_ms["display"])
                 print(f"  -> {1000.0/max(headless,1e-9):.1f} fps without display "
                       f"({headless:.1f} ms/frame)")
-            print("  ('ik' is the solver alone; 'pose' is YOLO + preprocess + NLF)")
+            print("  ('ik' is the solver alone; 'pose' is the detector and the pose estimator)")
 
         if front_end is not None and frames_read != front_end.frames and not interrupted:
             LOGGER.warning("[WARN] The landmark files hold %d frames, the videos %d: "
@@ -537,7 +531,8 @@ if __name__ == "__main__":
     p.add_argument("--landmarks", default=None, metavar="DIR",
                    help="offline only: replay the landmarks another pose estimator "
                         "computed for this trial (camera_<id>.npz in DIR, one per "
-                        "--cameras id; docs/howto/pose-estimator.md) instead of running NLF")
+                        "--cameras id; docs/howto/pose-estimator.md) instead of running the "
+                        "pose estimator of the settings")
     p.add_argument("--no-save", action="store_true", help="Visualise only, write no CSV files")
     args = p.parse_args()
     if args.landmarks and (args.online or args.replay):

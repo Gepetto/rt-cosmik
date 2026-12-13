@@ -70,9 +70,6 @@ def test_manifest_records_the_port_and_label_of_each_camera(tmp_path, monkeypatc
     assert manifest[0]["bus_info"] == "usb-0000:00:14.0-7.1" and "label" not in manifest[0]
     assert manifest[2]["bus_info"] == "usb-0000:00:14.0-8.1"
     assert manifest[2]["label"] == "front_right"
-    # Recabled: the device now at index 0 is on camera 2's port.
-    ports.update({0: "usb-0000:00:14.0-8.1", 2: "usb-0000:00:14.0-7.1"})
-    assert cam_utils.resolve_camera_ids(str(tmp_path), [0, 2]) == {0: 2, 2: 0}
 
 
 def test_the_manifest_is_updated_for_the_cameras_of_a_run(tmp_path, monkeypatch):

@@ -211,7 +211,7 @@ class FramePipeline:
         if collision_body and front_end is not None and not callable(getattr(front_end, "surface", None)):
             raise ValueError("collision_body needs a front end that locates the surface "
                              "(EstimatorFrontEnd(..., surface=True))")
-        if not front_end:     # as `front_end or ...` did
+        if not front_end:
             # Imported here so FramePipeline itself loads without the GPU stack.
             from rtcosmik.front_end.estimator import EstimatorFrontEnd
             front_end = EstimatorFrontEnd(settings, calibration.intrinsics, surface=collision_body)

@@ -1,9 +1,7 @@
 """The live pipeline: one process from the cameras' images to joint angles."""
 from dataclasses import replace
 import numpy as np
-import pinocchio as pin
-from multiprocessing import Process, Array, Lock, Value, Event, Queue
-from typing import List
+from multiprocessing import Event, Process
 import time
 
 from rtcosmik.pipeline.frame_pipeline import FramePipeline, FrameStatus
@@ -11,7 +9,6 @@ from rtcosmik.camera.camera import NewestFrames
 from rtcosmik.saver.recorder import Recorder
 from rtcosmik.viewer.async_display import AsyncDisplay
 from rtcosmik.viewer.server import connect_recording
-from rtcosmik.camera.cam_utils import load_camera_parameters,load_world_transformation
 from rtcosmik.utils.mp_utils import StopRequest
 
 import logging
@@ -155,9 +152,9 @@ class PipelineProcess(Process):
         # stop ends the loading at once.
         should_stop = StopRequest(self.stop_event)
 
-        # Recording and display both live here now, with the data. The display
-        # is a thread that drops frames when it falls behind, so a slow viewer
-        # can never hold up the estimate; recording writes straight from the
+        # Recording and display both live here, with the data. The display is a
+        # thread that drops frames when it falls behind, so a slow viewer can
+        # never hold up the estimate; recording writes straight from the
         # calibrated results.
         # Same stage breakdown as the offline script, plus what only matters
         # online: how many camera frames went by between the ones processed.

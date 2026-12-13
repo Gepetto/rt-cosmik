@@ -48,7 +48,7 @@ class Fusion:
     Built once for the rig: ``calibration`` gives each camera's ``[R | T]``
     from the reference camera (``projections``) and the reference camera's pose
     in the world (``world_R``, ``world_T``), as
-    :class:`~rtcosmik.pipeline.frame_pipeline.Calibration` holds them.
+    :class:`~rtcosmik.calibration.Calibration` holds them.
 
     What it fuses, every frame (ADR-0007): the views that saw the person, but
     not the cameras the caller says are offline; a view whose detection box was
@@ -215,7 +215,7 @@ def _build_dlt_system(points_cj2: np.ndarray, projections_arr: np.ndarray,
 
 def _weights(uncertainties, num_cams, num_points,
                                power=2.0, eps=1e-3):
-    """Turn NLF's per-joint uncertainties into per-camera, per-joint DLT weights.
+    """Turn a pose estimator's per-joint uncertainties into per-camera, per-joint DLT weights.
 
     NLF reports a spread for every joint in every view, and it rises sharply when
     that joint is occluded or out of frame. Weighting each camera's contribution

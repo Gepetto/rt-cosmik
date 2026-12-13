@@ -54,8 +54,8 @@ class FakeSource:
     """Three frames of every video, as OfflineVideoSource gives them."""
     opened = []
 
-    def __init__(self, paths, size_wh, loop):
-        self.paths, self.size_wh, self.loop = list(paths), size_wh, loop
+    def __init__(self, paths, size_wh):
+        self.paths, self.size_wh = list(paths), size_wh
         self.frames, self.released = 3, False
         FakeSource.opened.append(self)
 
@@ -113,7 +113,7 @@ def test_landmarks_are_each_views_in_metres_from_the_settings_front_end(monkeypa
     assert np.isnan(poses[1, 1]).all() and np.isfinite(poses[1, 0]).all()
     (source,) = FakeSource.opened
     assert source.paths == [Path("walk/camera_0.mp4"), Path("walk/camera_2.mp4")]
-    assert source.size_wh == (settings.width, settings.height) and not source.loop
+    assert source.size_wh == (settings.width, settings.height)
     assert source.released
     (estimator,) = FakeEstimator.built
     expected = {**model_weights.estimator_arguments(settings, 2, "nlf"),

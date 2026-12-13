@@ -167,53 +167,6 @@ def camera_bus_info(index):
     return None
 
 
-def resolve_camera_ids(config_path, indices):
-    """Map the v4l2 indices present now onto the ids they were calibrated as.
-
-    Recabling a rig changes which index each camera answers to, but not where
-    each camera sits in the room, so the calibration remains valid and is merely
-    attached to the wrong ids. Matching on the recorded port path recovers the
-    pairing, turning a reshuffle into a remap instead of a silent error.
-
-    This recovers *cable* changes only. A camera physically moved to a new place
-    has stale extrinsics whatever its port says, and only recalibration fixes
-    that; no amount of USB metadata can detect it.
-
-    Args:
-        config_path (str): calibration root, possibly holding ``cameras.yaml``.
-        indices (Sequence[int]): v4l2 indices present now.
-
-    Returns:
-        dict: ``{index: calibrated_camera_id}``. Without a manifest, or for an
-        index whose port was never calibrated, the index maps to itself, which
-        is the behaviour of a calibration that predates the manifest.
-    """
-    manifest = load_camera_manifest(config_path)
-    if manifest is None:
-        return {index: index for index in indices}
-
-    by_bus = {entry["bus_info"]: camera_id
-              for camera_id, entry in manifest.items() if entry.get("bus_info")}
-    resolved = {}
-    for index in indices:
-        bus = camera_bus_info(index)
-        camera_id = by_bus.get(bus) if bus else None
-        if camera_id is None:
-            LOGGER.warning(
-                "Camera at index %d is on port %s, which is not in the calibration's "
-                "manifest. Using its index as its id; if the rig was recabled this "
-                "pairs it with the wrong calibration.", index, bus or "unknown")
-            resolved[index] = index
-        else:
-            if camera_id != index:
-                LOGGER.warning(
-                    "Camera at index %d is the one calibrated as camera_%d (port %s); "
-                    "using camera_%d's calibration for it.",
-                    index, camera_id, bus, camera_id)
-            resolved[index] = camera_id
-    return resolved
-
-
 def select_live_cameras(config_path, camera_ids):
     """Find the attached device behind each requested camera.
 

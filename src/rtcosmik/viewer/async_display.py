@@ -1,17 +1,10 @@
 """Viewer updates off the pipeline's critical path.
 
-Visualisation cost is real: measured at 4.7 ms of a 29.4 ms offline frame, 16%
-of the budget, which alone was the difference between 34 and 40 fps on a 40 fps
-dataset. It is also pure overhead for a batch run -- nobody is watching a
-2819-frame offline sweep.
-
-This replaced a separate viewer *process* fed by a queue. That process rebuilt
-the human model from ``settings`` defaults, so it drew a differently sized person
-than the one being estimated, and it also owned recording and the keyboard
-toggle -- three unrelated jobs coupled to the display.
-
-A thread is enough, and cheaper: it keeps the *calibrated* model in reach
-without pickling a pinocchio model or repeating the calibration elsewhere.
+Drawing a frame costs milliseconds -- the person's placement, the camera images
+encoded, the logging -- which, in the pipeline's loop, would come out of every
+frame's budget. A thread takes it off the loop. It keeps the *calibrated* model
+in reach without pickling a pinocchio model or repeating the calibration
+elsewhere.
 
 Most of the work releases the GIL -- pinocchio's forward kinematics, OpenCV's
 image encoding and Rerun's logging are compiled code -- so the display genuinely
@@ -24,9 +17,8 @@ was.
 
 Nor may a broken viewer stop the run. Every viewer call, the setup on a
 calibration frame included, runs on this thread: one that raises turns the
-display off for the rest of the run, with a warning; one that never returns, as
-every call of meshcat's did once its server had died, only holds this thread,
-and the run goes on without a viewer.
+display off for the rest of the run, with a warning; one that never returns
+only holds this thread, and the run goes on without a viewer.
 """
 
 import logging
@@ -42,8 +34,8 @@ class AsyncDisplay:
     Use as a context manager so the thread is always joined::
 
         with AsyncDisplay() as display:
-            for frame in stream:
-                display.submit(lambda q=q: viz.display(q))
+            for frame, result in enumerate(stream):
+                display.submit(lambda frame=frame, result=result: view.show(frame, result))
 
     Args:
         enabled: when False every call is a no-op, so a caller can disable

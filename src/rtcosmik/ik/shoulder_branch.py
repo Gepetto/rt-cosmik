@@ -4,8 +4,7 @@ import numpy as np
 SIDES = ("left", "right")
 AXES = "ZXY"
 MARGIN = np.radians(3.0)     # how close to a limit counts as pinned
-HOLD_FRAMES = 20             # frames a moved shoulder is left alone, at 40 Hz
-HOLD_SECONDS = 0.5
+HOLD_SECONDS = 0.5           # how long a moved shoulder is left alone
 
 
 def wrap(angle):
@@ -26,9 +25,13 @@ def columns(model, side):
 
 
 class BranchReseed:
-    """Move a horizon whose shoulder is pinned on a limit to the branch that is free."""
+    """Move a horizon whose shoulder is pinned on a limit to the branch that is free.
 
-    def __init__(self, model, hold_frames=HOLD_FRAMES):
+    ``hold_frames``: frames a moved shoulder is left alone, HOLD_SECONDS at the
+    frame rate.
+    """
+
+    def __init__(self, model, hold_frames):
         self.nq, self.nv = model.nq, model.nv
         self.hold_frames = hold_frames
         self.shoulders = []

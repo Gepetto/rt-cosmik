@@ -53,7 +53,7 @@ def landmarks(videos, cameras, intrinsics):
     # The cameras are placed with NLF, whatever settings.pose_estimator.
     front_end = EstimatorFrontEnd(settings, intrinsics, pose_estimator="nlf")
     source = OfflineVideoSource(paths=[videos / f"camera_{c}.mp4" for c in cameras],
-                                size_wh=(settings.width, settings.height), loop=False)
+                                size_wh=(settings.width, settings.height))
     poses = []
     try:
         while (frames := source.read()) is not None:
