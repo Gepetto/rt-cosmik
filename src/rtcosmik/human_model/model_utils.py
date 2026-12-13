@@ -496,38 +496,33 @@ def get_right_upperarm_pose(mks_positions, gender='m', subject_height= 1.80):
 
 #construct abdomen frame and get its pose (middle thoracic joint in urdf)
 def get_thorax_pose(mks_positions, gender='m', subject_height= 1.80):
-    #pelvis + distance selon y
     """
-    Calculate the abdomen pose matrix from  marker positions.
-    The function computes the abdomen pose based on the positions of specific markers.
-    It first determines the center points of the PSIS and ASIS markers, then calculates
-    the X, Y, and Z axes of the abdomen coordinate system. Finally, it constructs the 
-    pose matrix and ensures it is orthogonal.
+    Calculate the thorax pose matrix from marker positions.
+    The thoracic joint lies on the line from the pelvis to the middle of the
+    shoulders, the abdomen's length above the pelvis (a ratio of the subject's
+    height, by gender); this does not depend on the frame the markers are in.
+    The axes are the pelvis's: X from the mid-PSIS to the mid-ASIS, Z to the
+    right, Y up, orthogonalized.
     Parameters:
-    mks_positions (dict): A dictionary containing the positions of the  markers.
-                                The keys include 'RPSI', 'LPSI', 'RASI', 
-                                'LASI'.
+    mks_positions (dict): A dictionary containing the positions of the markers.
+                                The keys include 'RPSI', 'LPSI', 'RASI',
+                                'LASI', 'RSHO', 'LSHO', 'C7'.
+    gender (str): 'm' or 'f'.
+    subject_height (float): the subject's height, in metres.
     Returns:
-    numpy.ndarray: A 4x4 pose matrix representing the abdomen pose.
+    numpy.ndarray: A 4x4 pose matrix representing the thorax pose.
     """
-    if gender == 'm' : 
+    if gender == 'm' :
         abdomen_ratio = 0.0839
-    else : 
+    else :
         abdomen_ratio = 0.0776
-    
-    pelvis_pose =(get_pelvis_pose(mks_positions,gender)[:3,3]).reshape(3,1)
-    torso_pose = (get_torso_pose(mks_positions)[:3,3]).reshape(3,1)
-    direction = torso_pose - pelvis_pose                     
-    direction = direction / np.linalg.norm(direction)  
 
-    p_local=col_vector_3D(0.0, subject_height * abdomen_ratio,0.0)
+    pelvis = get_pelvis_pose(mks_positions, gender)[:3,3].reshape(3,1)
+    torso = get_torso_pose(mks_positions)[:3,3].reshape(3,1)
+    direction = torso - pelvis
+    direction = direction / np.linalg.norm(direction)
 
-    p_global = (get_pelvis_pose(mks_positions,gender)[:3,:3].reshape(3,3) @ p_local).reshape(3,1)
-    
     pose = np.eye(4,4)
-    X, Y, Z = [], [], []
-    center_PSIS = []
-    center_ASIS = []
 
     center_PSIS = (mks_positions['RPSI'] + mks_positions['LPSI']).reshape(3,1)/2.0
     center_ASIS = (mks_positions['RASI'] + mks_positions['LASI']).reshape(3,1)/2.0
@@ -545,11 +540,11 @@ def get_thorax_pose(mks_positions, gender='m', subject_height= 1.80):
     pose[:3,0] = X.reshape(3,)
     pose[:3,1] = Y.reshape(3,)
     pose[:3,2] = Z.reshape(3,)
-    pose[:3,3] = ((get_pelvis_pose(mks_positions,gender)[:3,3]).reshape(3,1)+ (direction*p_global)).reshape(3,)
+    pose[:3,3] = (pelvis + direction * subject_height * abdomen_ratio).reshape(3,)
     pose[:3,:3] = orthogonalize_matrix(pose[:3,:3])
 
     return pose
- 
+
 
 def get_head_pose(mks_positions, gender='m', subject_height= 1.80):
     """
