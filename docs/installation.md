@@ -269,7 +269,7 @@ hands generated files back to the calling user, and the check verifies ownership
 GPU-dependent checks are explicitly marked `SKIP` in CPU mode; a missing overlay is also
 reported as `SKIP`. Any failed check returns a nonzero exit status. A CPU pass
 therefore validates the CPU checks and does not claim an end-to-end inference pass.
-Viewing a Meshcat replay of saved results does not require CUDA.
+Viewing a replay of saved results (`compare_to_mocap.py --viewer`) does not require CUDA.
 
 Then run the [sample trial](getting-started.md).
 

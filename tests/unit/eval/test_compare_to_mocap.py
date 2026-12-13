@@ -183,3 +183,49 @@ def test_weighted_kappa():
     assert np.isnan(compare_to_mocap.weighted_kappa(np.zeros((3, 3))))
     # Independent ratings agree only by chance.
     assert compare_to_mocap.weighted_kappa(np.outer([1, 2, 3], [3, 2, 1])) == pytest.approx(0.0)
+
+
+# ---- The replay in the viewer (ticket 74) ----
+
+def test_the_replay_draws_every_source_in_its_colour_on_a_timeline(tmp_path):
+    """Each source a body and markers in its colour, the reference near-black on
+    the first run's body, one step of the timeline per frame, and REBA plotted."""
+    import example_robot_data as robex
+    from rtcosmik.config_loader import settings
+    from tests.unit.viewer.recording import Recorded
+
+    human = robex.human.HumanLoader(height=1.80, weight=75.0, gender="m").robot
+    frames, names = 6, ["RASI", "LASI", "C7"]
+
+    def source(knee):
+        q = np.tile(np.array(human.q0, dtype=float), (frames, 1))
+        q[:, 7 + 3] = knee                              # a knee, bent
+        markers = {name: np.full((frames, 3), 0.1 * i) for i, name in enumerate(names)}
+        reba = np.column_stack([np.arange(frames, dtype=float), np.zeros(frames)])
+        reba[0] = np.nan                                # not scored: the neutral posture
+        return {"joint_values": q, "markers": markers, "reba": reba, "info": {}, "lag": 0}
+
+    reference = source(0.0)
+    results = [("1cam", source(0.3)), ("4cam", source(0.5))]
+    colours = [compare_to_mocap.modality_colour(i) for i in range(len(results))]
+    recorded = Recorded(tmp_path / "replay.rrd")
+
+    assert compare_to_mocap.replay(recorded.stream, results, reference, colours) == frames
+    rows = recorded.read()
+
+    for label, colour in (("mocap", compare_to_mocap.REFERENCE_COLOUR),
+                          ("1cam", colours[0]), ("4cam", colours[1])):
+        geometries = Recorded.under(rows, f"/world/bodies/{label}/")
+        assert len(geometries) == len(human.visual_model.geometryObjects)
+        packed = Recorded.at(rows, geometries[0], "Mesh3D:albedo_factor")[0]   # 0xRRGGBBAA
+        expected = [round(255 * c) for c in (*colour, compare_to_mocap.MODEL_OPACITY)]
+        assert np.allclose(list(packed.to_bytes(4, "big")), expected, atol=1)
+        posed = [frame for frame, values in rows[geometries[0]]
+                 if "Transform3D:translation" in values]
+        assert posed == list(range(frames))
+        assert len(Recorded.at(rows, f"/world/markers/{label}", "Points3D:positions",
+                               frames - 1)) == len(names)
+        plotted = [frame for frame, values in rows[f"/plots/reba/{label}"]
+                   if "Scalars:scalars" in values]
+        assert plotted == list(range(1, frames))
+    assert len(settings.joint_angles_names) == human.model.nq

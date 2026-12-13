@@ -105,7 +105,7 @@ python3 scripts/python/eval/compare_to_mocap.py \
     1cam=output/1012/Lifting/1cam_mhe_acados \
     2cam=output/1012/Lifting/2cam_mhe_acados \
     4cam=output/1012/Lifting/4cam_mhe_acados \
-    --plots output/1012/eval_Lifting --meshcat
+    --plots output/1012/eval_Lifting --viewer
 ```
 
 Any labels work, so the same command compares IK methods instead of camera
@@ -116,7 +116,7 @@ python3 scripts/python/eval/compare_to_mocap.py \
     --reference /path/to/COMFI/mocap/aligned/1012/Lifting \
     sbs=output/1012/Lifting/4cam_sbs \
     mhe=output/1012/Lifting/4cam_mhe_acados \
-    --plots output/1012/eval_ik --meshcat
+    --plots output/1012/eval_ik --viewer
 ```
 
 Before anything is compared, the runs are **time-aligned** to the mocap. The
@@ -141,23 +141,17 @@ numbers for a spreadsheet):
 The bar charts carry a bold `MEAN (all …)` row at the top, so a modality can be
 judged as a whole before reading the per-item breakdown.
 
-**3D replay** (`--meshcat`) shows every modality at once, each drawn as the
+**3D replay** (`--viewer`) shows every modality at once, each drawn as the
 human model it solved on, tinted with the colour it has in the tables and
-figures. Each run records its calibrated model in `run_info.json`, so the body
-shown is the one the IK used - no external model file is needed. The reference
-contributes its markers, the ground truth being compared against. Models are
-semi-transparent so overlapping bodies stay readable. Open the printed URL in a
-browser. Playback is stepped by hand from the terminal so you can stop on any
-instant:
-
-| key | action |
-|---|---|
-| `space` | play / pause |
-| `n` / `p` | one frame forward / back |
-| `f` / `b` | jump 25 frames forward / back |
-| `[` / `]` | slower / faster |
-| `r` | back to the first frame |
-| `q` | quit |
+figures, with its markers and its posture REBA score over time. Each run
+records its calibrated model in `run_info.json`, so the body shown is the one
+the IK used - no external model file is needed. The reference is drawn in
+near-black, on the first run's body, with its markers: the ground truth being
+compared against. Models are semi-transparent so overlapping bodies stay
+readable. Open the URL it prints; the whole trial is on the viewer's timeline,
+to play, pause, step, slow down or scrub to any instant. Run it from a
+terminal: the viewer stays open until Enter. From another computer, forward
+its two ports over SSH, as for a run.
 
 Every modality keeps the same colour and label across the tables, the figures
 and the 3D view, so a colour means the same thing everywhere.

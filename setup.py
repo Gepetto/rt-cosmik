@@ -36,7 +36,6 @@ setup(
         "opencv-python",
         "pandas",
         "matplotlib",
-        "meshcat",
         # The viewer's server is this package's own program: the SDK and the
         # viewer always match. Pinned exactly: Rerun's API changes between
         # releases.
