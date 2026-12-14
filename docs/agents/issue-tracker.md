@@ -10,6 +10,14 @@ Issues and specs for this repo live as markdown files in `.scratch/`.
 - Triage state is recorded as a `Status:` line near the top of each issue file (see `triage-labels.md` for the role strings)
 - Comments and conversation history append to the bottom of the file under a `## Comments` heading
 
+## Keeping tickets current
+
+Tickets outlive the conversation that wrote them, so they hold what a later session needs:
+
+- When the maintainer approves a plan, paste the questions and their answers verbatim under a `## Decisions` heading of the ticket before the first edit.
+- When the maintainer commits a slice, set the ticket's `Status:` line to `done: <sha>` (or the slices done so far) first.
+- A bug found in passing gets its own `needs-triage` ticket in the same turn, fixed now or not.
+
 ## When a skill says "publish to the issue tracker"
 
 Create a new file under `.scratch/<feature-slug>/` (creating the directory if needed).
