@@ -2,9 +2,10 @@
 
 Each capsule moves with one segment of the person's calibrated model: its axis
 runs between two points fixed on that segment, and it has a radius. Once the
-model is calibrated, NLF locates points of the SMPL-X template's surface on the
-person over a few frames (:class:`~rtcosmik.pipeline.frame_pipeline.FramePipeline`
-samples them), and each capsule's axis and radius are fitted to its points, its
+model is calibrated, the pose estimator locates points of the SMPL-X template's
+surface on the person over a few frames
+(:class:`~rtcosmik.pipeline.frame_pipeline.FramePipeline` samples them), and
+each capsule's axis and radius are fitted to its points, its
 ends following their extent along the axis. Which capsule a point belongs to is
 fixed (:func:`surface_points`, from :mod:`~rtcosmik.human_model.surface_table`):
 a template vertex lies on the same segment for everyone, and deciding it from

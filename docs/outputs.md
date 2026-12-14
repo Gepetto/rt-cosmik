@@ -14,7 +14,7 @@ Offline runs write to `output/<participant>/<task>/<variant>/` (see
 | `joint_angles.csv` | all runs | The model's configuration, one row per processed frame |
 | `markers.csv` | all runs | The fused 3D landmarks, one row per processed frame |
 | `reba.csv` | all runs | The posture REBA score, one row per processed frame |
-| `run_info.json` | offline runs | The configuration of the run and the person's calibrated model |
+| `run_info.json` | offline runs | The configuration of the run, the person's calibrated model, and `"interrupted": true` if Ctrl-C stopped it |
 | `camera_<id>.mkv` | live runs, with `SAVE_VID` | Each camera's video, a copy of the stream the camera sent |
 
 In live runs, the CSV files start with one frame counter per camera, `Frame_0`,

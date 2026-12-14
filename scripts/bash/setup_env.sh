@@ -88,7 +88,6 @@ export LD_LIBRARY_PATH=$ACADOS_DIR/lib:\${LD_LIBRARY_PATH}
 EOF
   chmod +x /etc/profile.d/acados.sh
   echo "[ok] /etc/profile.d/acados.sh -> ACADOS_SOURCE_DIR=$ACADOS_DIR"
-  echo "     enable it with settings.mhe_backend = \"acados\""
 else
   echo "[--] acados not built (re-run with --acados to build it)"
 fi

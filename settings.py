@@ -59,8 +59,9 @@ class Settings(DefaultSettings):
     # their CSV files, unless --no-save).
     # SAVE_VID = True
     # SAVE_CSV = True
-    # Live runs record from the start; with record_on_start = False, "s" starts
-    # and "q" stops. record_hotkeys also listens to them on the desktop
+    # Live runs write the CSV files from the start; with record_on_start =
+    # False, "s" starts and "q" stops them. The videos cover the whole session
+    # either way. record_hotkeys also listens to the keys on the desktop
     # keyboard (needs a display); the terminal's keys always work.
     # record_on_start = True
     # record_hotkeys = False

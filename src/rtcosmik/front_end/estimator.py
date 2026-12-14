@@ -128,7 +128,7 @@ class PoseEstimator:
             (``settings.detection_trigger``).
         surface_indices: template vertices to locate on demand (:meth:`surface`),
             for the person's surface
-            (:func:`~rtcosmik.human_model.collision_body.surface_indices`);
+            (:func:`~rtcosmik.human_model.collision_body.surface_points`);
             None locates none.
 
     Raises:

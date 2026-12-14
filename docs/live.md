@@ -38,7 +38,7 @@ requested, in the requested order:
 
 The first camera is the reference frame. If it has no world pose and another
 requested camera has one, that camera becomes the reference, so positions stay
-in room coordinates (see [data-format.md](data-format.md#providing-extrinsics)).
+in room coordinates (see [Data format and camera conventions](data-format.md#providing-extrinsics)).
 
 Moving a camera to a new place in the room cannot be detected: recalibrate.
 
@@ -56,8 +56,9 @@ Set in `settings.py`:
 Video is a **stream copy of the camera's own MJPEG**: no decode, no re-encode,
 so recording is nearly free and the file is what the sensor produced.
 
-Recording starts with the run by default. With `record_on_start = False`,
-press **`s`** to start and **`q`** to stop. The
+The CSV files are written from the start by default. With
+`record_on_start = False`, press **`s`** to start them and **`q`** to stop; the
+videos cover the whole session either way. The
 listener reads the terminal, so it works over SSH — unlike a keyboard hook,
 which needs an X display and fails on a headless or remote session.
 

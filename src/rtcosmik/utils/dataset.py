@@ -141,7 +141,7 @@ def add_trial_arguments(parser, cameras_default=None):
     if cameras_default is None:
         cameras_default = list(settings.cameras)
     parser.add_argument("--cameras", type=int, nargs="+", default=cameras_default,
-                        help="Camera ids to use; the first is the triangulation reference frame")
+                        help="Camera ids to use; the first with a world pose is the reference")
     parser.add_argument("--out", type=str, default=None,
                         help="Output directory for the CSV files")
     return parser

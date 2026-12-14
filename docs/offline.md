@@ -45,7 +45,7 @@ which the evaluation tools read. Ctrl-C ends a run once the frame in hand is
 written: the files keep every frame processed, `run_info.json` has
 `"interrupted": true`, and the script exits with status 130. Only the discriminating knobs go in the
 directory name; everything else is recorded there. Columns, units and frames are
-detailed in [outputs.md](outputs.md).
+detailed in [Outputs and the human model](outputs.md).
 
 Useful flags:
 

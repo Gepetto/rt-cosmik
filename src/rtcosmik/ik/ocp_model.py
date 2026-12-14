@@ -8,7 +8,8 @@ between people is a *translation*: segment lengths
 (``frames[f].placement.translation``). Turning those into solver parameters makes
 one generated artefact serve everybody.
 
-Measured on the 43-dof model with 29 tracked markers (195 parameters):
+Measured on the model of 43 configuration variables with 29 tracked markers
+(195 parameters):
 
     FK regression, parameterized-at-default vs baked ......... 0.0
     subject A's generated FK fed subject B's p, vs B's baked .. 0.0
@@ -38,7 +39,7 @@ MANIFEST_NAME = "ocp_manifest.json"
 
 #: Speed/accuracy configurations, one generated artefact each.
 #:
-#: Measured on 120 frames of real marker data, 43 dof, N=10 (median / p95 / max
+#: Measured on 120 frames of real marker data, nq 43, N=10 (median / p95 / max
 #: solve ms, marker RMSE mm, median frame-to-frame |dq|):
 #:
 #:   acados SQP it=50 tol=1e-4   3.66 /  89.5 / 131.7   1.92   0.0053   <- the default before

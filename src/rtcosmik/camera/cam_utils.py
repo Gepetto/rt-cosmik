@@ -558,8 +558,8 @@ def cam_to_world_path(config_path, camera_id, calib_session=None):
         chosen = sessions[0]
         if len(sessions) > 1:
             LOGGER.warning(
-                "Camera %d in %s has %d calibration sessions (%s); using %s. "
-                "Pass calib_session to choose explicitly.",
+                "Camera %d in %s has %d calibration sessions (%s); using %s, the "
+                "first by name. To use another, leave only it in that folder.",
                 camera_id, camera_dir, len(sessions), ", ".join(sessions), chosen,
             )
 

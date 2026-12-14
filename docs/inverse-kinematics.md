@@ -54,7 +54,7 @@ model.
 `keys_to_track_list` in `settings.py` names the landmarks the inverse
 kinematics fits: by default, all 43 of `marker_names`. Leave out those your
 recordings estimate poorly, or that a reference you compare against does not
-have. NLF still estimates every landmark: the model's scaling and registration
+have. The pose estimator still estimates every landmark: the model's scaling and registration
 use them all, and `markers.csv` keeps its columns. Only the fit changes. The
 list may not be empty, and it can name only landmarks of `marker_names`.
 

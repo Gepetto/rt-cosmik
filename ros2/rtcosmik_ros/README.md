@@ -157,7 +157,8 @@ Driven by RT-COSMIK's `settings.py`, not by launch arguments:
   counter per camera
 - `SAVE_VID` -- one `camera_<id>.mkv` per camera, a stream copy of the camera's
   own MJPEG, so no decode and no re-encode
-- `record_on_start` -- begin immediately; otherwise recording starts off
+- `record_on_start` -- write the CSV files from the start; otherwise they stay
+  off (the videos cover the whole session either way)
 - `SAVE_DIR` -- where they go
 
 The keyboard toggle belongs to the standalone pipeline, which owns a terminal.

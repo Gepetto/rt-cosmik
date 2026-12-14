@@ -46,7 +46,7 @@ fetch_checked "${NLF_DIR}" "nlf_s_multi_0.2.2.torchscript" \
 # imgsz 640): yolo11n 11.6 ms, yolo26n 14.8 ms, yolov10n 20.1 ms.
 # Downloading a checkpoint is a few MB; exporting a TensorRT engine is minutes.
 # So fetch every supported detector, but only build engines for the one actually
-# selected in settings.py -- otherwise a default install pays 18 exports for
+# selected in settings.py -- otherwise a default install pays 21 exports for
 # engines it will never load. Override YOLO_EXPORT_MODELS to build more.
 YOLO_MODELS="${YOLO_MODELS:-yolo11n yolo26n yolov10n}"
 # What settings.py selects: the detector, the image size of the per-view

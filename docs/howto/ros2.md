@@ -91,7 +91,7 @@ The bridge runs live as [Live capture](../live.md) does:
 
 Twenty capsules cover the person, fitted to them: each moves with one segment
 of their model, and its axis, radius and length are fitted to their own
-surface, which NLF locates at 1,024 points of the SMPL-X template over the 2 s
+surface, which the pose estimator locates at 1,024 points of the SMPL-X template over the 2 s
 after calibration (one frame in four, 20 frames). Until then, and from a
 recalibration until the new person's body is fitted, nothing is published on
 the collision topics, and a recalibration clears the previous person's

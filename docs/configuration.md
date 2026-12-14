@@ -90,7 +90,7 @@ Offline runs of a dataset read the person from the dataset's metadata instead
 | `no_trial` | `"test"` | Name of the live recording: results go to `output/<no_trial>/`. |
 | `SAVE_CSV` | `True` | Live runs save the landmarks, the joint angles and the posture REBA. |
 | `SAVE_VID` | `True` | Live runs save each camera's video, as the camera streamed it. |
-| `record_on_start` | `True` | Start recording with the run; otherwise `s` starts and `q` stops it. |
+| `record_on_start` | `True` | Write the CSV files from the start; otherwise `s` starts and `q` stops them. The videos cover the whole session. |
 | `record_hotkeys` | `False` | Also listen to `s` and `q` through the desktop keyboard (needs a display); the terminal keys work regardless. |
 | `output_dir` | *computed*: `output` | Where every run's results go. |
 | `SAVE_DIR` | *computed*: `output_dir/<no_trial>` | The live recording's folder. |

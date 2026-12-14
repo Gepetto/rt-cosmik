@@ -162,8 +162,9 @@ computer, forward its two ports over SSH.
 ## 5. Record
 
 Live runs record the videos and the results to `output/<no_trial>/`. Name each
-recording with `no_trial` in `settings.py`. Recording starts immediately; with
-`record_on_start = False`, press `s` in the terminal to start and `q` to stop.
+recording with `no_trial` in `settings.py`. The results are written from the
+start; with `record_on_start = False`, press `s` in the terminal to start them
+and `q` to stop. The videos cover the whole session either way.
 Recording, replays of recordings through the live path, and the timings the
 pipeline prints are covered in [Live capture](live.md).
 

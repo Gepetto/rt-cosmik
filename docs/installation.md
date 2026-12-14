@@ -172,9 +172,10 @@ Without Docker, follow [`docker/Dockerfile`](https://github.com/Gepetto/rt-cosmi
 scripts/bash/fetch_models.sh
 ```
 
-This downloads the NLF and YOLO weights into `weights/`, each checked against
-its checksum (one already there and intact is kept, so running the script again
-downloads nothing new), and exports a TensorRT
+This downloads the NLF and YOLO weights into `weights/`: NLF's and yolov10n's
+are checked against their checksums, yolo11n and yolo26n come from ultralytics.
+A file already there is kept (if intact, for the checked ones), so running the
+script again downloads nothing new. It then exports a TensorRT
 engine of the detector chosen by `yolo_model` in `settings.py` for each camera
 count from 1 to 6, at `yolo_imgsz`, and one more for tiled detection (`detection_mode`), at
 `yolo_tiled_imgsz`, whatever the settings select, so either detection mode can

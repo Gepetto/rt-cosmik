@@ -176,7 +176,8 @@ The joint names, their order and the model are described in
   stick) to set the world frame.
 
 **1. Place the cameras.** Frame the whole working area in every view. Then
-place them for what you measure (see [Accuracy](#accuracy)):
+place them for what you measure (from the paper's evaluation; see
+[Published evaluation](#published-evaluation-paper-29-dof-model)):
 
 - **Joint angles only**, for ergonomics: one camera is almost as accurate as four.
 - **Positions in the room**, for distances to a robot: put cameras on opposite
@@ -215,8 +216,9 @@ computer, forward its two ports over SSH.
 
 **5. Record.** Live runs record the videos and the results to
 `output/<no_trial>/`. Name each recording with `no_trial` in `settings.py`.
-Recording starts immediately; with `record_on_start = False`, press `s` in the
-terminal to start and `q` to stop.
+The results are written from the start; with `record_on_start = False`, press
+`s` in the terminal to start them and `q` to stop. The videos cover the whole
+session either way.
 
 To publish the results to other robot software, use the ROS 2 node in
 [`ros2/rtcosmik_ros`](ros2/rtcosmik_ros), which runs this same pipeline.
