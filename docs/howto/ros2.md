@@ -4,7 +4,7 @@
 runs RT-COSMIK's live pipeline and publishes its results for RViz and for the
 rest of a robot's software. It is a thin wrapper: cameras, calibration,
 inverse kinematics and recording are RT-COSMIK's own, configured by the same
-`settings.py`. Its [README](../../ros2/rtcosmik_ros#readme)
+`settings.py`. Its README
 has the details; this page is the short version.
 
 ## Build and run

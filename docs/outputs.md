@@ -129,7 +129,7 @@ Every file ends with the same columns, which say how each frame was estimated:
 | `person_changed` | Empty, or why the tracked person may have changed since the model was calibrated (someone tracked after 3 s with nobody, or body proportions off those calibrated), from the frame that warned until the next calibration (see [Live capture](live.md#when-the-person-changes)) |
 
 A held view is fused only next to a fresh one; a frame whose every view was held
-is lost (see [ADR-0007](../docs/adr/0007-observation-validity-contract.md)). Offline
+is lost (see ADR-0007, `docs/adr/0007-observation-validity-contract.md`). Offline
 runs have no capture time: frame `Frame` is at (`Frame` − 1) / `fps` seconds,
 with `fps` from `run_info.json`.
 

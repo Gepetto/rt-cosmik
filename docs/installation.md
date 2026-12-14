@@ -22,7 +22,7 @@ docker/run.sh
 ```
 
 The first call builds the image `rt-cosmik:latest` from
-[`docker/Dockerfile`](../docker/Dockerfile). It compiles CasADi, Pinocchio and
+`docker/Dockerfile`. It compiles CasADi, Pinocchio and
 acados from source, so it can take around an hour on a workstation and needs
 memory: compile jobs are capped by the RAM available, and if the build is still
 killed for lack of memory, add swap.
@@ -133,13 +133,13 @@ With the [Dev Containers](https://code.visualstudio.com/docs/devcontainers/conta
 extension, open the checkout and run **Dev Containers: Reopen in Container**. It
 builds the same image and opens the checkout inside it, with the same access to
 the GPU, the cameras, the network and the display
-([`.devcontainer/devcontainer.json`](../.devcontainer/devcontainer.json)).
+(`.devcontainer/devcontainer.json`).
 Files written from the dev container stay root's on the host
 until `docker/run.sh true`, run from the host, hands them back.
 
 ## Native install
 
-Without Docker, follow [`docker/Dockerfile`](../docker/Dockerfile) on Ubuntu
+Without Docker, follow `docker/Dockerfile` on Ubuntu
 22.04: it is the tested recipe, step by step. The points that matter:
 
 1. **numpy below 2**, which the compiled dependencies are built against.

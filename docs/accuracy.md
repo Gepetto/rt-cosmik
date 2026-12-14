@@ -31,7 +31,7 @@ model had the thoracic and wrist joints frozen (29 degrees of freedom), with a
 and a 10 Hz filter. Its figures compare camera layouts and methods; they do not
 validate this release's defaults, which are measured above.
 
-Its numbers are those of the paper. [`paper/`](../paper/README.md) reproduces
+Its numbers are those of the paper. `paper/` reproduces
 them: which command gives which table, from COMFI and the recorded pose
 estimates, or from the published per-trial scores in seconds.
 

@@ -1,6 +1,6 @@
 # Configuration
 
-All configuration lives in [`settings.py`](../settings.py),
+All configuration lives in `settings.py`,
 at the root of the repository. It lists every setting with what it does and its
 default, as a commented line. To change one, remove the `# ` in front of it and
 edit the value:
