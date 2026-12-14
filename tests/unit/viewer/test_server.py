@@ -98,3 +98,31 @@ def test_a_killed_pipeline_leaves_the_sessions_server_serving():
     finally:
         server.close()
     assert gone(server.pid)
+
+
+SRC = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..", "..", "src"))
+
+# A viewer that takes nothing (a socket that never reads): the extreme of one
+# behind a slow link. Rerun's flush then times out, and its disconnect and its
+# own flush at exit would wait for good.
+STUCK_VIEWER = """
+import logging, socket, sys
+import numpy as np
+import rerun as rr
+from rtcosmik.viewer.server import flush_recording
+logging.basicConfig(level=logging.INFO, format="%(message)s", stream=sys.stdout)
+viewer = socket.socket(); viewer.bind(("127.0.0.1", 0)); viewer.listen()
+recording = rr.RecordingStream("stuck")
+recording.connect_grpc(f"rerun+http://127.0.0.1:{viewer.getsockname()[1]}/proxy")
+for _ in range(50):
+    recording.log("image", rr.Image(np.zeros((360, 640, 3), np.uint8) + _))
+print("sent all:", flush_recording(recording, logging.getLogger("viewer"), timeout_sec=1.0))
+"""
+
+
+def test_a_viewer_that_takes_nothing_does_not_hold_the_process_up():
+    run = subprocess.run([sys.executable, "-c", STUCK_VIEWER], capture_output=True, text=True,
+                         timeout=60, env={**os.environ, "PYTHONPATH": SRC})
+    assert run.returncode == 0, run.stderr[-2000:]
+    assert "sent all: False" in run.stdout
+    assert "[VIZ] the viewer had not received everything 1 s after the end" in run.stdout

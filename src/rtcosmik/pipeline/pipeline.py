@@ -8,12 +8,17 @@ from rtcosmik.pipeline.frame_pipeline import FramePipeline, FrameStatus
 from rtcosmik.camera.camera import NewestFrames
 from rtcosmik.saver.recorder import Recorder
 from rtcosmik.viewer.async_display import AsyncDisplay
-from rtcosmik.viewer.server import connect_recording
+from rtcosmik.viewer.server import connect_recording, flush_recording
 from rtcosmik.utils.mp_utils import StopRequest
 
 import logging
 
 LOGGER = logging.getLogger(__name__)
+
+# The most camera images a second the live viewer is sent: they are most of
+# its data (about 32 kB each), and a link that cannot carry them all leaves the
+# viewer further and further behind. The rest is sent for every frame.
+LIVE_IMAGES_PER_S = 10
 
 class PipelineProcess(Process):
     """Turn the images the camera processes publish into joint angles, live.
@@ -131,7 +136,7 @@ class PipelineProcess(Process):
         if "run" not in view:
             from rtcosmik.viewer.run_view import RunView
             view["run"] = RunView(recording, self.settings.joint_angles_names, self.settings.fs,
-                                  self.calibration)
+                                  self.calibration, images_per_s=LIVE_IMAGES_PER_S)
         view["run"].show(frame, result, images, time=captured)
 
     def run(self):
@@ -251,8 +256,7 @@ class PipelineProcess(Process):
         finally:
             self._log_timing(stage_ms, skipped)
             display.close()
-            if recording is not None:
-                recording.flush(timeout_sec=5.0)
+            if recording is not None and flush_recording(recording, self.logger):
                 recording.disconnect()
             recorder.close()
             self.logger.info("[INFO] Pipeline Process terminated")

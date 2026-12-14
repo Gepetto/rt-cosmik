@@ -365,11 +365,12 @@ class ComfiScene:
             self.recording.log(entity, rr.EncodedImage(contents=jpeg.tobytes(),
                                                        media_type="image/jpeg"))
 
-    def set_markers(self, name, positions, rgba=(0.5, 0.5, 0.5, 1.0), radius=0.012):
+    def set_markers(self, name, positions, rgba=(0.5, 0.5, 0.5, 1.0), radius=0.012,
+                    in_images=True):
         """Draw a marker set: (n, 3) world positions, non-finite rows left out,
         under ``world/markers/<name>``, and projected into each camera's image
-        once it has one (points behind a camera left out). ``rgba``: one colour,
-        or one per point."""
+        once it has one (points behind a camera left out), unless ``in_images``
+        is False (no new image this frame). ``rgba``: one colour, or one per point."""
         positions = np.asarray(positions, dtype=float).reshape(-1, 3)
         shown = np.isfinite(positions).all(axis=1)
         positions = positions[shown]
@@ -378,7 +379,7 @@ class ComfiScene:
                    if rgba.ndim == 2 else np.array([_rgba8(rgba)], dtype=np.uint8))
         self.recording.log(f"world/markers/{name}",
                            rr.Points3D(positions, radii=radius, colors=colours))
-        if self.calibration is None:
+        if self.calibration is None or not in_images:
             return
         reference = (positions - self.calibration.world_T) @ self.calibration.world_R
         distortions = self.calibration.distortions or [None] * self.calibration.num_cameras

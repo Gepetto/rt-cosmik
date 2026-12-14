@@ -23,7 +23,7 @@ import rerun.blueprint as rrb
 from rtcosmik.camera.camera import NewestFrames
 from rtcosmik.utils.mp_utils import StopRequest
 from rtcosmik.viewer.comfi_scene import ComfiScene
-from rtcosmik.viewer.server import connect_recording, keep_open, start_viewer
+from rtcosmik.viewer.server import connect_recording, flush_recording, keep_open, start_viewer
 
 LOGGER = logging.getLogger(__name__)
 
@@ -181,8 +181,8 @@ class PreviewProcess(Process):
                 else:
                     time.sleep(0.001)
         finally:
-            recording.flush(timeout_sec=5.0)
-            recording.disconnect()
+            if flush_recording(recording, self.logger):
+                recording.disconnect()
             self.logger.info("[INFO] Preview process terminated")
 
 
@@ -237,9 +237,10 @@ def preview_offline(settings, mode, camera_ids, video_paths, calibration=None, l
         while (frames := source.read()) is not None:
             preview.show(frame, frames)
             frame += 1
-        recording.flush(timeout_sec=5.0)
+        sent = flush_recording(recording, logger)
         keep_open(server)
-        recording.disconnect()
+        if sent:
+            recording.disconnect()
     except KeyboardInterrupt:
         status = 130
     finally:

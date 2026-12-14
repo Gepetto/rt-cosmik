@@ -152,8 +152,9 @@ def start_processes(processes):
 
 def wait_for_stop(processes, stop_event, logger=None):
     """Wait, in a live session's parent, until the session should stop: on
-    Ctrl-C or SIGTERM, once ``stop_event`` is set, or once one of
-    ``processes`` has ended, as the others cannot go on without it.
+    Ctrl-C or SIGTERM, once ``stop_event`` is set, once one of
+    ``processes`` has ended, as the others cannot go on without it, or once
+    every camera replays a recording that has ended.
 
     From the first of those signals on, the parent only answers them: the stop
     that follows (:func:`stop_processes`) takes a bounded time, and
@@ -169,6 +170,12 @@ def wait_for_stop(processes, stop_event, logger=None):
                     "[STOP] %s ended (exit code %s); stopping the session",
                     process.name, process.exitcode)
             if ended:
+                break
+            # A replay's cameras (Camera.recording_ended): they do not come back.
+            recordings = [process.recording_ended for process in processes
+                          if hasattr(process, "recording_ended")]
+            if recordings and all(recording.is_set() for recording in recordings):
+                logger.info("[STOP] every recording has ended; stopping the session")
                 break
             time.sleep(0.1)
     except KeyboardInterrupt:

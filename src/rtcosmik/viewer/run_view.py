@@ -49,10 +49,15 @@ class RunView:
         fs: the frame rate, for the timeline in seconds.
         calibration, assets: the run's calibration and the trial's room, as
             :class:`~rtcosmik.viewer.comfi_scene.ComfiScene` takes them.
+        images_per_s: live, the most camera images sent a second (with the
+            landmarks drawn on them), from their capture times; None sends
+            every frame's.
     """
 
-    def __init__(self, recording, joint_names, fs, calibration=None, assets=None):
+    def __init__(self, recording, joint_names, fs, calibration=None, assets=None,
+                 images_per_s=None):
         self.recording, self.fs = recording, fs
+        self.images_per_s, self._images_due = images_per_s, None
         cameras = [] if calibration is None else list(calibration.cameras or ())
         recording.send_blueprint(blueprint(cameras))
         self.scene = ComfiScene(recording, calibration, assets)
@@ -75,6 +80,8 @@ class RunView:
         else:
             recording.set_time("time", timestamp=time)
         recording.log("plots/status", rr.Scalars(STATUS_CODES[result.status.name]))
+        if images is not None and not self._images_now(time):
+            images = None
         if images is not None:
             self.scene.show_images(images)
         if result.calibrated_model is not None:
@@ -85,9 +92,23 @@ class RunView:
             self.scene.clear_markers("landmarks")
             self.scene.show(frame)
         else:
-            self.scene.set_markers("landmarks", result.markers, LANDMARKS_RGBA)
+            self.scene.set_markers("landmarks", result.markers, LANDMARKS_RGBA,
+                                   in_images=images is not None)
             self.scene.show(frame, {"person": result.q} if "person" in self.scene.bodies else None)
             recording.log("plots/joint_angles",
                           rr.Scalars(np.degrees(np.asarray(result.q[7:], dtype=float))))
         if result.reba is not None:
             recording.log("plots/reba", rr.Scalars(result.reba["reba"]))
+
+    def _images_now(self, time):
+        """Whether to send the images of the frame captured at ``time``: every
+        frame's, unless ``images_per_s`` is set (live). One up to half a frame
+        early counts, for the jitter of the cameras' clocks."""
+        if self.images_per_s is None or time is None:
+            return True
+        if self._images_due is not None and time < self._images_due - 0.5 / self.fs:
+            return False
+        period = 1.0 / self.images_per_s
+        on_time = self._images_due is not None and time - self._images_due < period
+        self._images_due = (self._images_due if on_time else time) + period
+        return True

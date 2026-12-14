@@ -10,13 +10,14 @@ These start real processes and take about 10 s.
 import os
 import signal
 import subprocess
+import threading
 import time
 
 import pytest
 
 from rtcosmik.camera.camera import NO_FRAME_TIMEOUT, Camera
 from rtcosmik.camera.sources import ffmpeg_available
-from rtcosmik.utils.mp_utils import create_camera_shared_ressources
+from rtcosmik.utils.mp_utils import create_camera_shared_ressources, run_session
 
 pytestmark = pytest.mark.skipif(not ffmpeg_available(), reason="needs ffmpeg")
 
@@ -36,7 +37,7 @@ def _clip(directory, seconds):
 @pytest.fixture(scope="module")
 def clips(tmp_path_factory):
     directory = tmp_path_factory.mktemp("stall")
-    return {seconds: _clip(directory, seconds) for seconds in (1, 20)}
+    return {seconds: _clip(directory, seconds) for seconds in (1, 2, 20)}
 
 
 class Rig:
@@ -108,6 +109,27 @@ def test_a_camera_whose_recording_ends_does_not_stop_the_other(rig, clips):
     moved = _moved(cameras, 1.0)
 
     assert moved[0] >= FPS // 2 and moved[1] == 0
+
+
+def test_a_replay_stops_once_every_recording_has_ended(clips):
+    # A recording does not come back as a camera does: once all have ended,
+    # the session has nothing left to wait for.
+    shared = create_camera_shared_ressources(2, (H, W, 3))
+    buffers, stamps, locks, counters, barrier, stop = shared
+    cameras = [Camera(i, buffers[i], stamps[i], locks[i], counters[i], barrier, stop,
+                      (H, W, 3), FPS, source=str(source), realtime=True)
+               for i, source in enumerate([clips[1], clips[2]])]
+    watchdog = threading.Timer(20.0, stop.set)    # the session would never end
+    watchdog.start()
+    t0 = time.monotonic()
+    try:
+        status = run_session(cameras, stop, barrier)
+    finally:
+        watchdog.cancel()
+
+    assert time.monotonic() - t0 < 15, "the session went on after every recording had ended"
+    assert status == 0
+    assert counters[1].value >= 1.5 * FPS, "it stopped with the first recording"
 
 
 def test_a_frozen_camera_holds_the_others_only_until_the_timeout(rig, clips):

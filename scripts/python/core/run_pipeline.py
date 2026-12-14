@@ -30,7 +30,7 @@ from rtcosmik.saver.hotkeys import TerminalHotkeys
 from rtcosmik.viewer.async_display import AsyncDisplay
 from rtcosmik.viewer.comfi_scene import TrialAssets
 from rtcosmik.viewer.run_view import RunView
-from rtcosmik.viewer.server import keep_open, start_viewer
+from rtcosmik.viewer.server import flush_recording, keep_open, start_viewer
 from rtcosmik.utils.dataset import (
     TRIAL_CLI_EPILOG, add_trial_arguments, load_subject, load_trial, run_variant)
 from rtcosmik.pipeline.pipeline import PipelineProcess
@@ -92,10 +92,11 @@ def _close_viewer(server, recording, interrupted):
     if server is None:
         return
     try:
-        recording.flush(timeout_sec=5.0)
+        sent = flush_recording(recording, LOGGER)
         if not interrupted:
             keep_open(server)
-        recording.disconnect()
+        if sent:
+            recording.disconnect()
     finally:
         server.close()
 

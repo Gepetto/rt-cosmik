@@ -129,6 +129,27 @@ def keep_open(server):
         pass
 
 
+def flush_recording(recording, logger, timeout_sec=5.0):
+    """Send the viewer what ``recording`` still holds, waiting ``timeout_sec`` at most.
+
+    A viewer behind a slow link may not have taken it all by then: the rest is
+    not sent, with a warning, and Rerun's own flush at exit is turned off, as
+    it would wait for it for good (so would ``recording.disconnect()``).
+
+    Returns:
+        bool: whether everything was sent; only then disconnect ``recording``.
+    """
+    import rerun as rr
+    try:
+        recording.flush(timeout_sec=timeout_sec)
+        return True
+    except RuntimeError:
+        logger.warning("[VIZ] the viewer had not received everything %.0f s after the end "
+                       "(a slow link?); the rest is not sent", timeout_sec)
+        rr.unregister_shutdown()
+        return False
+
+
 def connect_recording(url, logger):
     """A recording stream to the viewer's server at ``url`` (``RerunServer.grpc_url``),
     or None: none given, or a failure, with a warning."""

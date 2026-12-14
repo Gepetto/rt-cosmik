@@ -205,6 +205,9 @@ class Camera(Process):
         self.record_path = record_path
         self.realtime = realtime
         self.calibrated_event = calibrated_event
+        # Set once its source is a recording that has ended: unlike a camera,
+        # it does not come back (the session's parent, wait_for_stop, reads it).
+        self.recording_ended = Event()
 
         self.logger=logger or LOGGER
 
@@ -325,6 +328,8 @@ class Camera(Process):
                                 self.logger.warning(
                                     "[CAP] camera %d: %s ended%s; going on without it%s",
                                     self.cam_id, source, f" ({reason})" if reason else "", until)
+                                if not cap.is_device:
+                                    self.recording_ended.set()
                             else:
                                 self.logger.warning(
                                     "[CAP] camera %d: %s is no longer plugged in; going on "

@@ -853,7 +853,7 @@ def main():
 
     if args.viewer:
         import rerun as rr
-        from rtcosmik.viewer.server import keep_open, start_viewer
+        from rtcosmik.viewer.server import flush_recording, keep_open, start_viewer
         server = start_viewer(LOGGER)
         if server is None:
             return 1
@@ -865,9 +865,10 @@ def main():
                        for label, data in results]
             print("\nViewer")
             replay(recording, display, reference, colours)
-            recording.flush(timeout_sec=30.0)
+            sent = flush_recording(recording, LOGGER, timeout_sec=30.0)
             keep_open(server)
-            recording.disconnect()
+            if sent:
+                recording.disconnect()
         finally:
             server.close()
     return 0
