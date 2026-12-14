@@ -82,7 +82,111 @@ def per_task(results):
     return markdown(["Front end"] + sorted(trial.task.unique()), rows)
 
 
-def document(results):
+#: Table S1: label -> runs (one, or a range over several).
+TABLE_S1 = [
+    ("Proposed (N = 7, 1-euro filter)", ["nlf_0-2-4-6"]),
+    ("Per-frame inverse kinematics", ["sbs_fc"]),
+    ("N = 1 to 20", ["n1_acados_rti", "mhe_N3_1e", "mhe_N5_1e", "nlf_0-2-4-6", "mhe_N10_1e",
+                     "mhe_N15_1e", "mhe_N20_1e"]),
+    ("No filter", ["mhe_N7_nofilter"]),
+    ("5 Hz Butterworth filter", ["mhe_N7_o4c5"]),
+    ("w_x = 1e-4", ["std_N7_ws1e-4_fc"]),
+    ("w_x = 1e-2", ["std_N7_ws1e-2_fc"]),
+    ("w_u = 1e-6 or 1e-4", ["mhe_N7_1e_wu1e-6", "mhe_N7_1e_wu1e-4"]),
+    ("Inverse-variance weights", ["fusion_invvar"]),
+]
+
+
+def table_s1(results, published=()):
+    """Table S1: whole-body error and jitter of each variant; the runs a row ranges over, and where they come from.
+
+    RMSE: mean (SD) over participants of their mean over trials; jitter: mean over
+    trials of the median absolute change of the scored angles between frames.
+    """
+    from rtcosmik_paper.statistics import results_file
+    rows = []
+    for label, runs in TABLE_S1:
+        rmse, jitter, sources = [], [], []
+        for run in runs:
+            path, is_published = results_file(run, results, published)
+            if path is None:
+                rmse, sources = None, [f"{run}: missing"]
+                break
+            trials = pd.read_csv(path, dtype={"participant": str})
+            trials = trials[trials.get("status", "ok") == "ok"] if "status" in trials else trials
+            people = trials.groupby("participant").causal_rmse_mean.mean()
+            rmse.append(people)
+            jitter.append(trials.jitter_deg.mean())
+            sources.append(f"{run}{' (published)' if is_published else ''}")
+        if rmse is None:
+            rows.append([label, "-", "-", "; ".join(sources)])
+        elif len(rmse) == 1:
+            rows.append([label, cell(rmse[0]), f"{jitter[0]:.3f}", "; ".join(sources)])
+        else:
+            means = [r.mean() for r in rmse]
+            rows.append([label, f"{min(means):.2f}-{max(means):.2f}", f"{min(jitter):.3f}-{max(jitter):.3f}",
+                         "; ".join(sources)])
+    return markdown(["Variant", "RMSE (deg)", "Jitter (deg)", "Runs"], rows)
+
+
+#: Table S8: (cameras, Fast SAM 3D Body's run, NLF-3D's run on the cameras Table I uses).
+TABLE_S8 = [("Two facing", "fastsam_2-4", "nlf_0-4"), ("Two, same support", "fastsam_4-6", "nlf_0-2"),
+            ("One", "fastsam_2", "nlf_0")]
+
+
+def table_s8(results, published=()):
+    """Table S8: Fast SAM 3D Body and NLF-3D with the same fusion, filter and IK, by region; pronation; markers."""
+    from rtcosmik_paper.statistics import results_file
+    rows = []
+    for cameras, *runs in TABLE_S8:
+        for run, front_end in zip(runs, ("Fast SAM 3D Body", "NLF-3D")):
+            trials_path, is_published = results_file(run, results, published)
+            dofs_path, _ = results_file(f"{run}_per_dof", results, published)
+            dofs = pd.read_csv(dofs_path, dtype={"participant": str})
+            trials = pd.read_csv(trials_path, dtype={"participant": str})
+            row = [cameras, front_end + (" (published)" if is_published else ""),
+                   cell(by_participant(dofs, "causal_rmse_deg"))]
+            row += [cell(by_participant(dofs, "causal_rmse_deg", dofs.dof.str.contains("|".join(names))), 1)
+                    for names in GROUPS.values()]
+            row += [f"{by_participant(dofs, 'causal_rmse_deg', dofs.dof.str.contains(PRONATION)).mean():.1f}",
+                    f"{trials.groupby('participant').causal_marker_mm.mean().mean():.0f}"]
+            rows.append(row)
+    return markdown(["Cameras", "Front end", "Whole body"] + list(GROUPS) + ["Pronation", "Markers (mm)"], rows)
+
+
+def one_euro_choice(results, published=()):
+    """The One-Euro filter's setting chosen in each fold, on the fold's fitting participants.
+
+    Among the 20 settings of the grid, those whose jitter does not exceed the 5 Hz
+    Butterworth filter's, the one with the lowest causal error; each a mean over the
+    participants of the other folds (each participant's mean over trials).
+    """
+    from rtcosmik_paper import comfi
+    from rtcosmik_paper.statistics import results_file
+    from rtcosmik_paper.variants import ONE_EURO_GRID
+
+    def table(run):
+        path, _ = results_file(run, results, published)
+        trials = pd.read_csv(path, dtype={"participant": str})
+        return trials.groupby("participant")[["causal_rmse_mean", "jitter_deg"]].mean()
+
+    grid = {name: table(name) for name in ONE_EURO_GRID}
+    butterworth = table("mhe_N7_o4c5")
+    rows = []
+    for fold, members in enumerate(comfi.FOLDS):
+        fit = [p for p in butterworth.index if p not in members]
+        limit = butterworth.loc[fit, "jitter_deg"].mean()
+        allowed = {name: t for name, t in grid.items() if t.loc[fit, "jitter_deg"].mean() <= limit}
+        best = min(allowed, key=lambda name: allowed[name].loc[fit, "causal_rmse_mean"].mean())
+        c, b = ONE_EURO_GRID[best]
+        rows.append([fold, ", ".join(members), f"{c:g} Hz, beta {b:g}",
+                     f"{allowed[best].loc[fit, 'causal_rmse_mean'].mean():.3f}",
+                     f"{allowed[best].loc[fit, 'jitter_deg'].mean():.4f}", f"{limit:.4f}"])
+    return markdown(["Fold", "Participants", "Setting chosen", "Error on the fitting participants (deg)",
+                     "Its jitter (deg)", "Butterworth's jitter (deg)"], rows)
+
+
+def document(results, published=()):
     """The tables, as markdown."""
     return "\n".join(
         ["# Tables of the paper (COMFI)", "",
@@ -90,4 +194,7 @@ def document(results):
          "Produced by `paper/scripts/tables.py`.", "",
          "## Joint-angle error (deg) and marker error", ""] + accuracy(results)
         + ["## Per degree of freedom, NLF-3D, four cameras (deg)", ""] + per_dof(results)
-        + ["## Per task, four cameras (deg)", ""] + per_task(results))
+        + ["## Per task, four cameras (deg)", ""] + per_task(results)
+        + ["## Table S1: variants of the proposed setting, NLF-3D, four cameras", ""] + table_s1(results, published)
+        + ["## The One-Euro filter's setting, chosen per fold", ""] + one_euro_choice(results, published)
+        + ["## Table S8: Fast SAM 3D Body and NLF-3D, same fusion, filter and IK", ""] + table_s8(results, published))

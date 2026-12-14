@@ -57,42 +57,47 @@ def compare(results, published, arms):
         common = sorted(set(new) & set(old))
         worst = max((abs(float(new[k]["causal_rmse_mean"]) - float(old[k]["causal_rmse_mean"])), k)
                     for k in common) if common else (float("nan"), None)
-        differ = [k for k in common if any(new[k][f] != old[k][f] for f in ("frames", "causal_rmse_mean",
-                                                                            "aligned_rmse_mean", "jitter_deg"))]
+        # The published study files (Table S1) count the frames paired with the time-aligned reference.
+        fields = ("causal_rmse_mean", "aligned_rmse_mean", "jitter_deg") + (
+            ("frames",) if "variant" not in next(iter(old.values())) else ())
+        differ = [k for k in common if any(new[k][f] != old[k][f] for f in fields)]
         where = f" ({' '.join(worst[1])})" if worst[0] > 0 else ""
         print(f"{name}: {len(common)} trials beside the published ones, {len(differ)} differ; "
               f"largest whole-body RMSE difference {worst[0]:.3f} deg{where}")
 
 
-def main():
-    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+def main(default_arms=None, published=PAPER / "results" / "table1", description=__doc__):
+    ap = argparse.ArgumentParser(description=description, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--dataset", type=Path, required=True, help="COMFI's root folder")
     ap.add_argument("--views", type=Path, default=None, help="the recorded NLF views (for the NLF runs)")
     ap.add_argument("--augmenter", type=Path, default=None, help="OpenCap's LSTM models (for the baseline)")
     ap.add_argument("--out", type=Path, default=REPO / "output" / "paper")
     ap.add_argument("--reference", type=Path, default=None, help="default <out>/reference")
-    ap.add_argument("--arms", nargs="*", default=None, help="default: every run of Table I")
+    ap.add_argument("--arms", nargs="*", default=None, help="default: every run of the table")
     ap.add_argument("--participants", nargs="*")
     ap.add_argument("--tasks", nargs="*")
+    ap.add_argument("--trials", nargs="*", metavar="PARTICIPANT/TASK", help="these trials only")
     ap.add_argument("--workers", type=int, default=8)
     ap.add_argument("--release-thorax", action="store_true")
     ap.add_argument("--keep-landmarks", action="store_true",
                     help="keep the landmark files written from the views (about 12 MB a trial)")
-    ap.add_argument("--compare", type=Path, nargs="?", const=PAPER / "results" / "table1", default=None)
+    ap.add_argument("--compare", type=Path, nargs="?", const=published, default=None)
     args = ap.parse_args()
     use_settings(COMFI)
     from rtcosmik_paper import comfi
     from rtcosmik_paper.arms import FIELDS, run_trial
     from rtcosmik_paper.scoring import DOF_FIELDS
 
-    arms = args.arms or list(comfi.CONFIGURATIONS)
-    if args.views is None and any(comfi.CONFIGURATIONS[name][0] != "baseline" for name in arms):
+    arms = args.arms or default_arms or list(comfi.CONFIGURATIONS)
+    if args.views is None and any(comfi.CONFIGURATIONS.get(name, ("fuse3d",))[0] != "baseline" for name in arms):
         ap.error("the NLF runs need --views")
     results = args.out / "results"
     results.mkdir(parents=True, exist_ok=True)
     reference = args.reference or args.out / "reference"
+    chosen = {tuple(trial.split("/")) for trial in args.trials or ()}
     trials = [(p, t) for p, t in comfi.trials(args.dataset, args.participants, args.tasks)
-              if any((p, t) not in scored(results / f"{name}.csv") for name in arms)]
+              if (not chosen or (p, t) in chosen)
+              and any((p, t) not in scored(results / f"{name}.csv") for name in arms)]
     jobs = [(str(args.dataset), args.views and str(args.views), str(reference), str(args.out), p, t,
              [name for name in arms if (p, t) not in scored(results / f"{name}.csv")],
              not args.release_thorax, args.keep_landmarks, args.augmenter and str(args.augmenter))

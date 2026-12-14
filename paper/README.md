@@ -44,7 +44,8 @@ Every command below runs from the repository's root, on the CPU.
 |---|---|---|
 | The reference: motion capture through the toolbox's model and IK | `python3 paper/scripts/reference.py --dataset COMFI` | 4 min on 8 cores |
 | Table I's runs, scored per trial | `python3 paper/scripts/table1.py --dataset COMFI --views VIEWS --compare` | 55 min on 8 cores |
-| Table I, the error per joint and per task, the statistics of the main text | `python3 paper/scripts/tables.py` | seconds |
+| Table S1's variants, scored per trial | `python3 paper/scripts/tableS1.py --dataset COMFI --views VIEWS --compare` | 3 min per variant on 8 cores |
+| Table I, the error per joint and per task, Table S1, the One-Euro setting of each fold, Table S8, and every statistic | `python3 paper/scripts/tables.py` | seconds |
 
 `tables.py --results paper/results/table1` gives the same tables and statistics from
 the published per-trial scores, without running anything.
@@ -69,6 +70,21 @@ With `--compare` the per-trial scores are set beside the published ones
 (`results/table1/`). Outputs go to `output/paper/`: the runs in the toolbox's own
 format (`docs/outputs.md`); per run, one row of scores per trial in
 `results/<run>.csv` and one per scored degree of freedom in `results/<run>_per_dof.csv`.
+
+`tableS1.py` replays the same views as NLF-3D with four cameras, one thing changed per
+variant (`rtcosmik_paper/variants.py`): per-frame inverse kinematics, the horizon N
+(3 to 20), no filter, Butterworth filters, the One-Euro filter's 20 settings, the
+weights of the moving-horizon problem, inverse-variance fusion. Two need what the
+toolbox has no setting for, and run under a hook of this folder
+(`rtcosmik_paper/protocol.py`): without filter, the toolbox's filter is replaced by a
+pass-through; with another state weight w_x, the first frame is fitted with the
+proposed weights and tracked with the variant's, so that every variant starts from
+the same fit, as Table S1 says. Some runs are given as their published scores only,
+and the tables say so wherever they use them: N = 1 (the toolbox's solver needs at
+least two nodes), the per-frame inverse kinematics with its own first-frame fit (one
+member of the statistics; the toolbox's per-frame IK starts from the shared fit,
+which is Table S1's row), the fusion rules weighted by reprojection error (the
+toolbox no longer has them), and Fast SAM 3D Body's runs (Table S8).
 
 The NLF landmarks were estimated once per trial and camera, with the landmark map
 of the participant's fold, fitted on the other folds' participants. Estimating them
@@ -101,5 +117,5 @@ lines up the knee flexion. Shoulder angles are compared in their nearest branch.
 
 On 60 frames of one trial (`tests/fixtures/`, cut from COMFI), the reference and the
 four-camera NLF-3D, NLF-2D and baseline runs equal the joint angles of the paper's
-own runs to 1e-9 rad; from the published scores, the tables and statistics give the
-paper's values. The first run compiles the solvers, about a minute each.
+own runs to 1e-9 rad; from the published scores, Tables I, S1 and S8, the One-Euro
+setting of each fold and the statistics give the paper's values. The first run compiles the solvers, about a minute each.

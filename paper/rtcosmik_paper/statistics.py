@@ -158,18 +158,29 @@ def run_family(name, by_arm, margin=None):
             "missing": missing, "comparisons": rows}
 
 
-def scores(results, family, published=None, metric="causal_rmse_mean"):
-    """``{run: {(participant, task): value}}`` for the runs of a family, from a results folder.
+#: Names the families give the proposed setting, which is Table I's four-camera NLF-3D run.
+ALIASES = {"mhe_N7_1e_c2_b15": "nlf_0-2-4-6", "fusion_mean": "nlf_0-2-4-6"}
 
-    A Fast SAM 3D Body run the folder does not hold is read from ``published``.
-    """
-    found = {}
+
+def results_file(name, results, published=()):
+    """``(path, published)`` of a run's per-trial scores: from ``results``, else from a published folder."""
+    for folder, is_published in [(results, False)] + [(folder, True) for folder in published]:
+        for candidate in (name, ALIASES.get(name)):
+            if candidate and (Path(folder) / f"{candidate}.csv").exists():
+                return Path(folder) / f"{candidate}.csv", is_published
+    return None, None
+
+
+def scores(results, family, published=(), metric="causal_rmse_mean"):
+    """``({run: {(participant, task): value}}, [runs read from the published scores])`` for a family's runs."""
+    found, from_published = {}, []
     for name in sorted({run for pair in FAMILIES[family].comparisons for run in pair}):
-        path = Path(results) / f"{name}.csv"
-        if not path.exists() and published is not None and name.startswith("fastsam"):
-            path = Path(published) / f"{name}.csv"
-        if path.exists():
-            with open(path) as handle:
-                found[name] = {(r["participant"], r["task"]): float(r[metric]) for r in csv.DictReader(handle)
-                               if r.get(metric) not in ("", None) and r.get("status", "ok") == "ok"}
-    return found
+        path, is_published = results_file(name, results, published)
+        if path is None:
+            continue
+        with open(path) as handle:
+            found[name] = {(r["participant"], r["task"]): float(r[metric]) for r in csv.DictReader(handle)
+                           if r.get(metric) not in ("", None) and r.get("status", "ok") == "ok"}
+        if is_published:
+            from_published.append(name)
+    return found, from_published

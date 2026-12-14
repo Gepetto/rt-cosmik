@@ -4,11 +4,13 @@
     python3 paper/scripts/tables.py [--results output/paper/results]
     python3 paper/scripts/tables.py --results paper/results/table1      (the published scores)
 
-Writes ``tables.md`` (Table I, per degree of freedom, per task) and ``statistics.json``
-and ``statistics.md`` (the comparisons of the main text, Holm-corrected over their
-declared family) to ``--out`` (default output/paper). The Fast SAM 3D Body runs, which the
-statistics compare with NLF-3D, are read from ``--published`` (default
-``paper/results/table1``) when the results folder does not hold them.
+Writes to ``--out`` (default output/paper): ``tables.md`` (Table I, per degree of
+freedom, per task, Table S1) and ``statistics.json`` and ``statistics.md`` (each
+declared family of comparisons, Holm-corrected over the family). A run the results
+folder does not hold is read from the published scores (``--published``, default
+``paper/results/table1`` and ``paper/results/tableS1``), and the output says which:
+Fast SAM 3D Body's runs, and the fusion rules the toolbox no longer has, are only
+there.
 """
 import argparse
 import json
@@ -19,22 +21,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from rtcosmik_paper import PAPER, REPO  # noqa: E402
 
 
-def main():
-    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--results", type=Path, default=REPO / "output" / "paper" / "results")
-    ap.add_argument("--published", type=Path, default=PAPER / "results" / "table1")
-    ap.add_argument("--out", type=Path, default=REPO / "output" / "paper")
-    args = ap.parse_args()
-    from rtcosmik_paper import statistics, tables
-
-    out = args.out
-    out.mkdir(parents=True, exist_ok=True)
-    (out / "tables.md").write_text(tables.document(args.results))
-
-    result = statistics.run_family("arms", statistics.scores(args.results, "arms", args.published),
-                                   statistics.EQUIVALENCE_MARGIN_DEG)
-    (out / "statistics.json").write_text(json.dumps({"arms": result}, indent=1, default=str) + "\n")
-    lines = [f"# {result['title']}", "",
+def family_markdown(result, from_published):
+    lines = [f"## {result['family']}: {result['title']}", "",
              f"Whole-body joint-angle RMSE (deg), a - b; {result['tested']} of {result['declared']} comparisons "
              f"tested, Holm-corrected.", "",
              "| a | b | Participants | Mean difference | 95 % CI | p (Holm) |", "|---|---|---|---|---|---|"]
@@ -42,8 +30,30 @@ def main():
               f"{r['ci95'][1]:+.2f} | {r['p_holm']:.4f} |" for r in result["comparisons"]]
     if result["missing"]:
         lines += ["", "Not tested (scores missing): " + ", ".join(f"{a} - {b}" for a, b in result["missing"])]
-    (out / "statistics.md").write_text("\n".join(lines) + "\n")
-    print((out / "tables.md").read_text())
+    if from_published:
+        lines += ["", "From the published scores: " + ", ".join(from_published)]
+    return lines + [""]
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--results", type=Path, default=REPO / "output" / "paper" / "results")
+    ap.add_argument("--published", type=Path, nargs="*",
+                    default=[PAPER / "results" / "table1", PAPER / "results" / "tableS1"])
+    ap.add_argument("--out", type=Path, default=REPO / "output" / "paper")
+    args = ap.parse_args()
+    from rtcosmik_paper import statistics, tables
+
+    args.out.mkdir(parents=True, exist_ok=True)
+    (args.out / "tables.md").write_text(tables.document(args.results, args.published))
+    results, lines = {}, ["# Statistics of the paper", ""]
+    for family in statistics.FAMILIES:
+        found, from_published = statistics.scores(args.results, family, args.published)
+        results[family] = statistics.run_family(family, found, statistics.EQUIVALENCE_MARGIN_DEG)
+        lines += family_markdown(results[family], from_published)
+    (args.out / "statistics.json").write_text(json.dumps(results, indent=1, default=str) + "\n")
+    (args.out / "statistics.md").write_text("\n".join(lines))
+    print((args.out / "tables.md").read_text())
     print("\n".join(lines))
     return 0
 

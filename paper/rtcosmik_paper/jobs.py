@@ -22,20 +22,22 @@ def use_settings(path):
             sys.path.insert(0, str(folder))
 
 
-def run_all(function, jobs, workers):
+def run_all(function, jobs, workers, alone=1):
     """``function(job)`` for every job; yields the results as they come.
 
-    The first job runs alone: it generates and compiles the solver in the toolbox's
-    solver folder, which the others then load (several processes generating it at
-    once would overwrite each other's files).
+    The first ``alone`` jobs run one after the other: each generates and compiles a
+    solver in the toolbox's solver folder, which the others then load (several
+    processes generating one at once would overwrite each other's files). Give a
+    job per solver the runs need: one per horizon N.
     """
-    if not jobs:
-        return
-    yield function(jobs[0])
-    if len(jobs) == 1:
+    alone = max(1, alone)
+    for job in jobs[:alone]:
+        yield function(job)
+    rest = jobs[alone:]
+    if not rest:
         return
     context = multiprocessing.get_context("spawn")
-    with context.Pool(min(workers, len(jobs) - 1), maxtasksperchild=1) as pool:
-        results = pool.imap_unordered(function, jobs[1:])
-        for _ in jobs[1:]:
+    with context.Pool(min(workers, len(rest)), maxtasksperchild=1) as pool:
+        results = pool.imap_unordered(function, rest)
+        for _ in rest:
             yield results.next(timeout=JOB_TIMEOUT_S)

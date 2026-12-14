@@ -30,6 +30,7 @@ def run_trial(job):
     from rtcosmik_paper import thorax
     from rtcosmik_paper.landmarks import triangulated_view, write_trial_landmarks
     from rtcosmik_paper.baseline import run_baseline
+    from rtcosmik_paper.protocol import protocol
     from rtcosmik_paper.replay import replay
 
     formula = thorax.select(published)
@@ -38,7 +39,7 @@ def run_trial(job):
     rows = []
     views = Path(views_root) / participant / f"{task}.npz" if views_root else None
     try:
-        if any(comfi.configuration(name, participant)[0] != "baseline" for name in configurations):
+        if any(run_of(name, participant, settings)[0] != "baseline" for name in configurations):
             write_trial_landmarks(views, landmark_dir, list(settings.marker_names))
     except Exception as exc:
         status = f"{type(exc).__name__}: {exc}"[:300]
@@ -48,7 +49,7 @@ def run_trial(job):
     reference = Path(reference_root) / participant / task
     landmarks = kept(settings.marker_names, MOCAP_DROPPED)
     for name in configurations:
-        reconstruction, cameras = comfi.configuration(name, participant)
+        reconstruction, cameras, run_settings = run_of(name, participant, settings)
         row = dict.fromkeys(FIELDS, "") | {"configuration": name, "participant": participant,
                                            "task": task, "cameras": "-".join(map(str, cameras))}
         run_dir = out_root / "runs" / participant / task / name
@@ -62,10 +63,12 @@ def run_trial(job):
                     calibration = Calibration.load(Path(dataset) / "cam_params" / participant, cameras)
                     source = triangulated_view(views, calibration, list(settings.marker_names))
                     cameras = cameras[:1]
-                statuses = replay(source, dataset, participant, task, cameras, run_dir, settings, formula)
+                with protocol(name):
+                    statuses = replay(source, dataset, participant, task, cameras, run_dir, run_settings,
+                                      formula)
                 row["frames"] = sum(n for status, n in statuses.items() if status != "LOST")
             row.update(score_run(run_dir, reference, comfi.clock_offset(participant, task),
-                                 settings, landmarks))
+                                 run_settings, landmarks))
             row["status"] = "ok"
         except Exception as exc:
             row["status"] = f"{type(exc).__name__}: {exc}"[:300]
@@ -73,6 +76,14 @@ def run_trial(job):
     if not keep_landmarks:
         shutil.rmtree(landmark_dir, ignore_errors=True)
     return rows
+
+
+def run_of(name, participant, settings):
+    """``(reconstruction, cameras, settings)`` of a run: a configuration of Table I, or a variant of Table S1."""
+    from rtcosmik_paper.variants import VARIANTS, settings_of
+    if name in VARIANTS:
+        return "fuse3d", [0, 2, 4, 6], settings_of(settings, name)
+    return (*comfi.configuration(name, participant), settings)
 
 
 _AUGMENTERS = {}

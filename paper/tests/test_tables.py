@@ -2,6 +2,7 @@
 from pathlib import Path
 
 PUBLISHED = Path(__file__).resolve().parents[1] / "results" / "table1"
+PUBLISHED_S1 = PUBLISHED.parent / "tableS1"
 
 
 def test_table1_from_the_published_scores_is_the_papers():
@@ -18,7 +19,7 @@ def test_table1_from_the_published_scores_is_the_papers():
 
 def test_statistics_from_the_published_scores_are_the_papers():
     from rtcosmik_paper import statistics
-    result = statistics.run_family("arms", statistics.scores(PUBLISHED, "arms"), statistics.EQUIVALENCE_MARGIN_DEG)
+    result = statistics.run_family("arms", statistics.scores(PUBLISHED, "arms")[0], statistics.EQUIVALENCE_MARGIN_DEG)
     first = result["comparisons"][0]
     assert (first["a"], first["b"]) == ("nlf_0-2-4-6", "mmpose_0-2-4-6")
     assert round(first["mean_diff"], 2) == -4.18 and [round(v, 2) for v in first["ci95"]] == [-4.74, -3.63]
@@ -26,3 +27,41 @@ def test_statistics_from_the_published_scores_are_the_papers():
     assert round(p[("nlf_0-2-4-6", "nlf2d_0-2-4-6")], 4) == 0.0011
     assert round(p[("nlf_0-2", "nlf_0-4")], 4) == 0.0034
     assert min(p[(a, b)] for a, b in p if a.startswith("fastsam")) > 0.35
+
+
+def rows_of(lines):
+    return [line.strip("| ").split(" | ") for line in lines[2:-1]]
+
+
+def test_table_s1_from_the_published_scores_is_the_papers():
+    from rtcosmik_paper.tables import table_s1
+    rows = {r[0]: r[1:3] for r in rows_of(table_s1(PUBLISHED, [PUBLISHED_S1]))}
+    assert rows["Proposed (N = 7, 1-euro filter)"] == ["8.16 (0.82)", "0.153"]
+    assert rows["Per-frame inverse kinematics"] == ["8.24 (0.83)", "0.144"]
+    assert rows["N = 1 to 20"] == ["8.16-8.17", "0.144-0.164"]
+    assert rows["No filter"][1] == "0.279" and rows["5 Hz Butterworth filter"] == ["8.40 (0.81)", "0.156"]
+    assert rows["w_x = 1e-4"][1] == "0.161" and rows["w_x = 1e-2"][0].startswith("8.18")
+    assert rows["Inverse-variance weights"][0].startswith("8.27")
+
+
+def test_every_fold_chooses_2_hz_and_beta_15():
+    from rtcosmik_paper.tables import one_euro_choice
+    assert {r[2] for r in rows_of(one_euro_choice(PUBLISHED, [PUBLISHED_S1]))} == {"2 Hz, beta 15"}
+
+
+def test_table_s8_from_the_published_scores_is_the_papers():
+    from rtcosmik_paper.tables import table_s8
+    rows = rows_of(table_s8(PUBLISHED))
+    assert rows[0][2:] == ["7.93 (1.04)", "6.0 (1.0)", "6.8 (1.5)", "10.4 (2.1)", "22.4", "46"]
+    assert rows[5][2:] == ["9.03 (0.94)", "6.6 (0.8)", "7.0 (1.4)", "12.3 (1.8)", "26.5", "115"]
+
+
+def test_the_statistics_of_table_s1_are_the_papers():
+    from rtcosmik_paper import statistics
+    published = [PUBLISHED, PUBLISHED_S1]
+    run = lambda family: {(r["a"], r["b"]): r for r in statistics.run_family(
+        family, statistics.scores(PUBLISHED, family, published)[0], statistics.EQUIVALENCE_MARGIN_DEG)["comparisons"]}
+    butterworth = run("ik_filter")[("mhe_N7_o4c5", "mhe_N7_1e_c2_b15")]
+    assert round(butterworth["mean_diff"], 2) == 0.24 and round(butterworth["p_holm"], 3) == 0.002
+    invvar = run("fusion")[("fusion_invvar", "fusion_mean")]
+    assert round(invvar["mean_diff"], 2) == 0.11 and invvar["equivalent"]
