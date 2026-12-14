@@ -146,7 +146,12 @@ calibration. `report --published` writes either report from the published result
 The NLF landmarks were estimated once per trial and camera, with the landmark map
 of the participant's fold, fitted on the other folds' participants; `WALKS` holds
 those of COMFI's walking recordings, `VIEWS_TRT` and `VIEWS_TRT_TILED` those estimated
-with TensorRT. Estimating them from COMFI's videos needs a GPU. Those of participant
+with TensorRT. `scripts/views.py` estimates them from COMFI's videos with the
+toolbox's front end and the fold maps (`config/landmark_maps/`), on a GPU
+(`--backend tensorrt`, `--detection tiled` for the TensorRT comparison). The
+recorded ones were estimated with an earlier version of the front end, so views
+estimated anew may differ slightly from them; the recorded ones give the published
+numbers. Those of participant
 1012's six trials are in `views/` (40 MB), so that a run can be checked on the CPU
 against the published scores:
 
