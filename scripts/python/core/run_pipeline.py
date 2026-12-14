@@ -32,7 +32,7 @@ from rtcosmik.viewer.comfi_scene import TrialAssets
 from rtcosmik.viewer.run_view import RunView
 from rtcosmik.viewer.server import keep_open, start_viewer
 from rtcosmik.utils.dataset import (
-    TRIAL_CLI_EPILOG, add_trial_arguments, load_subject, resolve_trial, run_variant)
+    TRIAL_CLI_EPILOG, add_trial_arguments, load_subject, load_trial, run_variant)
 from rtcosmik.pipeline.pipeline import PipelineProcess
 from rtcosmik.front_end.precomputed import PrecomputedFrontEnd
 
@@ -105,6 +105,8 @@ def main(args):
     W = settings.width
     H = settings.height
 
+    # The reference camera, which every position is relative to, is the first
+    # with a world pose (Calibration.load); the cameras run in its order.
     if args.online:
         # --cam-params still applies online: a replay uses the recordings' own
         # calibration, not whatever happens to sit in config/cam_params.
@@ -112,22 +114,11 @@ def main(args):
         # --subject too: replaying a recorded subject with default anthropometry
         # would calibrate a different body than the one in the video.
         subject_path = args.subject
+        calibration = Calibration.load(cam_params_path, args.cameras)
         video_paths = out_dir = None
     else:
-        cam_params_path, video_paths, subject_path, out_dir = resolve_trial(args)
-        if len(video_paths) != len(args.cameras):
-            raise ValueError(
-                f"{len(video_paths)} videos but {len(args.cameras)} cameras requested; "
-                "pass --cameras matching the videos, in the same order"
-            )
-
-    # The reference camera, which every position is relative to, is the first
-    # with a world pose (Calibration.load); the cameras run in its order.
-    calibration = Calibration.load(cam_params_path, args.cameras)
+        calibration, video_paths, subject_path, out_dir = load_trial(args)
     camera_ids = list(calibration.cameras)
-    if video_paths is not None:
-        by_camera = dict(zip(args.cameras, video_paths))
-        video_paths = [by_camera[c] for c in camera_ids]
 
     if args.online:
         # --replay feeds recordings through the *online* path: the same camera

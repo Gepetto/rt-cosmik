@@ -40,9 +40,8 @@ import torch
 
 from rtcosmik.config_loader import settings
 from rtcosmik.front_end.estimator import EstimatorFrontEnd
-from rtcosmik.calibration import Calibration
 from rtcosmik.utils.VideoReader import OfflineVideoSource
-from rtcosmik.utils.dataset import add_trial_arguments, load_subject, resolve_trial
+from rtcosmik.utils.dataset import add_trial_arguments, load_subject, load_trial
 from rtcosmik.model_weights import estimator_arguments
 
 LOGGER = logging.getLogger(__name__)
@@ -158,15 +157,9 @@ def main(args):
     # The front end's numerics depend on the inference precision, which the
     # estimator sets itself (rtcosmik.front_end.estimator.set_inference_precision).
     W, H = settings.width, settings.height
-    cam_params_path, video_paths, subject_path, _ = resolve_trial(args)
-    if len(video_paths) != len(args.cameras):
-        raise ValueError(f"{len(video_paths)} videos but {len(args.cameras)} cameras requested")
-
-    # As run_pipeline.py: the cameras in the order of the rig's calibration.
-    calibration = Calibration.load(cam_params_path, args.cameras)
+    # The cameras run in the order of the rig's calibration, as in run_pipeline.py.
+    calibration, video_paths, subject_path, _ = load_trial(args)
     camera_ids = list(calibration.cameras)
-    by_camera = dict(zip(args.cameras, video_paths))
-    video_paths = [by_camera[c] for c in camera_ids]
     height, weight, gender = load_subject(subject_path)
 
     num_cameras = len(video_paths)

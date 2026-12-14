@@ -11,7 +11,9 @@ so anything in this layout works, not one dataset in particular.
 
 import logging
 from pathlib import Path
+from typing import NamedTuple, Optional
 
+from rtcosmik.calibration import Calibration
 from rtcosmik.config_loader import DefaultSettings, settings
 from rtcosmik.utils.read_write_utils import read_subject_yaml
 
@@ -54,8 +56,46 @@ def run_variant(cameras, landmarks=None):
     return "_".join(parts)
 
 
-def resolve_trial(args):
-    """Work out calibration, video and subject paths for one offline trial."""
+class Trial(NamedTuple):
+    """One offline trial, ready to run."""
+
+    #: The rig's calibration; ``calibration.cameras`` is the order the cameras run in.
+    calibration: Calibration
+    #: One video per camera, in the order of ``calibration.cameras``.
+    videos: list
+    #: The subject's YAML (height, weight, gender), or None.
+    subject: Optional[Path]
+    #: Where the run's results go.
+    out_dir: Path
+
+
+def load_trial(args):
+    """The trial the arguments of :func:`add_trial_arguments` select.
+
+    Its calibration is loaded with :meth:`Calibration.load`, which moves the
+    first camera with a world pose to the front: the videos, given in the order
+    of ``args.cameras``, come back in the calibration's order, each with its own
+    camera.
+
+    Raises:
+        ValueError: the videos and ``args.cameras`` differ in number, or the
+            arguments name no trial.
+        FileNotFoundError: the trial directory or one of its videos is missing,
+            or a calibration file is.
+    """
+    cam_params, videos, subject, out_dir = _trial_paths(args)
+    if len(videos) != len(args.cameras):
+        raise ValueError(
+            f"{len(videos)} videos but {len(args.cameras)} cameras requested; "
+            "pass --cameras matching the videos, in the same order"
+        )
+    calibration = Calibration.load(cam_params, args.cameras)
+    by_camera = dict(zip(args.cameras, videos))
+    return Trial(calibration, [by_camera[c] for c in calibration.cameras], subject, out_dir)
+
+
+def _trial_paths(args):
+    """Calibration folder, videos (in ``args.cameras`` order), subject and output folder."""
     cam_params = args.cam_params
     trial_dir = args.trial_dir
     subject = args.subject
