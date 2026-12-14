@@ -155,21 +155,39 @@ def violation_pct(q, columns):
     return float(100 * beyond.any(1).mean()) if len(x) else np.nan
 
 
-def score_trial(run_dir, reference_dir, clock_offset, settings, landmarks):
+def _window(q, markers, frames):
+    """Frames ``first .. last`` (inclusive) of a run's angles and markers."""
+    if frames is None:
+        return q, markers
+    rows = slice(frames[0], frames[1] + 1)
+    return q[rows], {name: xyz[rows] for name, xyz in markers.items()}
+
+
+def score_trial(run_dir, reference_dir, clock_offset, settings, landmarks=None, unscored=(),
+                max_lag=SYNC_MAX_LAG, frames=None, marker_frame=None):
     """Score one run folder against its reference folder.
 
     Returns:
         (row, dofs): a :data:`ROW_FIELDS` dict, and one :data:`DOF_FIELDS` dict per scored DoF.
 
-    ``landmarks``: the landmarks the marker errors compare (the reference's).
+    ``landmarks``: the landmarks the marker errors compare (default: those both runs
+    have). ``unscored`` names further joint columns left out, ``max_lag`` bounds the lag
+    search (frames), ``frames`` restricts scoring to ``(first, last)``, and
+    ``marker_frame`` is the ``(R, t)`` taking the run's markers into the reference's frame.
     """
     names = list(settings.joint_angles_names)
     q, markers = by_frame(run_dir, names)
     q_ref, ref_markers = by_frame(reference_dir, names)
-    markers = {name: xyz for name, xyz in markers.items() if name in landmarks}
-    ref_markers = {name: xyz for name, xyz in ref_markers.items() if name in landmarks}
-    lag, sync_r = joint_lag(names, q, q_ref)
-    locked = locked_columns(names, settings.locked_joints)
+    if landmarks is not None:
+        markers = {name: xyz for name, xyz in markers.items() if name in landmarks}
+        ref_markers = {name: xyz for name, xyz in ref_markers.items() if name in landmarks}
+    if marker_frame is not None:
+        R, t = (np.asarray(a, float) for a in marker_frame)
+        markers = {name: xyz @ R.T + t for name, xyz in markers.items()}
+    q, markers = _window(q, markers, frames)
+    q_ref, ref_markers = _window(q_ref, ref_markers, frames)
+    lag, sync_r = joint_lag(names, q, q_ref, max_lag)
+    locked = locked_columns(names, settings.locked_joints) | set(unscored)
     scored = [i for i, n in enumerate(names) if n.endswith("[rad]") and n not in locked
               and "quaternion" not in n.lower()]
 
@@ -192,7 +210,7 @@ def score_trial(run_dir, reference_dir, clock_offset, settings, landmarks):
     marker_mm = lambda offset: round(float(marker_error(markers, ref_markers, offset).mean()) * 1000, 2)
     return {
         "lag": lag - clock_offset,
-        "marker_lag": marker_lag(markers, ref_markers) - clock_offset,
+        "marker_lag": marker_lag(markers, ref_markers, max_lag) - clock_offset,
         "sync_r": round(sync_r, 4),
         "causal_rmse_mean": mean("causal_rmse_deg"), "aligned_rmse_mean": mean("aligned_rmse_deg"),
         "aligned_rmse_median": round(float(np.median([d["aligned_rmse_deg"] for d in dofs])), 3),
@@ -206,7 +224,7 @@ def score_trial(run_dir, reference_dir, clock_offset, settings, landmarks):
     }, dofs
 
 
-def score_run(run_dir, reference_dir, clock_offset, settings, landmarks):
+def score_run(run_dir, reference_dir, clock_offset, settings, landmarks=None):
     """:func:`score_trial`, also writing the per-DoF scores to ``run_dir/per_dof.csv``."""
     row, dofs = score_trial(run_dir, reference_dir, clock_offset, settings, landmarks)
     with open(Path(run_dir) / "per_dof.csv", "w", newline="") as handle:

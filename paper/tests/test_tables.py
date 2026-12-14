@@ -83,3 +83,14 @@ def test_table_s5_to_s7_from_the_published_analyses_are_the_papers():
     every_task = {(r[0], r[1]): r for r in rows_of(peaks) if r[2] == "All tasks"}
     assert every_task[("NLF-3D", "4")][6].startswith("0.77") and every_task[("NLF-3D", "4")][7] == "73.1"
     assert every_task[("RTMPose+LSTM", "4")][6].startswith("1.19") and every_task[("RTMPose+LSTM", "4")][7] == "63.9"
+
+
+def test_table_s2_and_the_error_without_pronation_from_the_published_scores_are_the_papers():
+    import pandas as pd
+    from rtcosmik_paper.opencap_report import table_s2, without_pronation
+    folder = PUBLISHED.parent / "opencap"
+    s2 = rows_of(table_s2(pd.read_csv(folder / "trials.csv")).split("\n") + [""])
+    assert s2[0][2:] == ["8.8 (1.0)", "8.4 (1.2)", "8.6 (1.0)", "10.4 (1.2)", "7.4 (1.2)"]
+    assert s2[1][2] == "58 (16)" and s2[4][2] == "9.2 (1.0)"
+    pronation = rows_of(without_pronation(pd.read_csv(folder / "per_dof.csv")).split("\n") + [""])
+    assert [r[1] for r in pronation] == ["7.05 (0.80)", "7.54 (0.90)", "7.41 (0.87)"]

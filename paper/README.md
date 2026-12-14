@@ -34,7 +34,10 @@ Every other number of Table I and of its statistics comes out as published.
 
 1. Install the toolbox as `docs/installation.md` describes (or use its Docker image).
 2. Download COMFI. The scripts read its `metadata/`, `cam_params/`,
-   `mocap/aligned/` and `mmpose/output/` folders; pass its root as `--dataset`.
+   `mocap/aligned/`, `mmpose/output/`, `robot/` and `videos/` (timestamps) folders;
+   pass its root as `--dataset`.
+3. For the second dataset, download OpenCap's laboratory validation set with its videos
+   (`LabValidation_withVideos`).
 
 Every command below runs from the repository's root, on the CPU.
 
@@ -47,6 +50,7 @@ Every command below runs from the repository's root, on the CPU.
 | Table S1's variants, scored per trial | `python3 paper/scripts/tableS1.py --dataset COMFI --views VIEWS --compare` | 3 min per variant on 8 cores |
 | The posture-only REBA of each run against the reference | `python3 paper/scripts/reba.py` | 15 min |
 | The distance from each hand to the robot's end effector | `python3 paper/scripts/hand_distance.py --dataset COMFI` | 5 min on 8 cores |
+| The second dataset: Tables S2 and S3, its numbers in the text | `python3 paper/scripts/opencap.py sync`, then `reference`, `replay`, `report` (`--dataset OPENCAP --views VIEWS`) | 7 min on 8 cores |
 | Table I, the error per joint and per task, Table S1, the One-Euro setting of each fold, Table S8, Tables S5 to S7 (REBA and distance), and every statistic | `python3 paper/scripts/tables.py` | seconds |
 
 `tables.py --results paper/results/table1` gives the same tables and statistics from
@@ -94,6 +98,14 @@ least two nodes), the per-frame inverse kinematics with its own first-frame fit 
 member of the statistics; the toolbox's per-frame IK starts from the shared fit,
 which is Table S1's row), the fusion rules weighted by reprojection error (the
 toolbox no longer has them), and Fast SAM 3D Body's runs (Table S8).
+
+`opencap.py` runs the second dataset as the paper did: the five cameras of each trial
+synchronised on their landmarks and the video clock set on the motion capture's
+(`sync`), the motion capture through the toolbox's model and IK (`reference`), NLF-3D
+with five, three and two cameras (`replay`), calibrated on each subject's static
+trial, and the scores beside OpenCap's own released results (`report`).
+`report --published` writes the same tables from the published scores
+(`results/opencap`).
 
 The NLF landmarks were estimated once per trial and camera, with the landmark map
 of the participant's fold, fitted on the other folds' participants. Estimating them

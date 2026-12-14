@@ -38,3 +38,13 @@ def test_views_become_files_the_toolbox_replays(tmp_path, paper_settings):
     calibration = Calibration.load(FIXTURE / "cam_params" / "1012", cameras)
     front_end = PrecomputedFrontEnd(paper_settings, calibration, tmp_path, cameras)
     assert front_end.frames == len(recorded)
+
+
+def test_stand_ins_complete_a_motion_capture_without_head_and_medial_leg_markers():
+    from rtcosmik_paper.landmarks import with_stand_ins
+    rng = np.random.default_rng(1)
+    names = ["RASI", "LASI", "RPSI", "LPSI", "C7", "RSHO", "LSHO", "RELB", "LELB", "RMELB", "LMELB",
+             "RWRI", "LWRI", "RMWRI", "LMWRI", "RKNE", "LKNE", "RANK", "LANK"]
+    completed = with_stand_ins({name: rng.normal(size=3) for name in names})
+    for name in ("Head", "REar", "LEar", "Nose", "REye", "LEye", "RMKNE", "LMKNE", "RMANK", "LMANK"):
+        assert np.isfinite(completed[name]).all(), name

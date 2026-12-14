@@ -34,8 +34,10 @@ def with_stand_ins(points, scale=1.0):
     """``points`` (name -> (..., 3) array) completed with stand-ins for the landmarks it lacks.
 
     T6 and T11 lie on the line from C7 to the middle of the PSIS; the hand points
-    beyond the wrist, along the forearm; the face's between the ears. ``scale``
-    stretches the offsets: a second rule, to check that the stand-ins change nothing.
+    beyond the wrist, along the forearm; the head and ears above C7 along the trunk,
+    the medial knee and ankle inward of the lateral ones, the face's between the
+    ears. ``scale`` stretches the offsets: a second rule, to check that the
+    stand-ins change nothing.
     """
     points = dict(points)
     missing = lambda name: name not in points
@@ -51,6 +53,23 @@ def with_stand_ins(points, scale=1.0):
                                    (f"{side}PIN", points[f"{side}MWRI"], 0.07)):
             if missing(name):
                 points[name] = base + length * scale * forearm
+    if missing("Head") or missing("REar") or missing("LEar"):        # motion capture without head markers
+        pelvis = (points["RASI"] + points["LASI"] + points["RPSI"] + points["LPSI"]) / 4
+        up = points["C7"] - pelvis
+        up = up / np.linalg.norm(up, axis=-1, keepdims=True)
+        across = points["RSHO"] - points["LSHO"]
+        across = across / np.linalg.norm(across, axis=-1, keepdims=True)
+        top = points["C7"] + 0.20 * scale * up
+        for name, base in (("Head", top + 0.05 * scale * up), ("REar", top + 0.07 * scale * across),
+                           ("LEar", top - 0.07 * scale * across)):
+            if missing(name):
+                points[name] = base
+    for side, other in (("R", "L"), ("L", "R")):                   # and without medial leg markers
+        for joint, medial in (("KNE", "MKNE"), ("ANK", "MANK")):
+            if missing(f"{side}{medial}") and f"{side}{joint}" in points:
+                inward = points[f"{other}{joint}"] - points[f"{side}{joint}"]
+                inward = inward / np.linalg.norm(inward, axis=-1, keepdims=True)
+                points[f"{side}{medial}"] = points[f"{side}{joint}"] + 0.10 * scale * inward
     ears = (points["REar"] + points["LEar"]) / 2
     for name, toward in (("Nose", points["Head"]), ("REye", points["REar"]), ("LEye", points["LEar"])):
         if missing(name):
