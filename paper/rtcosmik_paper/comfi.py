@@ -18,7 +18,8 @@ TASKS = ("Lifting", "Polishing", "RobotPolishing", "RobotWelding", "Screwing", "
 #: reference. "baseline": RTMPose keypoints and OpenCap's LSTM (rtcosmik_paper.baseline);
 #: from NLF's views, "fuse3d" fuses their metric 3D landmarks (NLF-3D), "tri2d"
 #: triangulates their pixels (NLF-2D). Then the NLF-3D run on the cameras Fast SAM
-#: 3D Body was run on, which the statistics compare it with.
+#: 3D Body was run on, which the statistics compare it with; then NLF-3D with four cameras
+#: from views estimated with TensorRT, per view or with tiled detection (VIEWS_OF).
 CONFIGURATIONS = {
     "mmpose_0-2-4-6": ("baseline", [0, 2, 4, 6]),
     "nlf_0-2-4-6": ("fuse3d", [0, 2, 4, 6]), "nlf_0-2": ("fuse3d", [0, 2]),
@@ -26,7 +27,23 @@ CONFIGURATIONS = {
     "nlf2d_0-2-4-6": ("tri2d", [0, 2, 4, 6]), "nlf2d_0-2": ("tri2d", [0, 2]),
     "nlf2d_0-4": ("tri2d", [0, 4]),
     "nlf_2-4-6": ("fuse3d", [2, 4, 6]),
+    "h_trt_1e": ("fuse3d", [0, 2, 4, 6]), "h_trt_tiled_1e": ("fuse3d", [0, 2, 4, 6]),
 }
+#: Runs replaying views NLF estimated otherwise than with its TorchScript network and a
+#: detector per view: run -> (network backend, detection mode) the views must record.
+#: ``table1.py --views`` gives them their own views; the others' are TorchScript's.
+VIEWS_OF = {"h_trt_1e": ("tensorrt", "per_view"), "h_trt_tiled_1e": ("tensorrt", "tiled")}
+TORCHSCRIPT = ("torchscript", "per_view")
+
+
+def views_kind(path):
+    """``(network backend, detection mode)`` a recorded views file was estimated with."""
+    import numpy as np
+    with np.load(path) as views:
+        if "estimator" not in views.files:
+            return TORCHSCRIPT
+        estimator = json.loads(str(views["estimator"]))
+    return estimator.get("nlf_backend", "torchscript"), estimator.get("detection_mode", "per_view")
 #: Fast SAM 3D Body's meshes of participant 3361 are of cameras 6, 0 and 2.
 FASTSAM_CAMERAS = {"3361": [6, 0, 2]}
 

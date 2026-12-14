@@ -17,7 +17,7 @@ from rtcosmik_paper.landmarks import in_world
 from rtcosmik_paper.runs import write_run_info
 
 
-def replay(landmarks, dataset, participant, task, cameras, out_dir, settings, thorax="published"):
+def replay(landmarks, dataset, participant, task, cameras, out_dir, settings, thorax="published", cam_dir=None):
     """Run one configuration of a trial; returns the frames' statuses, counted.
 
     ``landmarks``: a folder of precomputed landmark files (``camera_<id>.npz``),
@@ -25,7 +25,8 @@ def replay(landmarks, dataset, participant, task, cameras, out_dir, settings, th
     (:class:`rtcosmik_paper.landmarks.ArrayFrontEnd`). ``cameras``: the
     configuration's camera ids, the first one the reference (camera 0 in the
     paper). ``thorax`` is recorded; select it with
-    :func:`rtcosmik_paper.thorax.select` before calling.
+    :func:`rtcosmik_paper.thorax.select` before calling. ``cam_dir``: a calibration
+    folder in place of the dataset's.
     """
     from rtcosmik.calibration import Calibration
     from rtcosmik.front_end.precomputed import PrecomputedFrontEnd
@@ -33,7 +34,9 @@ def replay(landmarks, dataset, participant, task, cameras, out_dir, settings, th
     from rtcosmik.saver.csv_saver import REBA_COLUMNS, CSVSaver, frame_rows, reba_row, status_header
 
     out_dir = Path(out_dir)
-    calibration = Calibration.load(Path(dataset) / "cam_params" / participant, list(cameras))
+    given = cam_dir is not None
+    calibration = Calibration.load(Path(cam_dir) if given else Path(dataset) / "cam_params" / participant,
+                                   list(cameras))
     order = [int(c) for c in calibration.cameras]
     if order[0] != cameras[0]:
         raise ValueError(f"camera {cameras[0]} must stay the reference, the calibration orders {order}")
@@ -59,7 +62,7 @@ def replay(landmarks, dataset, participant, task, cameras, out_dir, settings, th
     saver.close()
     write_run_info(out_dir, settings, thorax,
                    {"participant": participant, "task": task, "cameras": order,
-                    "landmarks": front_end.estimator},
+                    "landmarks": front_end.estimator, "calibration": "given" if given else "dataset"},
                    frames=front_end.frames, statuses=dict(statuses),
                    seconds=round(time.perf_counter() - started, 1))
     return dict(statuses)

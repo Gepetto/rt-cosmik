@@ -218,10 +218,17 @@ def score_trial(run_dir, reference_dir, clock_offset, settings, landmarks=None, 
         "causal_sd_mean": mean("causal_sd_deg"), "scored_dof": len(dofs),
         "causal_marker_mm": marker_mm(clock_offset), "aligned_marker_mm": marker_mm(lag),
         "jitter_deg": round(float(np.nanmedian(np.degrees(np.abs(np.diff(q[:, scored], axis=0))))), 4),
-        "solver_failures": int((written & ~np.isfinite(q).all(1)).sum()),
+        "solver_failures": recorded_failures(run_dir) + int((written & ~np.isfinite(q).all(1)).sum()),
         "dropped_frames": dropped(q, q_ref),
         "violation_pct": round(violation_pct(q, scored), 3),
     }, dofs
+
+
+def recorded_failures(run_dir):
+    """The solver failures a run recorded in its ``run_info.json`` (0 if none)."""
+    import json
+    path = Path(run_dir) / "run_info.json"
+    return int(json.loads(path.read_text()).get("solver_failures", 0)) if path.exists() else 0
 
 
 def score_run(run_dir, reference_dir, clock_offset, settings, landmarks=None):

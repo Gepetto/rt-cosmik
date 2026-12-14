@@ -156,6 +156,28 @@ def table_s8(results, published=()):
     return markdown(["Cameras", "Front end", "Whole body"] + list(GROUPS) + ["Pronation", "Markers (mm)"], rows)
 
 
+def other_networks(results, published=()):
+    """NLF-3D with four cameras from views estimated with TensorRT, per view and tiled, against TorchScript's.
+
+    Per trial, the whole-body error's difference from the TorchScript run; its largest
+    absolute value and its mean.
+    """
+    from rtcosmik_paper.statistics import results_file
+    path, _ = results_file(HEADLINE, results, published)
+    base = pd.read_csv(path, dtype={"participant": str}).set_index(["participant", "task"]).causal_rmse_mean
+    rows = []
+    for run, label in (("h_trt_1e", "TensorRT"), ("h_trt_tiled_1e", "TensorRT, tiled detection")):
+        path, is_published = results_file(run, results, published)
+        if path is None:
+            continue
+        other = pd.read_csv(path, dtype={"participant": str}).set_index(["participant", "task"]).causal_rmse_mean
+        d = (other - base).dropna()
+        worst = d.abs().idxmax()
+        rows.append([label + (" (published)" if is_published else ""), len(d), f"{d.abs().max():.3f}",
+                     " ".join(worst), f"{d.mean():+.3f}"])
+    return markdown(["Networks", "Trials", "Largest difference (deg)", "On", "Mean difference (deg)"], rows)
+
+
 def one_euro_choice(results, published=()):
     """The One-Euro filter's setting chosen in each fold, on the fold's fitting participants.
 
@@ -288,6 +310,8 @@ def document(results, published=(), reba_root=None, hand_root=None):
         + ["## Per degree of freedom, NLF-3D, four cameras (deg)", ""] + per_dof(results)
         + ["## Per task, four cameras (deg)", ""] + per_task(results)
         + ["## Table S1: variants of the proposed setting, NLF-3D, four cameras", ""] + table_s1(results, published)
+        + ["## NLF with TensorRT, per view and with tiled detection, against TorchScript (NLF-3D, four cameras)", ""]
+        + other_networks(results, published)
         + ["## The One-Euro filter's setting, chosen per fold", ""] + one_euro_choice(results, published)
         + ["## Table S8: Fast SAM 3D Body and NLF-3D, same fusion, filter and IK", ""] + table_s8(results, published)
         + applications)

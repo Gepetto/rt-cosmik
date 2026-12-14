@@ -48,12 +48,16 @@ def run_trial(job):
                 for name in configurations]
     reference = Path(reference_root) / participant / task
     landmarks = kept(settings.marker_names, MOCAP_DROPPED)
+    kind = comfi.views_kind(views) if views is not None else None
     for name in configurations:
         reconstruction, cameras, run_settings = run_of(name, participant, settings)
         row = dict.fromkeys(FIELDS, "") | {"configuration": name, "participant": participant,
                                            "task": task, "cameras": "-".join(map(str, cameras))}
         run_dir = out_root / "runs" / participant / task / name
         try:
+            wanted = comfi.VIEWS_OF.get(name, comfi.TORCHSCRIPT)
+            if reconstruction != "baseline" and kind != wanted:
+                raise ValueError(f"the views were estimated with {kind}, {name} needs views of {wanted}")
             if reconstruction == "baseline":
                 row["frames"] = run_baseline(dataset, participant, task, cameras, run_dir, settings,
                                              augmenter(augmenter_dir), formula)

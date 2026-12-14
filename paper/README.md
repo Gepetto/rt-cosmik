@@ -51,7 +51,12 @@ Every command below runs from the repository's root, on the CPU.
 | The posture-only REBA of each run against the reference | `python3 paper/scripts/reba.py` | 15 min |
 | The distance from each hand to the robot's end effector | `python3 paper/scripts/hand_distance.py --dataset COMFI` | 5 min on 8 cores |
 | The second dataset: Tables S2 and S3, its numbers in the text | `python3 paper/scripts/opencap.py sync`, then `reference`, `replay`, `report` (`--dataset OPENCAP --views VIEWS`) | 7 min on 8 cores |
-| Table I, the error per joint and per task, Table S1, the One-Euro setting of each fold, Table S8, Tables S5 to S7 (REBA and distance), and every statistic | `python3 paper/scripts/tables.py` | seconds |
+| NLF-3D (4 cameras) from views estimated with TensorRT, per view and with tiled detection | `python3 paper/scripts/table1.py --dataset COMFI --views VIEWS_TRT --arms h_trt_1e`, and `--views VIEWS_TRT_TILED --arms h_trt_tiled_1e` | 9 min each on 8 cores |
+| The fusion rules under lost views and outliers (Section S-II) | `python3 paper/scripts/robustness.py --dataset COMFI --views VIEWS` | 45 min on 8 cores |
+| How well NLF's uncertainty predicts each view's error | `python3 paper/scripts/sigma_reliability.py --dataset COMFI --views VIEWS` | 30 s on 8 cores |
+| Calibration from a walking person, and the sensitivity to the extrinsics (Section S-III) | `python3 paper/scripts/calibration.py calibrate --dataset COMFI --walks WALKS --views VIEWS`, then `replay` and `perturb` (`--dataset COMFI --views VIEWS`), `hand_distance.py` on their runs, `report` | 85 min on 8 cores |
+| The same on the second dataset | `python3 paper/scripts/opencap_calibration.py calibrate --dataset OPENCAP`, then `replay --views VIEWS`, `report` | 5 min on 8 cores |
+| Table I, the error per joint and per task, the TensorRT comparison, Table S1, the One-Euro setting of each fold, Table S8, Tables S5 to S7 (REBA and distance), and every statistic | `python3 paper/scripts/tables.py` | seconds |
 
 `tables.py --results paper/results/table1` gives the same tables and statistics from
 the published per-trial scores, without running anything (the REBA and distance
@@ -107,9 +112,33 @@ trial, and the scores beside OpenCap's own released results (`report`).
 `report --published` writes the same tables from the published scores
 (`results/opencap`).
 
+`robustness.py` replays the views of NLF-3D with four cameras under each fusion rule
+of the toolbox (equal-weight mean, inverse-variance mean, median), clean, with views
+dropped for stretches of frames, and with one limb of one view displaced. The levels
+are chosen on the participants of folds 0 and 1 and reported on the twelve others
+(`rtcosmik_paper/robustness.py`). `sigma_reliability.py` compares each view's landmarks
+with the motion-capture markers, frame by frame, beside NLF's uncertainty for them.
+The published runs of both also fused under a weighted median, which the toolbox no
+longer has: those columns are given as published (`results/robustness`,
+`results/sigma_reliability`). `robustness.py --published` writes the study's summary
+from the published scores.
+
+`calibration.py` calibrates the cameras from each participant's walking recordings with
+the toolbox's calibration from a walking person (`rtcosmik.calibration.human`), compares
+the extrinsics with COMFI's, then replays the six tasks under that calibration and
+under COMFI's with cameras 2, 4 and 6 turned or moved at random
+(`rtcosmik_paper/calibration_study.py`). Its distance from each hand to the robot is
+`hand_distance.py --out output/paper/calibration --reference output/paper/reference
+--runs calib_human rot_0.5 rot_1 rot_2 rot_5 shift_10 shift_20 shift_50 shift_100`.
+`opencap_calibration.py` does the same on the second dataset: each walking trial is
+calibrated from the subject's other walking trials and replayed under that
+calibration. `report --published` writes either report from the published results
+(`results/calibration`, `results/opencap_calibration`).
+
 The NLF landmarks were estimated once per trial and camera, with the landmark map
-of the participant's fold, fitted on the other folds' participants. Estimating them
-from COMFI's videos needs a GPU.
+of the participant's fold, fitted on the other folds' participants; `WALKS` holds
+those of COMFI's walking recordings, `VIEWS_TRT` and `VIEWS_TRT_TILED` those estimated
+with TensorRT. Estimating them from COMFI's videos needs a GPU.
 
 ## The paper's configuration
 

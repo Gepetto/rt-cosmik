@@ -88,7 +88,7 @@ def main(default_arms=None, published=PAPER / "results" / "table1", description=
     from rtcosmik_paper.arms import FIELDS, run_trial
     from rtcosmik_paper.scoring import DOF_FIELDS
 
-    arms = args.arms or default_arms or list(comfi.CONFIGURATIONS)
+    arms = args.arms or default_arms or [name for name in comfi.CONFIGURATIONS if name not in comfi.VIEWS_OF]
     if args.views is None and any(comfi.CONFIGURATIONS.get(name, ("fuse3d",))[0] != "baseline" for name in arms):
         ap.error("the NLF runs need --views")
     results = args.out / "results"

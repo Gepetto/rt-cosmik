@@ -10,13 +10,13 @@ import json
 import logging
 import warnings
 from collections import OrderedDict
-from dataclasses import replace
 from pathlib import Path
 
 import numpy as np
 
 from rtcosmik_paper import opencap as oc
-from rtcosmik_paper.landmarks import PARITY_DROPPED, kept, to_world, with_stand_ins
+from rtcosmik_paper.fused import fused_points
+from rtcosmik_paper.landmarks import PARITY_DROPPED, kept, with_stand_ins
 
 REFERENCE = "mocap_reference"
 LOGGER = logging.getLogger("opencap")
@@ -70,33 +70,12 @@ def far_view_mask(views_file, cam_dir, cameras):
 
 
 def fused_markers(views_file, cam_dir, cameras, settings, far):
-    """``[(row, (M, 3) world landmarks)]`` of the rows some view saw, ``far`` views left out.
-
-    The toolbox's fusion, in the reference camera's frame, then the world transform
-    with the published runs' arithmetic (rtcosmik_paper.landmarks.to_world).
-    """
-    from rtcosmik.calibration import Calibration
-    from rtcosmik.front_end import Views
-    from rtcosmik.fusion import Fusion
-    with np.load(views_file) as data:
-        recorded = [int(c) for c in data["cameras"]]
-        rows = [recorded.index(c) for c in cameras]
-        K, P, S = data["keypoints"][:, rows].copy(), data["poses3d"][:, rows].copy(), data["uncertainties"][:, rows].copy()
-    K[far], P[far], S[far] = np.nan, np.nan, np.nan
-    calibration = Calibration.load(cam_dir, list(cameras))
-    fusion = Fusion(replace(calibration, world_R=np.eye(3), world_T=np.zeros(3)), P.shape[2], settings.fusion)
-    frames = []
-    for frame in range(len(K)):
-        valid = [c for c in range(len(cameras)) if np.isfinite(K[frame, c]).all()]
-        keypoints = [K[frame, c] if c in valid else None for c in range(len(cameras))]
-        poses = [P[frame, c] if c in valid and np.isfinite(P[frame, c]).all() else None
-                 for c in range(len(cameras))]
-        sigma = S[frame].astype(np.float64)
-        fused = fusion(Views(keypoints, poses, None if not valid or np.isnan(sigma).all() else sigma, valid))
-        if not fused.views:
-            continue
-        frames.append((frame, to_world(fused.points, calibration)))
-    return frames
+    """``[(row, (M, 3) world landmarks)]`` of the rows some view saw, ``far`` views left out."""
+    def without_far(keypoints, poses, sigma):
+        keypoints, poses, sigma = keypoints.copy(), poses.copy(), sigma.copy()
+        keypoints[far], poses[far], sigma[far] = np.nan, np.nan, np.nan
+        return keypoints, poses, sigma
+    return fused_points(views_file, cam_dir, cameras, settings.fusion, without_far)
 
 
 def solve_trial(solver, frames, run_dir, names, settings, extra=None):
@@ -218,18 +197,26 @@ def reference_subject(job):
 
 
 def replay_arm(job):
-    """One camera configuration on one subject: calibrated on its own static landmarks, one run per dynamic trial."""
+    """One camera configuration on one subject: calibrated on its own static landmarks, one run per dynamic trial.
+
+    ``job``: ``(dataset, views_root, out, subject, tag, published)``, optionally followed
+    by ``(runs, calibrations)``: then only the trials that have a calibration folder
+    ``<calibrations>/<subject>/<trial>/<tag>`` are replayed, under it, into
+    ``<runs>/<subject>/<trial>/<tag>`` (the static trial keeps its session's calibration).
+    """
     from rtcosmik.config_loader import settings
     from rtcosmik.filtering.iir import MarkerFilter
     from rtcosmik.pipeline.solver import HumanSolver
     from rtcosmik_paper import thorax
-    dataset, views_root, out, subject, tag, published = job
+    dataset, views_root, out, subject, tag, published = job[:6]
+    runs, calibrations = (Path(job[6]), Path(job[7])) if len(job) > 6 else (Path(out) / "runs", None)
     formula = thorax.select(published)
     settings = oc.dataset_settings(settings)
     names = kept(settings.marker_names, PARITY_DROPPED)
     cameras = list(oc.ARMS[tag])
     subject_dir = Path(dataset) / subject
-    todo = [t for t in oc.trials(subject_dir) if not done(Path(out) / "runs" / subject / t.name / tag)]
+    todo = [t for t in oc.trials(subject_dir) if not done(runs / subject / t.name / tag)
+            and (calibrations is None or (calibrations / subject / t.name / tag).is_dir())]
     if not todo:
         return subject, tag, 0
     static_views = views_path(views_root, out, subject, oc.STATIC)
@@ -242,14 +229,16 @@ def replay_arm(job):
     q = solver.calibrate(with_stand_ins(dict(zip(names, posture))))
     oc.require_standing(settings.joint_angles_names, q)
     for trial in todo:
-        run_dir = Path(out) / "runs" / subject / trial.name / tag
+        run_dir = runs / subject / trial.name / tag
         views = views_path(views_root, out, subject, trial.name)
-        cam_dir = calibration_folder(dataset, out, subject, trial.session)
+        cam_dir = (calibration_folder(dataset, out, subject, trial.session) if calibrations is None
+                   else calibrations / subject / trial.name / tag)
         far = far_view_mask(views, cam_dir, cameras)
         marker_filter = MarkerFilter(len(names), settings)
         frames = [(frame, dict(zip(names, marker_filter(points))))
                   for frame, points in fused_markers(views, cam_dir, cameras, settings, far)]
         solve_trial(solver, frames, run_dir, names, settings,
                     {"thorax": formula, "subject": subject, "trial": trial.name, "cameras": cameras,
-                     "calibration": oc.STATIC, "far_views_share": far.mean(0).tolist()})
+                     "calibration": oc.STATIC, "far_views_share": far.mean(0).tolist(),
+                     "cameras_calibration": "checkerboard" if calibrations is None else "walking"})
     return subject, tag, len(todo)
