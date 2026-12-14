@@ -78,10 +78,9 @@ of NLF, after the same detection ([Installation](installation.md#instanthmr)).
 |---|---|---|---|---|---|---|
 | NLF (the default) | `"standard"` | 58 | 9.2 | 10.86 deg | 26.7 mm | 56.0 mm |
 | InstantHMR | `"standard"` | 48 | 12.8 | 11.12 deg | 22.0 mm | 58.5 mm |
-| InstantHMR | `"budget"` | 84 | 8.9 | 11.00 deg | 22.6 mm | 58.6 mm |
 
 Turns/s and pose: the sample replayed live as above, measured the same day;
-all three keep up with the cameras. Joint angles, pelvis and markers: mean
+both keep up with the cameras. Joint angles, pelvis and markers: mean
 error against COMFI's motion capture over 21 trials (4 participants, 6 tasks),
 NLF's over the same trials. InstantHMR was better than NLF on 12 of the 21
 trials, but worse by more than 1 deg on 4, three of them squats, by up to
@@ -90,7 +89,9 @@ trials, but worse by more than 1 deg on 4, three of them squats, by up to
 InstantHMR's fit network takes one person per call: each view runs on its own
 session, in parallel, which leaves it slower than NLF, whose network takes
 every view in one call. It gives no uncertainty, so the views are averaged and
-a view showing nobody is not dropped.
+a view showing nobody is not dropped. Nothing tells either when a view loses
+the person, so its detector runs on every frame whatever `detection_trigger`
+asks: with `preset = "budget"` only the shorter horizon (`N = 2`) applies.
 
 ## Choosing
 

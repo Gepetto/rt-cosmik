@@ -32,8 +32,8 @@ from rtcosmik.camera.cam_utils import (
     chain_relative_poses, intrinsics_path, load_cam_params, select_live_cameras)
 from rtcosmik.calibration.files import save_world_pose
 from rtcosmik.calibration.world_frame import (
-    HOLD, WandHold, fuse_world_anchor, ground_frame, invert_pose, robot_frame, wand_detector,
-    wand_pose_in_camera, wand_positions_in_camera)
+    HOLD, WandHold, fuse_world_anchor, ground_frame, invert_pose, robot_frame, several_markers,
+    wand_corners, wand_detector, wand_pose_in_camera, wand_positions_in_camera)
 
 # With fewer cameras a disagreement cannot be blamed on one of them: the
 # reference camera's own measurement is kept.
@@ -58,8 +58,9 @@ def images_glob(images_root, camera_id):
 
 
 def draw_wand_overlay(shown, corners, camera_matrix, dist_coeffs):
-    """Draw the wand's axes and its tip, the point a hold records."""
-    pose = wand_pose_in_camera(corners[0], camera_matrix, dist_coeffs)
+    """Draw the wand's axes and its tip, the point a hold records, from its
+    marker's corners."""
+    pose = wand_pose_in_camera(corners, camera_matrix, dist_coeffs)
     if pose is None:
         return
     tip, rvec, tvec = pose
@@ -71,7 +72,7 @@ def draw_wand_overlay(shown, corners, camera_matrix, dist_coeffs):
     if not np.all(np.isfinite(point)):
         return
     tip_xy = tuple(int(v) for v in np.round(point))
-    marker_xy = tuple(int(v) for v in np.round(corners[0].reshape(-1, 2).mean(axis=0)))
+    marker_xy = tuple(int(v) for v in np.round(corners.reshape(-1, 2).mean(axis=0)))
     cv2.line(shown, marker_xy, tip_xy, (0, 255, 255), 2)
     cv2.drawMarker(shown, tip_xy, (0, 0, 255), cv2.MARKER_CROSS, 40, 3)
     cv2.putText(shown, f"tip {tip[2]:.2f} m", (tip_xy[0] + 24, tip_xy[1]),
@@ -88,10 +89,13 @@ def draw_capture(frames, camera_ids, detections, intrinsics, positions, saved, c
         corners, ids = detections[camera_id]
         if ids is not None:
             cv2.aruco.drawDetectedMarkers(shown, corners, ids)
-            draw_wand_overlay(shown, corners, *intrinsics[camera_id])
+        wand = wand_corners(corners, ids)
+        if wand is not None:
+            draw_wand_overlay(shown, wand, *intrinsics[camera_id])
         else:
-            cv2.putText(shown, "no wand", (24, 130),
-                        cv2.FONT_HERSHEY_SIMPLEX, 1.4, (0, 0, 255), 3)
+            several = several_markers(ids)
+            cv2.putText(shown, f"markers {several}: set wand_marker_id" if several else "no wand",
+                        (24, 130), cv2.FONT_HERSHEY_SIMPLEX, 1.4, (0, 0, 255), 3)
         tile = cv2.resize(shown, (640, 480), interpolation=cv2.INTER_NEAREST)
         cv2.putText(tile, f"cam {camera_id}", (12, 34), cv2.FONT_HERSHEY_SIMPLEX, 0.9, GREEN, 2)
         if flash:
@@ -144,7 +148,7 @@ def capture(root, camera_ids, images_root, positions, intrinsics):
     print(f"Point the wand at each of the {len(positions)} positions in turn and hold it "
           f"still for {HOLD:g} s:\neach is saved by itself. ESC or q stops.")
     print(f"  position 1 of {len(positions)}: {positions[0]}")
-    saved, flash_until = 0, 0.0
+    saved, flash_until, told = 0, 0.0, set()
     try:
         while saved < len(positions):
             frames = [cap.read()[1] for cap in captures]
@@ -155,8 +159,14 @@ def capture(root, camera_ids, images_root, positions, intrinsics):
                 corners, ids, _ = detector.detectMarkers(cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY))
                 detections[camera_id] = (corners, ids)
             now = time.monotonic()
-            markers = {camera_id: None if ids is None else corners[0]
+            markers = {camera_id: wand_corners(corners, ids)
                        for camera_id, (corners, ids) in detections.items()}
+            for camera_id, (_, ids) in detections.items():
+                several = several_markers(ids)
+                if several and camera_id not in told:
+                    told.add(camera_id)
+                    print(f"  camera_{camera_id} sees markers {several}: none is taken for "
+                          f"the wand until wand_marker_id names it in settings.py")
             if hold.offer(markers, now):
                 for frame, folder in zip(frames, folders):
                     cv2.imwrite(os.path.join(folder, f"img_{saved}.png"), frame)

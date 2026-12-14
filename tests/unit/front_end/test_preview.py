@@ -42,7 +42,7 @@ class Rig:
     def grab(self, i, value):
         with self.locks[i]:
             np.frombuffer(self.buffers[i], dtype=np.uint8)[:] = value
-            self.stamps[i].value = b"2026-12-13 10:00:00.250000"
+            self.stamps[i].value = b"1797156000.250000"
             self.counters[i].value += 1
 
 

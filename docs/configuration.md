@@ -71,6 +71,7 @@ Dimensions of the hardware used by the
 | `checkerboard_square_size` | `0.108` | Side of a square, in metres (under 1). |
 | `wand_marker_size` | `0.176` | Side of the wand's ArUco marker, from the 4x4 dictionary, in metres (under 1). |
 | `wand_tip_offset` | `(0.0, 0.271, 0.0)` | Wand tip in the marker's frame, in metres (under 2 m away): x to the marker's right, y up, z out of it. |
+| `wand_marker_id` | `None` | The id of the wand's marker in the 4x4 dictionary, 0 to 49; any other marker in view is ignored. `None`: the wand is the only 4x4 marker in view, and while several are, none is taken for it (`set_world_frame.py` names their ids). |
 
 ## Person
 
@@ -107,13 +108,13 @@ save per frame: [Throughput](throughput.md).
 | `yolo_imgsz` | `640` | Detector input size (pixels), a multiple of 32. The detector engines are built at this size: run `fetch_models.sh` again after changing it. |
 | `detection_mode` | `"tiled"` | How the detector sees the views: `"tiled"`, all the views shrunk into one image, in one call; or `"per_view"`, one image per view. Tiled detection applies to 2 to 4 cameras; 1, 5 or 6 are detected per view, which the log says at startup. |
 | `yolo_tiled_imgsz` | `(736, 1280)` | (height, width) of the tiled detector image, multiples of 32. Up to four 1280 x 720 views, 736 x 1280 keeps each at the scale per-view detection gives it. Run `fetch_models.sh` again after changing it. |
-| `detection_trigger` | `"every_frame"` | When the detector runs: `"every_frame"`; or `"when_lost"`, on the first frame and when a view loses the person. In between, each view's box follows NLF's keypoints of the previous frame, enlarged to the size the detector's boxes have (a relation fitted on COMFI), so most frames skip the detector. When a view loses the person (its box leaves the image, or NLF's uncertainty says the box holds nobody, a view then reported as `none` with either trigger), the detector runs on the next frames until it finds the person again. |
+| `detection_trigger` | `"every_frame"` | When the detector runs: `"every_frame"`; or `"when_lost"`, on the first frame and when a view loses the person. In between, each view's box follows NLF's keypoints of the previous frame, enlarged to the size the detector's boxes have (a relation fitted on COMFI), so most frames skip the detector. When a view loses the person (its box leaves the image, or NLF's uncertainty says the box holds nobody, a view then reported as `none` with either trigger), the detector runs on the next frames until it finds the person again. InstantHMR (`pose_estimator`) cannot tell when a view loses the person: with it the detector runs on every frame, and the startup message says so. |
 | `nlf_indices` | 43 vertex indices | Points of the SMPL-X template NLF is queried at, one per landmark of `marker_names`. |
 | `nlf_backend` | `"tensorrt"` | How NLF runs: `"tensorrt"`, its crop network as a TensorRT engine at `nlf_engine_path`, which `fetch_models.sh` builds for this GPU ([installation](installation.md#nlf-engine)); or `"torchscript"`, the released model, the reference. The TensorRT backend takes at most 8 cameras. |
 | `nlf_path`, `cano_path`, `yolo_path` | *computed* | Model files under `weights/`. |
 | `nlf_engine_path` | *computed* | The NLF engine: `nlf_path` with the extension `.engine`. |
 | `device` | *computed* | `"cuda:0"` when a GPU is available, else `"cpu"`. |
-| `pose_estimator` | `"nlf"` | What estimates the landmarks in each view, after the same detection: `"nlf"`; or `"instanthmr"`, [InstantHMR](https://github.com/Naturalpad-studio/InstantHMR), whose files `scripts/bash/fetch_instanthmr.sh` downloads ([installation](installation.md#instanthmr)). InstantHMR gives no uncertainties, so the views are averaged, and a view holding nobody is not dropped. The live pipeline, offline runs and the ROS 2 node all follow it; placing the cameras from a walking person uses NLF. |
+| `pose_estimator` | `"nlf"` | What estimates the landmarks in each view, after the same detection: `"nlf"`; or `"instanthmr"`, [InstantHMR](https://github.com/Naturalpad-studio/InstantHMR), whose files `scripts/bash/fetch_instanthmr.sh` downloads ([installation](installation.md#instanthmr)). InstantHMR gives no uncertainties, so the views are averaged, a view holding nobody is not dropped, and the detector runs on every frame whatever `detection_trigger` asks. The live pipeline, offline runs and the ROS 2 node all follow it; placing the cameras from a walking person uses NLF. |
 | `instanthmr_model` | `"medium-commercial"` | InstantHMR's model: `"medium-commercial"`; or `"medium"`, for non-commercial use only. |
 | `instanthmr_dir` | *computed*: `weights/instanthmr` | InstantHMR's files. |
 

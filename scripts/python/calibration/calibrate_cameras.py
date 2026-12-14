@@ -32,7 +32,8 @@ from rtcosmik.camera.cam_utils import (
 from rtcosmik.calibration.checkerboard import (
     PAIR_VIEWS_GOAL, ShotSelector, calibrate_intrinsics, calibrate_stereo_pair,
     checkerboard_grid, count_shared_checkerboard_views, find_checkerboard)
-from rtcosmik.calibration.files import save_camera_manifest, save_intrinsics, save_stereo_pose
+from rtcosmik.calibration.files import (
+    remove_stereo_poses, save_camera_manifest, save_intrinsics, save_stereo_pose)
 
 # A pair with fewer shared views is not solved.
 MIN_SHARED_VIEWS = 6
@@ -201,6 +202,7 @@ def main():
         print("\nStereo pairs")
     else:
         print("\nNo stereo pair: " + ("--no-pairs" if len(cameras) > 1 else "a single camera"))
+    stereo = []
     for cam_a, cam_b in pairs:
         pattern_a, pattern_b = images_glob(args.images, cam_a), images_glob(args.images, cam_b)
         shared, total = count_shared_checkerboard_views(pattern_a, pattern_b)
@@ -213,10 +215,15 @@ def main():
         mtx_b, dist_b = load_cam_params(intrinsics_path(root, cam_b))
         rmse, R, T = calibrate_stereo_pair(mtx_a, dist_a, mtx_b, dist_b,
                                            pattern_a, pattern_b, show=not args.no_show)
-        path = save_stereo_pose(mtx_a, dist_a, mtx_b, dist_b, R, T, rmse, cam_a, cam_b, root)
+        stereo.append((mtx_a, dist_a, mtx_b, dist_b, R, T, rmse, cam_a, cam_b))
         print(f"  camera_{cam_a} -> camera_{cam_b}: {shared}/{total} shared views, "
-              f"rmse {float(rmse):.4f}, baseline {np.linalg.norm(T):.4f} m "
-              f"-> {os.path.relpath(path, root)}")
+              f"rmse {float(rmse):.4f}, baseline {np.linalg.norm(T):.4f} m")
+    # Every pair solved: the new chain replaces the pairs between these cameras.
+    if stereo:
+        remove_stereo_poses(root, cameras)
+    for pair in stereo:
+        path = save_stereo_pose(*pair, root)
+        print(f"  -> {os.path.relpath(path, root)}")
 
     manifest = save_camera_manifest(root, cameras, labels, devices)
     print(f"\nRecorded the rig in {os.path.relpath(manifest, root)}:")

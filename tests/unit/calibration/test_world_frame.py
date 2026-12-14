@@ -177,6 +177,38 @@ def test_image_without_the_wand_is_an_error(wand, tmp_path):
         wf.wand_positions_in_camera(str(tmp_path / "*.png"), K, NO_DISTORTION, expected=1)
 
 
+def with_stray_marker(image, marker_id=3, side=80):
+    """``image`` with another 4x4 marker in its top-left corner, as a tag on a wall."""
+    image = image.copy()
+    marker = cv2.aruco.generateImageMarker(
+        cv2.aruco.getPredefinedDictionary(cv2.aruco.DICT_4X4_50), marker_id, side)
+    image[20:20 + side, 20:20 + side] = marker[:, :, None]
+    return image
+
+
+def test_the_wand_is_the_marker_of_its_id(monkeypatch):
+    ids = np.array([[3], [7]])
+    corners = (np.full((1, 4, 2), 3.0), np.full((1, 4, 2), 7.0))
+    monkeypatch.setattr(wf.settings, "wand_marker_id", 7)
+    assert wf.wand_corners(corners, ids)[0, 0, 0] == 7.0
+    assert wf.wand_corners(corners[:1], ids[:1]) is None
+    assert wf.wand_corners((), None) is None
+    # Without an id the wand is the one marker in view; of two, neither.
+    monkeypatch.setattr(wf.settings, "wand_marker_id", None)
+    assert wf.wand_corners(corners[1:], ids[1:])[0, 0, 0] == 7.0
+    assert wf.wand_corners(corners, ids) is None
+
+
+def test_another_marker_in_view_is_never_taken_for_the_wand(wand, tmp_path, monkeypatch):
+    image = with_stray_marker(render_marker([0.1, 0.1, 1.0], [1, 0, 0], [0, 1, 0]))
+    cv2.imwrite(str(tmp_path / "img_0.png"), image)
+    with pytest.raises(ValueError, match=r"markers 3, 7 in .*img_0.png: set wand_marker_id"):
+        wf.wand_positions_in_camera(str(tmp_path / "*.png"), K, NO_DISTORTION, expected=1)
+    monkeypatch.setattr(wf.settings, "wand_marker_id", 7)
+    tip, = wf.wand_positions_in_camera(str(tmp_path / "*.png"), K, NO_DISTORTION, expected=1)
+    assert np.allclose(tip, [0.1, -0.2, 1.0], atol=0.02)
+
+
 # --- the wand saved once held still ----------------------------------------------
 
 FRAME = 0.25  # s between frames: exact in binary, so the hold's arithmetic is too

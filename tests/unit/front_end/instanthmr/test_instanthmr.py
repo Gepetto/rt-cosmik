@@ -13,8 +13,10 @@ four views keeps the front-end contract, near NLF's landmarks, and locates the
 person's surface for the collision body.
 """
 import copy
+import logging
 import os
 from pathlib import Path
+from types import SimpleNamespace
 
 import cv2
 import numpy as np
@@ -129,6 +131,53 @@ def test_missing_files_stop_the_estimator_at_once_and_say_how_to_fetch_them(tmp_
                             marker_names=settings.marker_names, yolo_path="none.engine",
                             image_size=(1280, 720),
                             cam_Ks=[K] * 4, indices=settings.nlf_indices)
+
+
+def test_detecting_only_when_lost_is_refused_at_once(tmp_path):
+    # No uncertainty says when a view loses the person: a view they left would
+    # be fused as seen until the end. The settings make it "every_frame".
+    K = np.array([[1000.0, 0.0, 640.0], [0.0, 1000.0, 360.0], [0.0, 0.0, 1.0]])
+    with pytest.raises(ValueError, match="every_frame"):
+        InstantHMREstimator(instanthmr_dir=tmp_path, instanthmr_model="medium-commercial",
+                            marker_names=settings.marker_names, yolo_path="none.engine",
+                            image_size=(1280, 720), cam_Ks=[K] * 4, indices=settings.nlf_indices,
+                            trigger="when_lost")
+
+
+def test_the_sessions_and_the_crops_are_on_the_estimators_gpu(monkeypatch):
+    # The crops are cut on the estimator's device and handed to ONNX Runtime by
+    # address: read on another GPU, they are another GPU's memory.
+    from rtcosmik.front_end.instanthmr import estimator as module
+    from rtcosmik.front_end.third_party import instanthmr as vendored
+
+    built = []
+    monkeypatch.setattr(module, "InstantHMR", lambda *args, **kwargs: built.append(kwargs) or
+                        SimpleNamespace(provider="TensorrtExecutionProvider", faces=None))
+    monkeypatch.setattr(module, "MHRLandmarks", lambda *args: None)
+    estimator = InstantHMREstimator.__new__(InstantHMREstimator)
+    estimator._files = instanthmr_files("weights", "medium-commercial")
+    estimator._device = lambda model, cache: "tensorrt"
+    estimator.device, estimator._cameras, estimator.surface_indices = "cuda:1", 2, None
+    estimator.indices, estimator._marker_names = [], []
+    estimator.logger = logging.getLogger("test")
+    estimator._load_model()
+    assert [kwargs["device_id"] for kwargs in built] == [1, 1]
+
+    bound = []
+    binding = SimpleNamespace(bind_input=lambda *args: bound.append(args),
+                              bind_cpu_input=lambda *args: None, bind_output=lambda *args: None,
+                              copy_outputs_to_cpu=lambda: [None] * 4)
+    hmr = vendored.InstantHMR.__new__(vendored.InstantHMR)
+    hmr.device_id, hmr.n_crops, hmr.input_size = 1, 2, 288
+    hmr.network = SimpleNamespace(io_binding=lambda: binding, run_with_iobinding=lambda b: None)
+    hmr.estimate_crops(1234, np.zeros((2, 3)), np.zeros((2, 4)), 1000.0, (640.0, 360.0))
+    assert bound[0][:3] == ("image", "cuda", 1)
+
+    options = vendored._with_device(
+        [("TensorrtExecutionProvider", {"trt_fp16_enable": True}), "CUDAExecutionProvider",
+         "CPUExecutionProvider"], 1)
+    assert options == [("TensorrtExecutionProvider", {"trt_fp16_enable": True, "device_id": 1}),
+                       ("CUDAExecutionProvider", {"device_id": 1}), "CPUExecutionProvider"]
 
 
 # ---- On the GPU, opt-in ----

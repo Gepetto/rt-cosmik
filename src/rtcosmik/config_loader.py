@@ -204,6 +204,7 @@ class DefaultSettings:
     checkerboard_square_size: float = 0.108  # m
     wand_marker_size: float = 0.176  # m
     wand_tip_offset: tuple = (0.0, 0.271, 0.0)  # m
+    wand_marker_id: Optional[int] = None  # None: the only 4x4 marker in view
 
     ### FILTER ###
     order: int = 4
@@ -449,6 +450,11 @@ def _problems(loaded):
         elif math.hypot(*tip) >= 2.0:
             problems.append(f"wand_tip_offset is {math.hypot(*tip):.1f} m long: it is in "
                             "metres ((0.0, 0.271, 0.0) for 271 mm)")
+    marker_id = values.get("wand_marker_id")
+    if marker_id is not None and not (isinstance(marker_id, int) and not isinstance(marker_id, bool)
+                                      and 0 <= marker_id < 50):
+        problems.append("wand_marker_id must be None or the id of the wand's marker in "
+                        f"ArUco's 4x4 dictionary, 0 to 49; got {marker_id!r}")
 
     # The landmarks are matched to their names by position (dict(zip(...))),
     # so lists that disagree would silently drop or misname landmarks.
@@ -496,6 +502,18 @@ def _changes(loaded):
             if name != "dt" and name in values and values[name] != defaults[name]]
 
 
+def _overrule(loaded):
+    """Set what runs where another setting overrules a value, and say what each
+    became: InstantHMR gives no uncertainty to tell when a view loses the person
+    (front_end.estimator), so its detector runs on every frame; with "when_lost",
+    a view the person left would be fused as seen until the end of the run."""
+    if loaded.pose_estimator == "instanthmr" and loaded.detection_trigger == "when_lost":
+        loaded.detection_trigger = "every_frame"
+        return ["detection_trigger = 'every_frame', not 'when_lost': InstantHMR cannot tell "
+                "when a view loses the person"]
+    return []
+
+
 def _with_preset(settings_class, preset):
     """``settings_class``, or a subclass whose one line names ``preset``."""
     if preset is None:
@@ -512,8 +530,10 @@ def load_settings(preset=None):
     A settings file that cannot be loaded is an error, never replaced by
     defaults. :class:`DefaultSettings` is used, with a warning, only when there
     is no settings file at all. Either way the settings are checked before they
-    are returned, and the main process says on stderr which file it loaded and
-    which settings differ from their default.
+    are returned, a value another setting overrules is replaced by what runs
+    (InstantHMR's detector runs on every frame), and the main process says on
+    stderr which file it loaded, which settings differ from their default, and
+    what was overruled.
 
     Raises:
         FileNotFoundError: ``RTCOSMIK_SETTINGS_PATH`` is set but names no file.
@@ -542,10 +562,11 @@ def load_settings(preset=None):
     if problems:
         raise ValueError(f"invalid settings in {source}:\n"
                          + "\n".join(f"  - {problem}" for problem in problems))
+    overruled = _overrule(loaded)
     # Once per run: each spawned child loads the settings again as it imports
     # this module. Logging is not configured yet when the scripts import it.
     if multiprocessing.parent_process() is None:
-        changes = _changes(loaded)
+        changes = _changes(loaded) + overruled
         print(f"RT-COSMIK settings from {source}: the defaults"
               + (", except:\n" + "\n".join(f"  {change}" for change in changes) if changes else ""),
               file=sys.stderr)

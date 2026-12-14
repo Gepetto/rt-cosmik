@@ -265,3 +265,20 @@ def test_a_missing_replay_is_refused_by_name_before_any_camera_opens(rig):
     with pytest.raises(SystemExit, match="camera_6.mp4"):
         run_main(module, "--cam-params", root, "--replay", videos,
                  "--cameras", *[str(c) for c in CAMERA_IDS])
+
+
+def test_a_dataset_calibration_is_refused_before_the_walk_and_kept(rig):
+    # Its world poses were fitted against motion capture: placing the cameras
+    # would remove or shadow them, and evaluations would run in the walk's frame.
+    root, videos = rig
+    fitted = os.path.join(root, "extrinsics", "cam_to_world", "camera_2", "calib_1", "soder.txt")
+    os.makedirs(os.path.dirname(fitted))
+    with open(fitted, "w") as handle:
+        handle.write("R = [1 0 0; 0 1 0; 0 0 1]\nd = [0 0 1]\n")
+    module = load_script()
+    module.landmarks = None   # never called
+    with pytest.raises(SystemExit, match=r"(?s)did not write.*camera_2.*cp -r"):
+        run_main(module, "--videos", videos, "--cam-params", root, "--save-landmarks",
+                 saved_walk(rig), "--cameras", *[str(c) for c in CAMERA_IDS])
+    assert os.path.isfile(fitted)
+    assert not os.path.exists(os.path.join(root, "extrinsics", "cam_to_cam"))

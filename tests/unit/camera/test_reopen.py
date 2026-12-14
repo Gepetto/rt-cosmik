@@ -19,7 +19,7 @@ import pytest
 
 from rtcosmik.camera import camera as camera_module
 from rtcosmik.camera import sources
-from rtcosmik.camera.camera import Camera
+from rtcosmik.camera.camera import Camera, NewestFrames
 from rtcosmik.camera.sources import FFmpegSource
 from rtcosmik.utils.mp_utils import create_camera_shared_ressources
 
@@ -109,6 +109,7 @@ class Rig:
         record_paths = record_paths or [None] * len(sources_)
         shared = create_camera_shared_ressources(len(sources_), SMALL)
         buffers, stamps, locks, self.counters, barrier, self.stop = shared
+        self.shared = (self.counters, buffers, locks, stamps)
         self.cameras = [Camera(i, buffers[i], stamps[i], locks[i], self.counters[i],
                                barrier, self.stop, SMALL, FPS, source=source,
                                record_path=record_paths[i], logger=self.logger)
@@ -204,6 +205,14 @@ def test_an_unplugged_camera_is_reopened_once_plugged_back_in(rig):
             "without it until it is back on its port") in log
     assert "camera 0: back as /dev/rtcosmik-a; reopening it" in log
     assert "camera 0 delivers again" in log
+
+
+def test_a_frame_is_stamped_in_seconds_since_the_epoch(rig):
+    # As NewestFrames reads it: not a local time, which repeats an hour each autumn.
+    cameras = rig({B: ("b.log", "steady")}, sources_=(B,))
+    cameras.wait_until(lambda: cameras.counts()[0] > 2, 5, "frames")
+    stamped = NewestFrames(*cameras.shared, SMALL).read()[1]
+    assert abs(stamped[0] - time.time()) < 2
 
 
 def test_a_camera_back_under_another_number_is_opened_there(rig):

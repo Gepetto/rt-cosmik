@@ -4,10 +4,10 @@
 (github.com/Naturalpad-studio/InstantHMR, vendored in
 :mod:`rtcosmik.front_end.third_party.instanthmr`). Everything around the
 landmarks is :class:`~rtcosmik.front_end.estimator.PoseEstimator`'s, as for NLF:
-the detection (per view or tiled), the detector only when a view loses the
-person, boxes held for a few frames, crops widened over a partly hidden
-person. The landmarks are those of :mod:`rtcosmik.front_end.mhr` on
-InstantHMR's MHR mesh, with the 2-crop kinematic fit.
+the detection (per view or tiled), boxes held for a few frames, crops widened
+over a partly hidden person. The landmarks are those of
+:mod:`rtcosmik.front_end.mhr` on InstantHMR's MHR mesh, with the 2-crop
+kinematic fit.
 
 Its fit graph takes one person per call. The crops of every view are cut at
 once on the GPU, from the images uploaded for detection; the views then go
@@ -23,7 +23,10 @@ Its fit graph takes one person per call, so InstantHMR stays slower than NLF,
 which takes every view's crop in one call (docs/throughput.md).
 
 InstantHMR gives no uncertainty: the views are averaged, and a view is never
-dropped for holding nobody, as NLF's uncertainty would drop it.
+dropped for holding nobody, as NLF's uncertainty would drop it. For the same
+reason its detector runs on every frame: with ``detection_trigger =
+"when_lost"`` nothing would tell that a view lost the person, and the view
+would be fused as seen until the end.
 
 The files, in ``settings.instanthmr_dir`` (scripts/bash/fetch_instanthmr.sh):
 the model ``instanthmr-<instanthmr_model>-fit2.onnx``, its body model
@@ -63,10 +66,17 @@ class InstantHMREstimator(PoseEstimator):
         **arguments: :class:`~rtcosmik.front_end.estimator.PoseEstimator`'s.
 
     Raises:
+        ValueError: ``trigger="when_lost"``, before anything loads: no
+            uncertainty says when a view loses the person, so a view they left
+            would be fused as seen until the end (the settings make it
+            ``"every_frame"``).
         FileNotFoundError: a file is missing, before anything loads.
     """
 
     def __init__(self, *, instanthmr_dir, instanthmr_model, marker_names, **arguments):
+        if arguments.get("trigger") == "when_lost":
+            raise ValueError("InstantHMR cannot tell when a view loses the person: its detector "
+                             "runs on every frame (trigger='every_frame'), not 'when_lost'")
         self._files = instanthmr_files(instanthmr_dir, instanthmr_model)
         self._marker_names = list(marker_names)
         super().__init__(**arguments)
@@ -81,16 +91,21 @@ class InstantHMREstimator(PoseEstimator):
     def _load_model(self):
         model, cache = self._files["model"], self._files["model"].parent / "trt_cache"
         device = self._device(model, cache)
+        # The GPU the crops are cut on: ONNX Runtime reads them there by address.
+        index = torch.device(self.device).index
+        gpu = torch.cuda.current_device() if index is None else index
         self.logger.info(f"[INFO] Loading InstantHMR at {model}")
         # The first session also holds the body graph, for every view at once. On
         # TensorRT each further camera gets its own session, run on a thread; on
         # CUDA the views run one after the other, as the CUDA graphs it captures
         # break when captured on threads at once.
-        self.hmr = InstantHMR(model, self._files["body"], device=device, max_batch=1, trt_cache=cache)
+        self.hmr = InstantHMR(model, self._files["body"], device=device, max_batch=1, trt_cache=cache,
+                              device_id=gpu)
         self._sessions = [self.hmr]
         self._pool = None
         if device == "tensorrt":
-            self._sessions += [InstantHMR(model, None, device=device, max_batch=1, trt_cache=cache)
+            self._sessions += [InstantHMR(model, None, device=device, max_batch=1, trt_cache=cache,
+                                          device_id=gpu)
                                for _ in range(self._cameras - 1)]
             self._pool = ThreadPoolExecutor(max_workers=self._cameras, thread_name_prefix="instanthmr")
         self.logger.info(f"[INFO] InstantHMR runs on {self.hmr.provider}")
@@ -164,7 +179,8 @@ class InstantHMREstimator(PoseEstimator):
         if not people:
             return []
         crops = _gpu_crops(imgs, maps, views, self.hmr.input_size)
-        torch.cuda.current_stream().synchronize()      # written before ONNX Runtime reads it
+        # Written before ONNX Runtime reads it, on the crops' GPU.
+        torch.cuda.current_stream(crops.device).synchronize()
         step = crops[0].numel()
         futures = [self._pool.submit(self._sessions[view].estimate_crops,
                                      crops.data_ptr() + first * step, cliffs, squares, focal, centre)

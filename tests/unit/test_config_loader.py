@@ -368,6 +368,18 @@ def test_a_line_wins_over_the_preset(monkeypatch, tmp_path):
     assert (loaded.detection_trigger, loaded.N) == ("when_lost", 5)
 
 
+@pytest.mark.parametrize("asked", ['preset = "budget"', 'detection_trigger = "when_lost"'])
+def test_instanthmr_runs_the_detector_on_every_frame_and_says_so(monkeypatch, tmp_path, capsys,
+                                                                  asked):
+    # InstantHMR gives no uncertainty to tell when a view loses the person: with
+    # "when_lost", a view the person left would be fused as seen until the end.
+    _use_settings_file(monkeypatch, tmp_path, "settings.py", _changes_text(
+        asked, 'pose_estimator = "instanthmr"'))
+    assert load_settings().detection_trigger == "every_frame"
+    assert ("  detection_trigger = 'every_frame', not 'when_lost': InstantHMR cannot tell "
+            "when a view loses the person\n") in capsys.readouterr().err
+
+
 def test_a_preset_given_when_loading_replaces_the_files(monkeypatch, tmp_path):
     # As run_ocp_codegen.py loads each preset: the file's other lines still win.
     _use_settings_file(monkeypatch, tmp_path, "settings.py", _changes_text(

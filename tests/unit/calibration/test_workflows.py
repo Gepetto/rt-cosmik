@@ -23,7 +23,8 @@ from rtcosmik.config_loader import settings  # noqa: E402
 
 from .test_checkerboard import (  # noqa: E402
     BASELINE, HEIGHT, K, SQUARE, SQUARES, TOE_IN, WIDTH, board_poses, render, rot_y)
-from .test_world_frame import MARKER_SIZE, TIP_OFFSET, render_marker  # noqa: E402
+from .test_world_frame import (  # noqa: E402
+    MARKER_SIZE, TIP_OFFSET, render_marker, with_stray_marker)
 
 REPO = os.path.abspath(os.path.join(os.path.dirname(__file__), "../../.."))
 
@@ -152,6 +153,26 @@ def test_a_pair_seen_together_too_rarely_is_refused(rig, tmp_path):
         run_script("calibrate_cameras", "--cameras", "0", "2", "--cam-params", root,
                    "--images", images)
     assert not os.path.exists(os.path.join(root, "extrinsics"))
+
+
+def test_new_pairs_replace_the_old_ones_between_the_same_cameras(rig, tmp_path):
+    # An earlier calibration, camera 2 first, left camera_2_to_camera_0: read
+    # beside the new pair, it would place camera 2 where it was then.
+    root = str(tmp_path / "cam_params")
+    old = files.save_stereo_pose(K, np.zeros((1, 5)), K, np.zeros((1, 5)), np.eye(3),
+                                 np.array([5.0, 0.0, 0.0]), 0.6, 2, 0, root)
+    images = write_shots(tmp_path / "images", hidden={(2, shot) for shot in range(5)})
+    with pytest.raises(SystemExit, match="only 5 of 10 shots"):
+        run_script("calibrate_cameras", "--cameras", "0", "2", "--cam-params", root,
+                   "--images", images)
+    assert os.path.isfile(old)      # a calibration that fails leaves the old one whole
+
+    run_script("calibrate_cameras", "--cameras", "0", "2", "--cam-params", root, "--images", rig)
+    assert os.listdir(os.path.dirname(old)) == ["camera_0_to_camera_2.yaml"]
+    R, T = (np.asarray(v) for v in cam_utils.load_camera_parameters(root, [2, 0])[3:])
+    # Camera 0's centre in camera 2's frame: ahead of it, to its left.
+    assert np.allclose(-R[1].T @ np.ravel(T[1]), [-BASELINE * np.cos(TOE_IN), 0.0,
+                                                  BASELINE * np.sin(TOE_IN)], atol=0.02)
 
 
 # --- the world frame, from the wand --------------------------------------------
@@ -415,6 +436,21 @@ def test_the_wand_is_saved_at_each_position_once_held_still(pointed):
         assert names == [f"img_{index}.png" for index in range(len(ROBOT_POSITIONS))]
         for name, image in zip(names, still[camera_id]):
             assert np.array_equal(cv2.imread(os.path.join(folder, name)), image)
+
+
+def test_a_tag_in_view_is_never_taken_for_the_wand(rig, tmp_path, monkeypatch):
+    # A static 4x4 tag on the wall in every view: held still from the start, it
+    # would be saved at every position instead of the wand.
+    shots, _ = moving_wand(ROBOT_POSITIONS)
+    shots = {camera_id: [with_stray_marker(image) for image in images]
+             for camera_id, images in shots.items()}
+    root = exact_calibration(str(tmp_path / "cam_params"))
+    monkeypatch.setattr(settings, "wand_marker_id", 7)
+    monkeypatch.setattr(cam_utils, "list_cameras", lambda: {0: "fake", 2: "fake"})
+    FakeRig(shots, frame_time=WAND_FRAME_TIME).patch(monkeypatch)
+    run_script("set_world_frame", "--cameras", "0", "2", "--robot", "--cam-params", root,
+               "--images", str(tmp_path / "images"), live=True)
+    assert_camera_0_placed(root)
 
 
 def test_the_capture_ends_by_itself_after_the_last_position(pointed):

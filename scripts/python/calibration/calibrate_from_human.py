@@ -31,7 +31,8 @@ import logging
 import numpy as np
 
 from rtcosmik.calibration import human
-from rtcosmik.calibration.files import save_relative_poses, save_world_pose
+from rtcosmik.calibration.files import (
+    foreign_world_poses, save_relative_poses, save_world_pose)
 from rtcosmik.calibration.walk import load_walk, save_walk, view_landmarks
 from rtcosmik.camera.cam_utils import intrinsics_path, load_cam_params
 from rtcosmik.config_loader import settings
@@ -125,6 +126,16 @@ def main():
     cameras, root = args.cameras, args.cam_params
     if len(cameras) < 2:
         raise SystemExit("at least two cameras are needed")
+    # Before the walk: placing the cameras replaces their world poses.
+    foreign = foreign_world_poses(root, cameras)
+    if foreign:
+        raise SystemExit(
+            f"this toolbox did not write the world poses of "
+            f"{', '.join(f'camera_{c}' for c in foreign)} in {root}, such as a dataset's fits "
+            f"against motion capture: placing the cameras would replace them. Calibrate in a "
+            f"folder of your own, holding the intrinsics:\n"
+            f"  mkdir -p <folder> && cp -r {Path(root) / 'intrinsics'} <folder>/\n"
+            f"then give it to --cam-params")
     recording = args.videos or args.replay
     if recording is not None:
         missing = [str(recording / f"camera_{c}.mp4") for c in cameras

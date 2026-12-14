@@ -8,7 +8,6 @@ shared memory; the clock is given, so nothing here waits.
 """
 import logging
 import math
-from datetime import datetime
 
 import numpy as np
 
@@ -28,7 +27,7 @@ class Rig:
         self.reader = NewestFrames(self.counters, self.buffers, self.locks, self.stamps, SHAPE,
                                    logger=logging.getLogger("rig"), clock=lambda: self.now)
 
-    def grab(self, i, value, when="2026-12-11 10:00:00.250000"):
+    def grab(self, i, value, when="1796983200.250000"):
         """Camera ``i`` publishes an image filled with ``value``."""
         with self.locks[i]:
             np.frombuffer(self.buffers[i], dtype=np.uint8)[:] = value
@@ -42,13 +41,21 @@ def test_a_set_waits_for_every_camera_and_holds_their_newest_frames():
     assert rig.reader.read() is None
 
     rig.grab(0, 11)
-    rig.grab(1, 20, when="2026-12-11 10:00:00.500000")
+    rig.grab(1, 20, when="1796983200.500000")
     frames, stamps, counters, advance = rig.reader.read()
 
     assert [int(f[0, 0, 0]) for f in frames] == [11, 20]
     assert counters == [2, 1] and advance is None
-    assert stamps[1] == datetime(2026, 12, 11, 10, 0, 0, 500000).timestamp()
+    assert stamps[1] == 1796983200.5
     assert rig.reader.read() is None
+
+
+def test_a_stamp_is_the_time_the_camera_wrote_in_seconds_since_the_epoch():
+    # 02:30 the second time in Paris, 2026-10-25: a local time would read it as
+    # the first 02:30, an hour earlier, in the CSV time columns and ROS headers.
+    rig = Rig(1)
+    rig.grab(0, 1, when="1792891800.250000")
+    assert rig.reader.read()[1] == [1792891800.25]
 
 
 def test_a_set_says_how_far_the_cameras_moved_on():

@@ -34,13 +34,67 @@ def save_stereo_pose(mtx1, dist1, mtx2, dist2, R, T, rmse, cam_a, cam_b, root):
                           "R": R, "T": T, "rmse": rmse})
 
 
+def remove_stereo_poses(root, camera_ids):
+    """Remove the stereo pairs between two of ``camera_ids``, in either direction,
+    before a new chain of them is written: an old pair left beside it would be read
+    as well, and could place a camera where it was then."""
+    for cam_a in camera_ids:
+        for cam_b in camera_ids:
+            path = stereo_pose_path(root, cam_a, cam_b)
+            if cam_a != cam_b and os.path.isfile(path):
+                os.remove(path)
+
+
+#: The keys :func:`save_world_pose` writes, and nothing else.
+_WORLD_POSE_KEYS = {"frame_from", "frame_to", "rotation_matrix", "translation_vector"}
+
+
+def foreign_world_poses(root, camera_ids):
+    """The cameras of ``camera_ids`` whose world pose this toolbox did not write: a
+    folder holding anything but the file :func:`save_world_pose` writes, or that
+    file with more in it, as a dataset's fits against motion capture
+    (``soder.txt``, ``calib_<n>/``, a ``source_file``). A new placement of the
+    cameras must neither remove nor shadow them."""
+    foreign = []
+    for camera_id in camera_ids:
+        path = world_pose_path(root, camera_id)
+        folder = os.path.dirname(path)
+        entries = os.listdir(folder) if os.path.isdir(folder) else []
+        if not entries:
+            continue
+        if entries != [os.path.basename(path)]:
+            foreign.append(camera_id)
+            continue
+        with open(path) as handle:
+            data = yaml.safe_load(handle)
+        pose = data.get("camera_extrinsics") if isinstance(data, dict) else None
+        if not isinstance(pose, dict) or set(pose) != _WORLD_POSE_KEYS:
+            foreign.append(camera_id)
+    return foreign
+
+
+def _refuse_foreign(root, camera_ids):
+    foreign = foreign_world_poses(root, camera_ids)
+    if foreign:
+        folders = [f"camera_{c} ({os.path.dirname(world_pose_path(root, c))})" for c in foreign]
+        raise FileExistsError(f"this toolbox did not write the world pose of {', '.join(folders)}; "
+                              "it is left as it is: calibrate in a folder of your own")
+
+
 def save_relative_poses(poses, intrinsics, camera_ids, root):
     """Write cameras placed relative to the first as the chain of stereo pairs.
 
     ``poses[i]`` is ``(R, T)`` with ``p_i = R @ p_first + T``; ``intrinsics[i]`` is
-    ``(K, D)``. World poses of the other cameras are removed: they would be read
-    instead of the pairs.
+    ``(K, D)``. The pairs between these cameras written before are removed
+    (:func:`remove_stereo_poses`), and so are the world poses of all but the
+    first: they would be read instead of the pairs.
+
+    Raises:
+        FileExistsError: this toolbox did not write the world pose of one of the
+            others (:func:`foreign_world_poses`); nothing is written.
     """
+    _refuse_foreign(root, camera_ids[1:])
+    remove_stereo_poses(root, camera_ids)
     for a in range(len(camera_ids) - 1):
         (R_a, T_a), (R_b, T_b) = poses[a], poses[a + 1]
         R = R_b @ R_a.T
@@ -52,7 +106,14 @@ def save_relative_poses(poses, intrinsics, camera_ids, root):
 
 
 def save_world_pose(world_R_cam, world_T_cam, camera_id, root):
-    """Write a camera's pose in the world: ``p_world = R @ p_cam + T``, not inverted here."""
+    """Write a camera's pose in the world: ``p_world = R @ p_cam + T``, not inverted here.
+
+    Raises:
+        FileExistsError: this toolbox did not write the camera's world pose
+            (:func:`foreign_world_poses`), which the new one would replace or
+            shadow; nothing is written.
+    """
+    _refuse_foreign(root, [camera_id])
     R = np.asarray(world_R_cam, dtype=float).reshape(3, 3)
     T = np.asarray(world_T_cam, dtype=float).reshape(3)
     path = world_pose_path(root, camera_id)

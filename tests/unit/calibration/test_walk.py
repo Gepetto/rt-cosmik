@@ -6,7 +6,6 @@ do; the front end is a fake that reads back what each image was filled with.
 import logging
 import os
 import sys
-from datetime import datetime
 
 import numpy as np
 
@@ -51,9 +50,9 @@ def views_of(frames):
 
 
 def test_the_walk_keeps_every_cameras_landmarks_and_capture_times(tmp_path, caplog):
-    rig = Rig([[(10, "2026-12-11 10:00:00.000000"), (11, "2026-12-11 10:00:00.012000")],
-               [(20, "2026-12-11 10:00:00.025000"), (21, "2026-12-11 10:00:00.038000")],
-               [(30, "2026-12-11 10:00:00.050000"), (31, "2026-12-11 10:00:00.061000")]])
+    rig = Rig([[(10, "1796983200.000000"), (11, "1796983200.012000")],
+               [(20, "1796983200.025000"), (21, "1796983200.038000")],
+               [(30, "1796983200.050000"), (31, "1796983200.061000")]])
     path = tmp_path / "walk.npz"
     walk = WalkCapture(settings, rig.counters, rig.buffers, rig.locks, rig.stamps,
                        rig.stop_event, [K, K], SHAPE, str(path))
@@ -68,13 +67,13 @@ def test_the_walk_keeps_every_cameras_landmarks_and_capture_times(tmp_path, capl
     assert np.allclose(poses3d[0, 1], 0.11) and np.allclose(poses3d[2, 0], 0.30)
     # The second camera saw nobody in the second set.
     assert np.isnan(poses3d[1, 1]).all() and np.allclose(poses3d[1, 0], 0.20)
-    assert stamps[1, 1] == datetime(2026, 12, 11, 10, 0, 0, 38000).timestamp()
+    assert stamps[1, 1] == 1796983200.038
     # One progress line, after 2 s of the fake clock: the second set lacked a view.
     assert "[WALK] 2 s, 2 frame sets, 1 with the person in every view" in caplog.text
 
 
 def test_a_walk_too_short_to_report_is_still_saved(tmp_path):
-    rig = Rig([[(10, "2026-12-11 10:00:00.000000"), (11, "2026-12-11 10:00:00.012000")]])
+    rig = Rig([[(10, "1796983200.000000"), (11, "1796983200.012000")]])
     path = tmp_path / "walk.npz"
     walk = WalkCapture(settings, rig.counters, rig.buffers, rig.locks, rig.stamps,
                        rig.stop_event, [K, K], SHAPE, str(path))

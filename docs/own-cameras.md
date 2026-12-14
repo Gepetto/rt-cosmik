@@ -46,7 +46,8 @@ Then place the cameras for what you measure (from the paper's evaluation; see
 
 Calibration is part of the toolbox. Set the checkerboard (`checkerboard_rows`,
 `checkerboard_columns`, `checkerboard_square_size`) and the wand
-(`wand_marker_size`, `wand_tip_offset`) in `settings.py`
+(`wand_marker_size`, `wand_tip_offset`, and `wand_marker_id` when other ArUco
+markers are in view) in `settings.py`
 (see [Configuration](configuration.md#calibration)). Then, in the container:
 
 ```bash

@@ -4,6 +4,7 @@ import sys
 
 import cv2
 import numpy as np
+import pytest
 
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "../../../src")))
 
@@ -123,3 +124,75 @@ def test_relative_poses_are_read_back_and_replace_stale_world_poses(tmp_path):
     for (R, T), rotation, translation in zip(poses, rotations, translations):
         assert np.allclose(rotation, R)
         assert np.allclose(np.ravel(translation), T)
+
+
+def _poses(turn):
+    """Cameras 0, 2 and 4 placed relative to camera 0, ``turn`` apart."""
+    R = cv2.Rodrigues(np.array([0.1, -turn, 0.2]))[0]
+    return [(np.eye(3), np.zeros(3)), (R, np.array([0.8, 0.0, 0.1])),
+            (R @ R, np.array([-0.3, 0.2, 5.0]))]
+
+
+def test_a_new_chain_replaces_the_pairs_between_its_cameras(tmp_path):
+    # A walk places the cameras again, another camera first: the old pairs
+    # between them, in either direction, must not be read beside the new ones.
+    from rtcosmik.camera.cam_utils import load_camera_parameters
+    root, K, D = str(tmp_path), K0, D0
+    for camera in (0, 2, 4, 6):
+        files.save_intrinsics(K, D, 0.0, camera, root)
+    files.save_relative_poses(_poses(0.4), [(K, D)] * 3, [0, 2, 4], root)
+    files.save_stereo_pose(K, D, K, D, R_02, T_02, 0.6, 4, 6, root)   # camera 6 not placed again
+    new = _poses(-0.7)
+    files.save_relative_poses(new, [(K, D)] * 3, [2, 0, 4], root)
+
+    assert sorted(os.listdir(tmp_path / "extrinsics" / "cam_to_cam")) == [
+        "camera_0_to_camera_4.yaml", "camera_2_to_camera_0.yaml", "camera_4_to_camera_6.yaml"]
+    rotations, translations = load_camera_parameters(root, [2, 0, 4])[3:]
+    for (R, T), rotation, translation in zip(new, rotations, translations):
+        assert np.allclose(rotation, R) and np.allclose(np.ravel(translation), T)
+
+
+def _fitted_against_motion_capture(root, camera, layout):
+    """A camera's world pose as a dataset holds it, fitted against motion capture."""
+    folder = tmp = os.path.join(root, "extrinsics", "cam_to_world", f"camera_{camera}")
+    if layout == "session":
+        tmp = os.path.join(folder, "calib_1")
+    os.makedirs(tmp, exist_ok=True)
+    if layout == "aggregated":
+        files.save_world_pose(np.eye(3), [0.0, 0.0, 1.0], camera, root)
+        path = files.world_pose_path(root, camera)
+        with open(path, "a") as handle:
+            handle.write("  rms_error: 0.001\n  source_file: soder.txt\n")
+        return path
+    path = os.path.join(tmp, "soder.txt")
+    with open(path, "w") as handle:
+        handle.write("R = [1 0 0; 0 1 0; 0 0 1]\nd = [0 0 1]\n")
+    return path
+
+
+@pytest.mark.parametrize("layout", ["session", "direct", "aggregated"])
+def test_a_pose_fitted_against_motion_capture_is_never_removed_or_shadowed(tmp_path, layout):
+    root = str(tmp_path)
+    fitted = {camera: _fitted_against_motion_capture(root, camera, layout) for camera in (0, 2)}
+    before = {camera: open(path).read() for camera, path in fitted.items()}
+
+    assert files.foreign_world_poses(root, [0, 2, 4]) == [0, 2]
+    with pytest.raises(FileExistsError, match="camera_2"):
+        files.save_relative_poses(_poses(0.4), [(K0, D0)] * 3, [0, 2, 4], root)
+    with pytest.raises(FileExistsError, match="camera_0"):
+        files.save_world_pose(np.eye(3), [0.0, 0.0, 2.0], 0, root)
+
+    assert {camera: open(path).read() for camera, path in fitted.items()} == before
+    assert not os.path.exists(os.path.join(root, "extrinsics", "cam_to_cam"))
+    assert sorted(os.listdir(os.path.join(root, "extrinsics", "cam_to_world", "camera_0"))) == (
+        ["camera_0_extrinsics.yaml"] if layout == "aggregated" else
+        ["calib_1"] if layout == "session" else ["soder.txt"])
+
+
+def test_the_toolboxs_own_world_poses_are_replaced(tmp_path):
+    root = str(tmp_path)
+    files.save_world_pose(np.eye(3), [0.0, 0.0, 1.0], 0, root)
+    assert files.foreign_world_poses(root, [0]) == []
+    files.save_world_pose(R_02, [0.0, 0.0, 2.0], 0, root)
+    R, T = cam_utils.load_world_transformation(root, ref_camera=0, required=True)
+    assert np.allclose(R, R_02) and np.allclose(T, [0.0, 0.0, 2.0])

@@ -83,6 +83,9 @@ class Settings(DefaultSettings):
     # checkerboard_square_size = 0.108  # m
     # wand_marker_size = 0.176          # m, side of the wand's ArUco marker
     # wand_tip_offset = (0.0, 0.271, 0.0)  # m, the wand's tip in the marker's frame
+    # Any other 4x4 marker in view is ignored. None: the wand is the only one
+    # in view; with several, set the wand's id (set_world_frame.py names them).
+    # wand_marker_id = None            # or the id, 0 to 49
 
     ### PERSON DETECTION #######################################################
     # The detector: fetch_models.sh downloads them all and builds the engines
@@ -113,7 +116,8 @@ class Settings(DefaultSettings):
     # cano_path = None                  # None: weights/canonical_verts/smplx.npy
     # device = None                     # None: "cuda:0" with a GPU, else "cpu"
     # "nlf", or "instanthmr": InstantHMR's landmarks after the same detection,
-    # without uncertainties (the views are averaged). Its files: run
+    # without uncertainties (the views are averaged, and its detector runs on
+    # every frame, as nothing tells when a view loses the person). Its files: run
     # scripts/bash/fetch_instanthmr.sh. The weights come under the SAM License;
     # "medium" is for non-commercial use only.
     # pose_estimator = "nlf"            # "nlf" or "instanthmr"

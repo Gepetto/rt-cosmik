@@ -11,7 +11,6 @@ from rtcosmik.camera.sources import (FIRST_FRAME_TIMEOUT, NO_FRAME_TIMEOUT, REOP
                                      FFmpegSource, device_port, find_device, has_node)
 from rtcosmik.utils.mp_utils import StopRequest, abort_barrier
 import numpy as np
-from datetime import datetime
 from multiprocessing import Process, Array, Value, Lock, Barrier, Event
 import logging
 
@@ -110,7 +109,7 @@ class NewestFrames:
                     if timestamp == "":   # nothing written yet
                         continue
                     frames[i] = np.frombuffer(buffer, dtype=np.uint8).reshape(self._shape).copy()
-                    stamps[i] = datetime.fromisoformat(timestamp).timestamp()
+                    stamps[i] = float(timestamp)
                     counters[i] = counter.value
 
         offline = self._watch.update(seen, self._clock())
@@ -153,7 +152,8 @@ class Camera(Process):
         cam_id: calibrated camera id, for logs; also the device
             ``/dev/video<cam_id>`` when ``source`` is None.
         shared_buffer: shared array of ``frame_shape``, uint8, the latest image.
-        timestamp_buffer: shared 26-character buffer, the latest timestamp.
+        timestamp_buffer: shared 26-character buffer, the latest image's time
+            in seconds since the epoch, as text.
         lock: lock guarding the buffers and the counter.
         frame_counter: shared counter of the images published.
         barrier: barrier shared by all camera processes of the rig.
@@ -363,8 +363,9 @@ class Camera(Process):
                     frame = held
                     time.sleep(1.0 / max(self.cam_fps, 1))
 
-                # --- 5) timestamp right away
-                now_str = datetime.now().strftime("%Y-%m-%d %H:%M:%S.%f")
+                # --- 5) timestamp right away, in seconds since the epoch: a
+                # local time would repeat an hour each autumn.
+                now_str = f"{time.time():.6f}"
 
                 # --- 6) resize/check, then write under lock. ffmpeg already
                 # scales to frame_shape, so this is a no-op unless something

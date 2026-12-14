@@ -15,6 +15,28 @@ def wand_detector():
         cv.aruco.DetectorParameters())
 
 
+def wand_corners(corners, ids):
+    """The wand marker's corners among ArUco's detections (``detectMarkers``'s
+    corners and ids), or None: the marker of id ``settings.wand_marker_id``, or
+    with None the only marker detected. Another marker in view, a tag on a wall
+    or a robot base, is never taken for the wand: of two or more markers
+    without an id set, or two of the wand's id, none is."""
+    if ids is None:
+        return None
+    ids = np.ravel(ids)
+    found = (np.arange(len(ids)) if settings.wand_marker_id is None
+             else np.flatnonzero(ids == settings.wand_marker_id))
+    return corners[found[0]] if len(found) == 1 else None
+
+
+def several_markers(ids):
+    """The ids in view, ``"3, 7"``, when several markers are and
+    ``settings.wand_marker_id`` is None, none of them taken for the wand; else None."""
+    if ids is None or settings.wand_marker_id is not None or len(np.ravel(ids)) < 2:
+        return None
+    return ", ".join(str(i) for i in sorted(np.ravel(ids).tolist()))
+
+
 def wand_pose_in_camera(marker_corners, camera_matrix, dist_coeffs):
     """``(tip, rvec, tvec)`` of the wand in camera coordinates from its marker's four corners, or None."""
     half = settings.wand_marker_size / 2
@@ -99,8 +121,11 @@ def wand_positions_in_camera(images_pattern, camera_matrix, dist_coeffs, expecte
     for name in names:
         gray = cv.cvtColor(cv.imread(name, 1), cv.COLOR_BGR2GRAY)
         corners, ids, _ = detector.detectMarkers(gray)
-        pose = None if ids is None else \
-            wand_pose_in_camera(corners[0], camera_matrix, dist_coeffs)
+        several = several_markers(ids)
+        if several:
+            raise ValueError(f"markers {several} in {name}: set wand_marker_id to the wand's")
+        found = wand_corners(corners, ids)
+        pose = None if found is None else wand_pose_in_camera(found, camera_matrix, dist_coeffs)
         if pose is None:
             raise ValueError(f"wand not found in {name}")
         positions.append(pose[0])

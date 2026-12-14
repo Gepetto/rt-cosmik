@@ -23,6 +23,8 @@ Changed for RT-COSMIK:
 - ``_crop``'s geometry is ``crop_geometry``; ``fit_crops`` gives it for a
   box's fit crops and ``estimate_crops`` runs the fit on crops already cut in
   CUDA memory (bound, not copied), so that the crops can be cut on the GPU.
+- ``device_id`` names the GPU, for the sessions and the CUDA memory bound to
+  them, which was GPU 0's: crops cut on another GPU were read as GPU 0's memory.
 """
 from __future__ import annotations
 
@@ -108,11 +110,13 @@ class InstantHMR:
     person. `device` runs it ("cuda", "tensorrt", "cpu" or "coreml"); the body graph runs on CUDA when the
     graph does, else on the CPU. `focal` is the camera focal length in pixels when it is known; otherwise
     1.05 x the image diagonal is assumed. `max_batch` is the most people predicted in one call; `trt_cache`
-    keeps the TensorRT engines.
+    keeps the TensorRT engines. `device_id` is the CUDA device everything runs on, and the memory
+    `estimate_crops` reads is on.
     """
 
     def __init__(self, model_path: str | Path, body_path: str | Path | None, device: str = "cuda",
-                 focal: float | None = None, max_batch: int = 4, trt_cache: str | Path = "models/trt_cache"):
+                 focal: float | None = None, max_batch: int = 4, trt_cache: str | Path = "models/trt_cache",
+                 device_id: int = 0):
         import onnxruntime as ort
 
         if device not in DEVICES:
@@ -135,6 +139,8 @@ class InstantHMR:
             providers = _fit_providers(device, Path(model_path).stem, trt_cache)
         else:
             providers = providers_for(device, max_batch, self.input_size, trt_cache)
+        self.device_id = device_id
+        providers = _with_device(providers, device_id)
         self.network = ort.InferenceSession(str(model_path), sess_options=options, providers=providers)
         self.provider = self.network.get_providers()[0]
         self.focal = focal
@@ -146,7 +152,8 @@ class InstantHMR:
         self.body = self.faces = None
         if body_path is not None:
             self.body = ort.InferenceSession(str(body_path), sess_options=options,
-                                             providers=providers_for("cuda" if device in ("cuda", "tensorrt") else "cpu"))
+                                             providers=_with_device(providers_for(
+                                                 "cuda" if device in ("cuda", "tensorrt") else "cpu"), device_id))
             self.faces = np.frombuffer(base64.b64decode(self.body.get_modelmeta().custom_metadata_map["mesh_faces"]),
                                        "<i4").reshape(-1, 3)
 
@@ -231,12 +238,13 @@ class InstantHMR:
         n, s = self.n_crops, self.input_size
         shapes = {"image": ((n, s, s, 3), np.uint8), "cliff_cond": ((n, 3), np.float32),
                   "crop_box": ((n, 4), np.float32), "cam": ((1, 3), np.float32)}
-        self._inputs = {k: ort.OrtValue.ortvalue_from_numpy(np.zeros(*v), "cuda", 0) for k, v in shapes.items()}
+        self._inputs = {k: ort.OrtValue.ortvalue_from_numpy(np.zeros(*v), "cuda", self.device_id)
+                        for k, v in shapes.items()}
         self._binding = self.network.io_binding()
         for k, v in self._inputs.items():
             self._binding.bind_ortvalue_input(k, v)
         for k in ("mhr_params", "shape_params", "cam_trans", "joints_2d"):
-            self._binding.bind_output(k, "cuda", 0)
+            self._binding.bind_output(k, "cuda", self.device_id)
 
     def warmup(self, max_batch: int = 1) -> None:
         image = np.zeros((480, 640, 3), np.uint8)
@@ -292,11 +300,11 @@ class InstantHMR:
     def estimate_crops(self, pointer: int, cliffs: np.ndarray, squares: np.ndarray, focal: float,
                        principal_point: Sequence[float]) -> dict[str, np.ndarray]:
         """`estimate` for one person whose fit crops are already cut: (n_crops, size, size, 3) uint8 RGB in CUDA
-        memory at `pointer` (device 0), as `fit_crops` describes them, bound to the fit graph without a copy."""
+        memory at `pointer` (on `device_id`), as `fit_crops` describes them, bound to the fit graph without a copy."""
         names = ["mhr_params", "shape_params", "cam_trans", "joints_2d"]
         binding = self.network.io_binding()
-        binding.bind_input("image", "cuda", 0, np.uint8, (self.n_crops, self.input_size, self.input_size, 3),
-                           pointer)
+        binding.bind_input("image", "cuda", self.device_id, np.uint8,
+                           (self.n_crops, self.input_size, self.input_size, 3), pointer)
         binding.bind_cpu_input("cliff_cond", np.ascontiguousarray(cliffs, np.float32))
         binding.bind_cpu_input("crop_box", np.ascontiguousarray(squares, np.float32))
         binding.bind_cpu_input("cam", np.array([[focal, *principal_point]], np.float32))
@@ -309,6 +317,17 @@ class InstantHMR:
 def _normalise(crop: np.ndarray) -> np.ndarray:
     """uint8 HWC -> ImageNet-normalised float32 CHW, the network graphs' input."""
     return np.ascontiguousarray(((crop.astype(np.float32) / 255.0 - IMAGENET_MEAN) / IMAGENET_STD).transpose(2, 0, 1))
+
+
+def _with_device(providers: list, device_id: int) -> list:
+    """`providers` with the GPU ones on CUDA device `device_id`."""
+    out = []
+    for provider in providers:
+        name, options = provider if isinstance(provider, tuple) else (provider, None)
+        if name in ("TensorrtExecutionProvider", "CUDAExecutionProvider"):
+            provider = (name, {**(options or {}), "device_id": device_id})
+        out.append(provider)
+    return out
 
 
 def _fit_providers(device: str, name: str, cache_dir: str | Path = "models/trt_cache") -> list:
