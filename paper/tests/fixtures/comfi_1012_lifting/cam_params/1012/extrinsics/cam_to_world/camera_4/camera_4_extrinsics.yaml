@@ -1,0 +1,11 @@
+camera_extrinsics:
+  frame_from: camera_4
+  frame_to: world
+  rotation_matrix:
+    - [-0.975276, 0.006657, -0.220891]
+    - [0.219173, 0.157104, -0.962955]
+    - [0.028292, -0.987560, -0.154678]
+  translation_vector: [0.201310, 2.315831, 1.095119]
+  scale_factor: 1.000000
+  rms_error: 0.001669
+  source_file: soder.txt
