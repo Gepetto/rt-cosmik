@@ -45,10 +45,19 @@ Every command below runs from the repository's root, on the CPU.
 | The reference: motion capture through the toolbox's model and IK | `python3 paper/scripts/reference.py --dataset COMFI` | 4 min on 8 cores |
 | Table I's runs, scored per trial | `python3 paper/scripts/table1.py --dataset COMFI --views VIEWS --compare` | 55 min on 8 cores |
 | Table S1's variants, scored per trial | `python3 paper/scripts/tableS1.py --dataset COMFI --views VIEWS --compare` | 3 min per variant on 8 cores |
-| Table I, the error per joint and per task, Table S1, the One-Euro setting of each fold, Table S8, and every statistic | `python3 paper/scripts/tables.py` | seconds |
+| The posture-only REBA of each run against the reference | `python3 paper/scripts/reba.py` | 15 min |
+| The distance from each hand to the robot's end effector | `python3 paper/scripts/hand_distance.py --dataset COMFI` | 5 min on 8 cores |
+| Table I, the error per joint and per task, Table S1, the One-Euro setting of each fold, Table S8, Tables S5 to S7 (REBA and distance), and every statistic | `python3 paper/scripts/tables.py` | seconds |
 
 `tables.py --results paper/results/table1` gives the same tables and statistics from
-the published per-trial scores, without running anything.
+the published per-trial scores, without running anything (the REBA and distance
+tables then come from the published summaries in `results/applications`).
+
+The REBA is the paper's posture-only REBA (`rtcosmik_paper/reba_posture.py`), kept here
+as evaluation code. The toolbox's own live REBA (`reba.csv` of its runs) is a later
+revision of the method: it adds the thoracic side bending, trunk rotation and the
+wrist, takes "up" from the neutral trunk axis, and does not score its neutral frames,
+so it gives other numbers.
 
 `table1.py` runs, on each of the 108 trials, and scores against the reference:
 

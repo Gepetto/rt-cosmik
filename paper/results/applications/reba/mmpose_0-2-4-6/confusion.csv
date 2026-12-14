@@ -1,0 +1,151 @@
+arm,pairing,angles,reference,estimate,frames,share_of_reference_pct
+mmpose_0-2-4-6,causal,absolute,negligible,negligible,13109,45.348877434531424
+mmpose_0-2-4-6,causal,absolute,negligible,low,13675,47.30688068633895
+mmpose_0-2-4-6,causal,absolute,negligible,medium,2123,7.344241879129624
+mmpose_0-2-4-6,causal,absolute,negligible,high,0,0.0
+mmpose_0-2-4-6,causal,absolute,negligible,very high,0,0.0
+mmpose_0-2-4-6,causal,absolute,low,negligible,14016,16.257408975444537
+mmpose_0-2-4-6,causal,absolute,low,low,51647,59.90627863547261
+mmpose_0-2-4-6,causal,absolute,low,medium,20502,23.780636330947768
+mmpose_0-2-4-6,causal,absolute,low,high,48,0.05567605813508404
+mmpose_0-2-4-6,causal,absolute,low,very high,0,0.0
+mmpose_0-2-4-6,causal,absolute,medium,negligible,2640,1.8942791335108025
+mmpose_0-2-4-6,causal,absolute,medium,low,38946,27.944922399133226
+mmpose_0-2-4-6,causal,absolute,medium,medium,94559,67.84891688850301
+mmpose_0-2-4-6,causal,absolute,medium,high,3222,2.3118815788529568
+mmpose_0-2-4-6,causal,absolute,medium,very high,0,0.0
+mmpose_0-2-4-6,causal,absolute,high,negligible,0,0.0
+mmpose_0-2-4-6,causal,absolute,high,low,239,2.331252438548576
+mmpose_0-2-4-6,causal,absolute,high,medium,5880,57.3546625048771
+mmpose_0-2-4-6,causal,absolute,high,high,4105,40.040967616074916
+mmpose_0-2-4-6,causal,absolute,high,very high,28,0.2731174404994147
+mmpose_0-2-4-6,causal,absolute,very high,negligible,0,nan
+mmpose_0-2-4-6,causal,absolute,very high,low,0,nan
+mmpose_0-2-4-6,causal,absolute,very high,medium,0,nan
+mmpose_0-2-4-6,causal,absolute,very high,high,0,nan
+mmpose_0-2-4-6,causal,absolute,very high,very high,0,nan
+mmpose_0-2-4-6,causal,neutral_reference,negligible,negligible,19102,49.856449339666966
+mmpose_0-2-4-6,causal,neutral_reference,negligible,low,15275,39.867933392493605
+mmpose_0-2-4-6,causal,neutral_reference,negligible,medium,3928,10.252127159784935
+mmpose_0-2-4-6,causal,neutral_reference,negligible,high,9,0.02349010805449705
+mmpose_0-2-4-6,causal,neutral_reference,negligible,very high,0,0.0
+mmpose_0-2-4-6,causal,neutral_reference,low,negligible,4345,5.632543005664951
+mmpose_0-2-4-6,causal,neutral_reference,low,low,30408,39.41872674712539
+mmpose_0-2-4-6,causal,neutral_reference,low,medium,41451,53.73407137579238
+mmpose_0-2-4-6,causal,neutral_reference,low,high,937,1.2146588714172748
+mmpose_0-2-4-6,causal,neutral_reference,low,very high,0,0.0
+mmpose_0-2-4-6,causal,neutral_reference,medium,negligible,658,0.4947963664801781
+mmpose_0-2-4-6,causal,neutral_reference,medium,low,10884,8.184443241292186
+mmpose_0-2-4-6,causal,neutral_reference,medium,medium,102979,77.43713529447152
+mmpose_0-2-4-6,causal,neutral_reference,medium,high,18462,13.882873127594298
+mmpose_0-2-4-6,causal,neutral_reference,medium,very high,1,0.0007519701618239788
+mmpose_0-2-4-6,causal,neutral_reference,high,negligible,0,0.0
+mmpose_0-2-4-6,causal,neutral_reference,high,low,31,0.19018404907975459
+mmpose_0-2-4-6,causal,neutral_reference,high,medium,8258,50.66257668711657
+mmpose_0-2-4-6,causal,neutral_reference,high,high,7878,48.331288343558285
+mmpose_0-2-4-6,causal,neutral_reference,high,very high,133,0.8159509202453988
+mmpose_0-2-4-6,causal,neutral_reference,very high,negligible,0,nan
+mmpose_0-2-4-6,causal,neutral_reference,very high,low,0,nan
+mmpose_0-2-4-6,causal,neutral_reference,very high,medium,0,nan
+mmpose_0-2-4-6,causal,neutral_reference,very high,high,0,nan
+mmpose_0-2-4-6,causal,neutral_reference,very high,very high,0,nan
+mmpose_0-2-4-6,causal,neutral_own,negligible,negligible,31952,83.39510361747664
+mmpose_0-2-4-6,causal,neutral_own,negligible,low,5116,13.352821422978545
+mmpose_0-2-4-6,causal,neutral_own,negligible,medium,1245,3.2494649475387583
+mmpose_0-2-4-6,causal,neutral_own,negligible,high,1,0.0026100120060552276
+mmpose_0-2-4-6,causal,neutral_own,negligible,very high,0,0.0
+mmpose_0-2-4-6,causal,neutral_own,low,negligible,8060,10.448399683696088
+mmpose_0-2-4-6,causal,neutral_own,low,low,42152,54.642796956223016
+mmpose_0-2-4-6,causal,neutral_own,low,medium,26563,34.434347493550774
+mmpose_0-2-4-6,causal,neutral_own,low,high,366,0.4744558665301202
+mmpose_0-2-4-6,causal,neutral_own,low,very high,0,0.0
+mmpose_0-2-4-6,causal,neutral_own,medium,negligible,1390,1.0452385249353304
+mmpose_0-2-4-6,causal,neutral_own,medium,low,32538,24.467605125428623
+mmpose_0-2-4-6,causal,neutral_own,medium,medium,93233,70.10843409733502
+mmpose_0-2-4-6,causal,neutral_own,medium,high,5823,4.378722252301029
+mmpose_0-2-4-6,causal,neutral_own,medium,very high,0,0.0
+mmpose_0-2-4-6,causal,neutral_own,high,negligible,0,0.0
+mmpose_0-2-4-6,causal,neutral_own,high,low,340,2.085889570552147
+mmpose_0-2-4-6,causal,neutral_own,high,medium,10604,65.05521472392638
+mmpose_0-2-4-6,causal,neutral_own,high,high,5343,32.77914110429448
+mmpose_0-2-4-6,causal,neutral_own,high,very high,13,0.07975460122699386
+mmpose_0-2-4-6,causal,neutral_own,very high,negligible,0,nan
+mmpose_0-2-4-6,causal,neutral_own,very high,low,0,nan
+mmpose_0-2-4-6,causal,neutral_own,very high,medium,0,nan
+mmpose_0-2-4-6,causal,neutral_own,very high,high,0,nan
+mmpose_0-2-4-6,causal,neutral_own,very high,very high,0,nan
+mmpose_0-2-4-6,aligned,absolute,negligible,negligible,13138,45.56268423790532
+mmpose_0-2-4-6,aligned,absolute,negligible,low,13595,47.14756372464019
+mmpose_0-2-4-6,aligned,absolute,negligible,medium,2102,7.289752037454482
+mmpose_0-2-4-6,aligned,absolute,negligible,high,0,0.0
+mmpose_0-2-4-6,aligned,absolute,negligible,very high,0,0.0
+mmpose_0-2-4-6,aligned,absolute,low,negligible,13881,16.126633749636945
+mmpose_0-2-4-6,aligned,absolute,low,low,51673,60.03252977054893
+mmpose_0-2-4-6,aligned,absolute,low,medium,20475,23.787394713912285
+mmpose_0-2-4-6,aligned,absolute,low,high,46,0.053441765901829794
+mmpose_0-2-4-6,aligned,absolute,low,very high,0,0.0
+mmpose_0-2-4-6,aligned,absolute,medium,negligible,2663,1.9107823229315404
+mmpose_0-2-4-6,aligned,absolute,medium,low,38869,27.88967259107249
+mmpose_0-2-4-6,aligned,absolute,medium,medium,94637,67.90488422653857
+mmpose_0-2-4-6,aligned,absolute,medium,high,3198,2.294660859457404
+mmpose_0-2-4-6,aligned,absolute,medium,very high,0,0.0
+mmpose_0-2-4-6,aligned,absolute,high,negligible,1,0.009754194303550527
+mmpose_0-2-4-6,aligned,absolute,high,low,243,2.370269215762778
+mmpose_0-2-4-6,aligned,absolute,high,medium,5849,57.05228248146703
+mmpose_0-2-4-6,aligned,absolute,high,high,4131,40.29457666796723
+mmpose_0-2-4-6,aligned,absolute,high,very high,28,0.2731174404994147
+mmpose_0-2-4-6,aligned,absolute,very high,negligible,0,nan
+mmpose_0-2-4-6,aligned,absolute,very high,low,0,nan
+mmpose_0-2-4-6,aligned,absolute,very high,medium,0,nan
+mmpose_0-2-4-6,aligned,absolute,very high,high,0,nan
+mmpose_0-2-4-6,aligned,absolute,very high,very high,0,nan
+mmpose_0-2-4-6,aligned,neutral_reference,negligible,negligible,18941,49.707387481957745
+mmpose_0-2-4-6,aligned,neutral_reference,negligible,low,15238,39.989502689935705
+mmpose_0-2-4-6,aligned,neutral_reference,negligible,medium,3923,10.295236845558325
+mmpose_0-2-4-6,aligned,neutral_reference,negligible,high,3,0.007872982548222017
+mmpose_0-2-4-6,aligned,neutral_reference,negligible,very high,0,0.0
+mmpose_0-2-4-6,aligned,neutral_reference,low,negligible,4322,5.602800103707545
+mmpose_0-2-4-6,aligned,neutral_reference,low,low,30434,39.45294270158154
+mmpose_0-2-4-6,aligned,neutral_reference,low,medium,41428,53.70495203526057
+mmpose_0-2-4-6,aligned,neutral_reference,low,high,956,1.2393051594503501
+mmpose_0-2-4-6,aligned,neutral_reference,low,very high,0,0.0
+mmpose_0-2-4-6,aligned,neutral_reference,medium,negligible,703,0.5286350237622571
+mmpose_0-2-4-6,aligned,neutral_reference,medium,low,10841,8.152108524333753
+mmpose_0-2-4-6,aligned,neutral_reference,medium,medium,102994,77.44841484689887
+mmpose_0-2-4-6,aligned,neutral_reference,medium,high,18446,13.870841605005113
+mmpose_0-2-4-6,aligned,neutral_reference,medium,very high,0,0.0
+mmpose_0-2-4-6,aligned,neutral_reference,high,negligible,0,0.0
+mmpose_0-2-4-6,aligned,neutral_reference,high,low,18,0.11042944785276074
+mmpose_0-2-4-6,aligned,neutral_reference,high,medium,8267,50.717791411042946
+mmpose_0-2-4-6,aligned,neutral_reference,high,high,7881,48.34969325153374
+mmpose_0-2-4-6,aligned,neutral_reference,high,very high,134,0.8220858895705521
+mmpose_0-2-4-6,aligned,neutral_reference,very high,negligible,0,nan
+mmpose_0-2-4-6,aligned,neutral_reference,very high,low,0,nan
+mmpose_0-2-4-6,aligned,neutral_reference,very high,medium,0,nan
+mmpose_0-2-4-6,aligned,neutral_reference,very high,high,0,nan
+mmpose_0-2-4-6,aligned,neutral_reference,very high,very high,0,nan
+mmpose_0-2-4-6,aligned,neutral_own,negligible,negligible,31818,83.50085290644273
+mmpose_0-2-4-6,aligned,neutral_own,negligible,low,5065,13.29221886891484
+mmpose_0-2-4-6,aligned,neutral_own,negligible,medium,1221,3.2043038971263615
+mmpose_0-2-4-6,aligned,neutral_own,negligible,high,1,0.002624327516074006
+mmpose_0-2-4-6,aligned,neutral_own,negligible,very high,0,0.0
+mmpose_0-2-4-6,aligned,neutral_own,low,negligible,7981,10.346123930515946
+mmpose_0-2-4-6,aligned,neutral_own,low,low,42303,54.83925330567799
+mmpose_0-2-4-6,aligned,neutral_own,low,medium,26482,34.32978999222193
+mmpose_0-2-4-6,aligned,neutral_own,low,high,374,0.48483277158413274
+mmpose_0-2-4-6,aligned,neutral_own,low,very high,0,0.0
+mmpose_0-2-4-6,aligned,neutral_own,medium,negligible,1393,1.0474944354208027
+mmpose_0-2-4-6,aligned,neutral_own,medium,low,32441,24.394664019731696
+mmpose_0-2-4-6,aligned,neutral_own,medium,medium,93355,70.20017445707755
+mmpose_0-2-4-6,aligned,neutral_own,medium,high,5795,4.357667087769957
+mmpose_0-2-4-6,aligned,neutral_own,medium,very high,0,0.0
+mmpose_0-2-4-6,aligned,neutral_own,high,negligible,0,0.0
+mmpose_0-2-4-6,aligned,neutral_own,high,low,337,2.067484662576687
+mmpose_0-2-4-6,aligned,neutral_own,high,medium,10587,64.95092024539876
+mmpose_0-2-4-6,aligned,neutral_own,high,high,5363,32.90184049079755
+mmpose_0-2-4-6,aligned,neutral_own,high,very high,13,0.07975460122699386
+mmpose_0-2-4-6,aligned,neutral_own,very high,negligible,0,nan
+mmpose_0-2-4-6,aligned,neutral_own,very high,low,0,nan
+mmpose_0-2-4-6,aligned,neutral_own,very high,medium,0,nan
+mmpose_0-2-4-6,aligned,neutral_own,very high,high,0,nan
+mmpose_0-2-4-6,aligned,neutral_own,very high,very high,0,nan

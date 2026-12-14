@@ -5,8 +5,10 @@
     python3 paper/scripts/tables.py --results paper/results/table1      (the published scores)
 
 Writes to ``--out`` (default output/paper): ``tables.md`` (Table I, per degree of
-freedom, per task, Table S1) and ``statistics.json`` and ``statistics.md`` (each
-declared family of comparisons, Holm-corrected over the family). A run the results
+freedom, per task, Table S1, the One-Euro choice, Table S8, and the REBA and distance
+tables S5 to S7 from ``scripts/reba.py`` and ``scripts/hand_distance.py``), and
+``statistics.json`` and ``statistics.md`` (each declared family of comparisons,
+Holm-corrected over the family). A run the results
 folder does not hold is read from the published scores (``--published``, default
 ``paper/results/table1`` and ``paper/results/tableS1``), and the output says which:
 Fast SAM 3D Body's runs, and the fusion rules the toolbox no longer has, are only
@@ -41,11 +43,19 @@ def main():
     ap.add_argument("--published", type=Path, nargs="*",
                     default=[PAPER / "results" / "table1", PAPER / "results" / "tableS1"])
     ap.add_argument("--out", type=Path, default=REPO / "output" / "paper")
+    ap.add_argument("--reba", type=Path, default=None,
+                    help="the REBA analyses (scripts/reba.py); default <out>/reba, else the published ones")
+    ap.add_argument("--hand", type=Path, default=None,
+                    help="the distance analysis (scripts/hand_distance.py); default <out>/hand, else the published one")
     args = ap.parse_args()
+    published_applications = PAPER / "results" / "applications"
+    reba_root = args.reba or next((p for p in (args.out / "reba", published_applications / "reba") if p.is_dir()), None)
+    hand_root = args.hand or next((p for p in (args.out / "hand", published_applications / "hand") if p.is_dir()), None)
     from rtcosmik_paper import statistics, tables
 
     args.out.mkdir(parents=True, exist_ok=True)
-    (args.out / "tables.md").write_text(tables.document(args.results, args.published))
+    (args.out / "tables.md").write_text(tables.document(args.results, args.published, reba_root, hand_root))
+    print(f"REBA from {reba_root}; distances from {hand_root}", file=sys.stderr)
     results, lines = {}, ["# Statistics of the paper", ""]
     for family in statistics.FAMILIES:
         found, from_published = statistics.scores(args.results, family, args.published)

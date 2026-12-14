@@ -6,6 +6,8 @@ run, ``<run>.csv`` (one row per trial) and ``<run>_per_dof.csv`` (one row per tr
 and scored degree of freedom), as ``scripts/table1.py`` writes them and as
 ``paper/results/table1`` holds the published ones.
 """
+from pathlib import Path
+
 import pandas as pd
 
 #: Table I's runs, as the paper names them.
@@ -186,8 +188,98 @@ def one_euro_choice(results, published=()):
                      "Its jitter (deg)", "Butterworth's jitter (deg)"], rows)
 
 
-def document(results, published=()):
-    """The tables, as markdown."""
+def reba_tests(root):
+    """Wilcoxon signed-rank tests of NLF-3D against RTMPose+LSTM on participant means."""
+    from rtcosmik_paper.statistics import paired_difference
+    rows = []
+    whole, peak = {}, {}
+    for arm in (HEADLINE, BASELINE):
+        people = pd.read_csv(root / arm / "participants.csv")
+        whole[arm] = people[(people.pairing == "causal") & (people.task == "all")
+                            & (people.angles == "neutral_own")].set_index("participant")
+        chosen = pd.read_csv(root / arm / "representative.csv")
+        chosen = chosen[(chosen.selection == "peak") & (chosen.angles == "neutral_own")]
+        peak[arm] = (chosen.est_reba - chosen.ref_reba).abs().groupby(chosen.participant).mean()
+    for label, a, b in (("MAE over whole trials", whole[HEADLINE].reba_mae, whole[BASELINE].reba_mae),
+                        ("Weighted kappa", whole[HEADLINE].risk_kappa, whole[BASELINE].risk_kappa),
+                        ("MAE at the peak posture", peak[HEADLINE], peak[BASELINE])):
+        a, b = a.align(b, join="inner")
+        rows.append([label, f"{a.mean():.2f}", f"{b.mean():.2f}", f"{paired_difference((a - b).to_numpy())['p']:.2g}"])
+    return markdown(["Quantity (own neutral posture)", "NLF-3D", "RTMPose+LSTM", "p"], rows)
+
+
+def reba(root):
+    """Posture-only REBA over whole trials (Table S5's REBA columns), its tests, and at the peak posture (Table S7)."""
+    rows, peaks = [], []
+    for arm, (front_end, cameras) in TABLE1.items():
+        folder = root / arm
+        if not folder.is_dir():
+            continue
+        people = pd.read_csv(folder / "participants.csv")
+        people = people[(people.pairing == "causal") & (people.task == "all")]
+        for angles, g in people.groupby("angles", sort=False):
+            rows.append([front_end, cameras, angles, cell(g.reba_mae), cell(g.risk_agree_pct, 1),
+                         cell(g.risk_kappa), cell(g.high_under_pct.dropna(), 1)])
+        chosen = pd.read_csv(folder / "representative.csv")
+        chosen = chosen[(chosen.selection == "peak") & (chosen.angles == "neutral_own")]
+        chosen = chosen.assign(error=(chosen.est_reba - chosen.ref_reba).abs(),
+                               same=100.0 * (chosen.est_risk == chosen.ref_risk))
+        for task, g in list(chosen.groupby("task")) + [("All tasks", chosen)]:
+            peaks.append([front_end, cameras, task, len(g), cell(g.ref_reba), cell(g.est_reba),
+                          cell(g.error), f"{g.same.mean():.1f}"])
+    tests = reba_tests(root)
+    return (tests, markdown(["Front end", "Cameras", "Angles", "MAE (points)", "Same risk level (%)",
+                             "Weighted kappa", "High-risk frames rated lower (%)"], rows),
+            markdown(["Front end", "Cameras", "Task", "Postures", "Reference score",
+                      "Estimated score", "MAE (points)", "Same risk level (%)"], peaks))
+
+
+def confusion(root, run=HEADLINE):
+    """Table S6: shares of each reference risk level that the estimate rates at each level (%)."""
+    from rtcosmik_paper.reba_posture import RISK_NAMES
+    table = pd.read_csv(root / run / "confusion.csv")
+    table = table[(table.pairing == "causal") & (table.angles == "neutral_own")]
+    rows = []
+    for level in RISK_NAMES:
+        mine = table[table.reference == level].set_index("estimate")
+        if mine.frames.sum():
+            rows.append([level] + [f"{mine.share_of_reference_pct[name]:.1f}" for name in RISK_NAMES])
+    return markdown(["Reference \\ estimate"] + list(RISK_NAMES), rows)
+
+
+def hand(root):
+    """The hand to end-effector distance (Table S5's distance columns), all robot trials pooled."""
+    pooled = pd.read_csv(root / "pooled.csv")
+    pooled = pooled[pooled.task == "all"]
+    rows = []
+    for arm, (front_end, cameras) in TABLE1.items():
+        for _, r in pooled[pooled.arm == arm].iterrows():
+            rows.append([front_end, cameras, r.hand, r.trials, f"{r.ref_mean_mm:.0f}",
+                         f"{r.causal_bias_mm:+.1f}", f"{r.causal_sd_mm:.1f}",
+                         f"{r.causal_rmse_mm:.1f}", f"{r.causal_over_p95_mm:.0f}",
+                         f"{r.causal_over_p99_mm:.0f}", f"{r.causal_300mm_missed_pct:.2f}",
+                         f"{r.causal_300mm_false_alarm_pct:.2f}",
+                         f"{r.causal_105mm_missed_pct:.0f}"])
+    return markdown(["Front end", "Cameras", "Hand", "Trials", "Reference distance (mm)",
+                     "Bias (mm)", "SD (mm)", "RMSE (mm)", "Overstated by, 95th pct. (mm)",
+                     "99th pct. (mm)", "Missed at 300 mm (%)", "False alarms at 300 mm (%)",
+                     "Missed at 105 mm (%)"], rows)
+
+
+def document(results, published=(), reba_root=None, hand_root=None):
+    """The tables, as markdown; the REBA and distance tables when their folders are given."""
+    applications = []
+    if reba_root is not None and Path(reba_root).is_dir():
+        tests, agreement, peaks = reba(Path(reba_root))
+        applications += (["## Posture-only REBA over whole trials", ""] + agreement
+                         + ["## Posture-only REBA, NLF-3D against RTMPose+LSTM, four cameras (not corrected)", ""]
+                         + tests
+                         + ["## Posture-only REBA at the peak posture picked on the estimate "
+                            "(own neutral posture)", ""] + peaks
+                         + ["## Table S6: risk levels, NLF-3D, four cameras, against the reference "
+                            "(own neutral posture, % of each reference level)", ""] + confusion(Path(reba_root)))
+    if hand_root is not None and Path(hand_root).is_dir():
+        applications += ["## Hand to end effector on the robot tasks, all trials pooled", ""] + hand(Path(hand_root))
     return "\n".join(
         ["# Tables of the paper (COMFI)", "",
          "Mean (SD) over the 18 participants; errors are causal (no time alignment). "
@@ -197,4 +289,5 @@ def document(results, published=()):
         + ["## Per task, four cameras (deg)", ""] + per_task(results)
         + ["## Table S1: variants of the proposed setting, NLF-3D, four cameras", ""] + table_s1(results, published)
         + ["## The One-Euro filter's setting, chosen per fold", ""] + one_euro_choice(results, published)
-        + ["## Table S8: Fast SAM 3D Body and NLF-3D, same fusion, filter and IK", ""] + table_s8(results, published))
+        + ["## Table S8: Fast SAM 3D Body and NLF-3D, same fusion, filter and IK", ""] + table_s8(results, published)
+        + applications)

@@ -65,3 +65,21 @@ def test_the_statistics_of_table_s1_are_the_papers():
     assert round(butterworth["mean_diff"], 2) == 0.24 and round(butterworth["p_holm"], 3) == 0.002
     invvar = run("fusion")[("fusion_invvar", "fusion_mean")]
     assert round(invvar["mean_diff"], 2) == 0.11 and invvar["equivalent"]
+
+
+APPLICATIONS = PUBLISHED.parent / "applications"
+
+
+def test_table_s5_to_s7_from_the_published_analyses_are_the_papers():
+    from rtcosmik_paper.tables import confusion, hand, reba
+    _, agreement, peaks = reba(APPLICATIONS / "reba")
+    own = {(r[0], r[1]): r[3:6] for r in rows_of(agreement) if r[2] == "neutral_own"}
+    assert own[("NLF-3D", "4")] == ["0.71 (0.14)", "75.1 (6.2)", "0.70 (0.07)"]
+    assert own[("RTMPose+LSTM", "4")][0] == "1.00 (0.17)"
+    distance = {(r[0], r[1], r[2]): (r[5], r[6]) for r in rows_of(hand(APPLICATIONS / "hand"))}
+    assert distance[("NLF-3D", "4", "right")] == ("+7.2", "33.4")
+    assert distance[("NLF-3D", "4", "left")] == ("-11.3", "37.6")
+    assert rows_of(confusion(APPLICATIONS / "reba"))[0][1:3] == ["94.7", "5.2"]
+    every_task = {(r[0], r[1]): r for r in rows_of(peaks) if r[2] == "All tasks"}
+    assert every_task[("NLF-3D", "4")][6].startswith("0.77") and every_task[("NLF-3D", "4")][7] == "73.1"
+    assert every_task[("RTMPose+LSTM", "4")][6].startswith("1.19") and every_task[("RTMPose+LSTM", "4")][7] == "63.9"
