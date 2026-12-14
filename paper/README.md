@@ -56,6 +56,7 @@ Every command below runs from the repository's root, on the CPU.
 | How well NLF's uncertainty predicts each view's error | `python3 paper/scripts/sigma_reliability.py --dataset COMFI --views VIEWS` | 30 s on 8 cores |
 | Calibration from a walking person, and the sensitivity to the extrinsics (Section S-III) | `python3 paper/scripts/calibration.py calibrate --dataset COMFI --walks WALKS --views VIEWS`, then `replay` and `perturb` (`--dataset COMFI --views VIEWS`), `hand_distance.py` on their runs, `report` | 85 min on 8 cores |
 | The same on the second dataset | `python3 paper/scripts/opencap_calibration.py calibrate --dataset OPENCAP`, then `replay --views VIEWS`, `report` | 5 min on 8 cores |
+| Fig. 5: joint-angle traces of one participant | `python3 paper/scripts/fig_traces.py` (after `table1.py` and `reference.py`) | seconds |
 | Table I, the error per joint and per task, the TensorRT comparison, Table S1, the One-Euro setting of each fold, Table S8, Tables S5 to S7 (REBA and distance), and every statistic | `python3 paper/scripts/tables.py` | seconds |
 
 `tables.py --results paper/results/table1` gives the same tables and statistics from
@@ -111,6 +112,13 @@ with five, three and two cameras (`replay`), calibrated on each subject's static
 trial, and the scores beside OpenCap's own released results (`report`).
 `report --published` writes the same tables from the published scores
 (`results/opencap`).
+
+`fig_traces.py` draws Fig. 5 from the runs of `table1.py` and the reference, on the
+participant the published per-DoF scores choose (`--per-dof output/paper/results` to
+choose from the rerun's). With matplotlib 3.5.1 and the Liberation Sans font it gives
+the published figure pixel for pixel. The other figures (the marker sets, the
+representative postures of Fig. 4, the setups) are illustrations, not results, and are
+not regenerated here.
 
 `robustness.py` replays the views of NLF-3D with four cameras under each fusion rule
 of the toolbox (equal-weight mean, inverse-variance mean, median), clean, with views
