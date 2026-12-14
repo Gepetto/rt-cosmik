@@ -13,7 +13,13 @@ set -euo pipefail
 TAG="sample-data-v1"
 ASSET="comfi_sample_2112_RobotWelding.tar.gz"
 SHA256="e21d5ad3adc0d6d9eb4bc08d4ef279c55ce11cd2839e48e789ca342c0d36ed65"
-URL="https://github.com/Gepetto/rt-cosmik/releases/download/${TAG}/${ASSET}"
+URL="${RTCOSMIK_SAMPLE_URL:-}"
+if [[ -z "${URL}" ]]; then
+  echo "[ERR] The sample's download is not part of this anonymous copy of the repository." >&2
+  echo "      Run on COMFI itself (https://doi.org/10.5281/zenodo.17223909):" >&2
+  echo "      run_pipeline.py --dataset /path/to/COMFI --participant 2112 --task RobotWelding" >&2
+  exit 2
+fi
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 DEST="${1:-${ROOT_DIR}/data}"

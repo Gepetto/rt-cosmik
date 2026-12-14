@@ -13,8 +13,7 @@ The Docker image holds everything else. To install without Docker, see
 ## 1. Get the code and start the container
 
 ```bash
-git clone https://github.com/Gepetto/rt-cosmik.git
-cd rt-cosmik
+# download this repository and enter its folder, then:
 docker/run.sh
 ```
 
@@ -42,10 +41,15 @@ about two minutes.
 ## 3. Run the sample
 
 ```bash
-scripts/bash/fetch_sample.sh
 python3 scripts/python/core/run_pipeline.py \
-    --dataset data/comfi_sample --participant 2112 --task RobotWelding
+    --dataset /path/to/COMFI --participant 2112 --task RobotWelding
 ```
+
+This anonymous copy of the repository runs it on
+[COMFI](https://doi.org/10.5281/zenodo.17223909) itself (its `metadata/`,
+`cam_params/`, `videos/`, `robot/` and `mocap/` folders for participant 2112);
+`scripts/bash/fetch_sample.sh`, which downloads 20 s of this trial, is not
+available in it.
 
 Open the URL it prints, <http://127.0.0.1:9090/?url=...>, to watch the
 reconstruction: the body in 3D, in the room it was recorded in, with the
@@ -68,11 +72,11 @@ Their columns, units and frames are described in
 
 ## 4. Compare with motion capture
 
-The sample includes the marker-based reference of the same trial:
+COMFI includes the marker-based reference of the same trial:
 
 ```bash
 python3 scripts/python/eval/compare_to_mocap.py \
-    --reference data/comfi_sample/mocap/aligned/2112/RobotWelding \
+    --reference /path/to/COMFI/mocap/aligned/2112/RobotWelding \
     rt-cosmik=output/2112/RobotWelding/4cam_mhe_acados \
     --plots output/2112/eval
 ```

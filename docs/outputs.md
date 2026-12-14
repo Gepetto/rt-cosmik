@@ -109,7 +109,7 @@ the person stands still: those frames and lost frames have `nan` and no risk
 level. The trunk's flexion is its inclination from its direction in the neutral
 posture. Thresholds REBA leaves open are those of the paper: 5° of trunk side
 bending or twist, 15° for the neck and the wrist, 15° of shoulder abduction, and
-a shoulder 25 mm farther from the hip than in the neutral posture for a raised one. [`rtcosmik.ergonomics.reba`](https://gepetto.github.io/rt-cosmik/api/ergonomics.html) has the
+a shoulder 25 mm farther from the hip than in the neutral posture for a raised one. `rtcosmik.ergonomics.reba` has the
 details, and computes the same score from any joint angles and landmarks.
 
 ## Frame status
@@ -129,7 +129,7 @@ Every file ends with the same columns, which say how each frame was estimated:
 | `person_changed` | Empty, or why the tracked person may have changed since the model was calibrated (someone tracked after 3 s with nobody, or body proportions off those calibrated), from the frame that warned until the next calibration (see [Live capture](live.md#when-the-person-changes)) |
 
 A held view is fused only next to a fresh one; a frame whose every view was held
-is lost (see [ADR-0007](https://github.com/Gepetto/rt-cosmik/blob/main/docs/adr/0007-observation-validity-contract.md)). Offline
+is lost (see [ADR-0007](../docs/adr/0007-observation-validity-contract.md)). Offline
 runs have no capture time: frame `Frame` is at (`Frame` − 1) / `fps` seconds,
 with `fps` from `run_info.json`.
 

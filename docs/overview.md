@@ -7,8 +7,6 @@ angles defined as the International Society of Biomechanics recommends. It also
 returns the 43 3D landmarks the model was fitted to. Both are produced at the
 camera rate, 40 Hz with four 720p webcams on one workstation.
 
-![The RT-COSMIK pipeline: synchronized camera images, 3D landmarks estimated in each view, landmarks fused over a sliding window, and the biomechanical model fitted to them.](assets/pipeline.jpg)
-
 ## The pipeline
 
 ### 1. Landmarks in each view
@@ -130,14 +128,14 @@ written per trial, ready to be compared with motion capture. See
 
 | Stage | Module | Main entry points |
 |---|---|---|
-| Cameras | [`rtcosmik.camera`](https://gepetto.github.io/rt-cosmik/api/camera.html) | `select_live_cameras`, `Camera` |
-| Calibration | [`rtcosmik.calibration`](https://gepetto.github.io/rt-cosmik/api/calibration.html) | `Calibration.load` |
-| Landmarks in each view | [`rtcosmik.front_end`](https://gepetto.github.io/rt-cosmik/api/front_end.html) | `EstimatorFrontEnd`, `PoseEstimator`, `NLFEstimator`; `Views`, `extract_views`, `PrecomputedFrontEnd` |
-| Fusion | [`rtcosmik.fusion`](https://gepetto.github.io/rt-cosmik/api/fusion.html) | `Fusion`, `triangulate_points` |
-| Filtering | [`rtcosmik.filtering`](https://gepetto.github.io/rt-cosmik/api/filtering.html) | `MarkerFilter` |
-| Model and inverse kinematics | [`rtcosmik.pipeline.solver`](https://gepetto.github.io/rt-cosmik/api/pipeline.html), [`rtcosmik.ik`](https://gepetto.github.io/rt-cosmik/api/ik.html), [`rtcosmik.human_model`](https://gepetto.github.io/rt-cosmik/api/human_model.html) | `HumanSolver` |
-| One frame, from the views to the joint angles | [`rtcosmik.pipeline.frame_pipeline`](https://gepetto.github.io/rt-cosmik/api/pipeline.html) | `FramePipeline` |
-| Ergonomics | [`rtcosmik.ergonomics`](https://gepetto.github.io/rt-cosmik/api/ergonomics.html) | `PostureReba` |
-| Live pipeline | [`rtcosmik.pipeline.pipeline`](https://gepetto.github.io/rt-cosmik/api/pipeline.html) | `PipelineProcess` |
-| Recording | [`rtcosmik.saver`](https://gepetto.github.io/rt-cosmik/api/saver.html) | `Recorder` |
-| Viewer | [`rtcosmik.viewer`](https://gepetto.github.io/rt-cosmik/api/viewer.html) | `start_viewer`, `RunView`, `ComfiScene` |
+| Cameras | `rtcosmik.camera` | `select_live_cameras`, `Camera` |
+| Calibration | `rtcosmik.calibration` | `Calibration.load` |
+| Landmarks in each view | `rtcosmik.front_end` | `EstimatorFrontEnd`, `PoseEstimator`, `NLFEstimator`; `Views`, `extract_views`, `PrecomputedFrontEnd` |
+| Fusion | `rtcosmik.fusion` | `Fusion`, `triangulate_points` |
+| Filtering | `rtcosmik.filtering` | `MarkerFilter` |
+| Model and inverse kinematics | `rtcosmik.pipeline.solver`, `rtcosmik.ik`, `rtcosmik.human_model` | `HumanSolver` |
+| One frame, from the views to the joint angles | `rtcosmik.pipeline.frame_pipeline` | `FramePipeline` |
+| Ergonomics | `rtcosmik.ergonomics` | `PostureReba` |
+| Live pipeline | `rtcosmik.pipeline.pipeline` | `PipelineProcess` |
+| Recording | `rtcosmik.saver` | `Recorder` |
+| Viewer | `rtcosmik.viewer` | `start_viewer`, `RunView`, `ComfiScene` |

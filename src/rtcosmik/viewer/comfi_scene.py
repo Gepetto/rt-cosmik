@@ -1,6 +1,6 @@
 """The scene of a run in Rerun: the COMFI room, the cameras, bodies and markers.
 
-Ported from the dataset's own example code (Gepetto/comfi-examples,
+Ported from the dataset's own example code (comfi-examples,
 ``scripts/visualization/viz_all_data.py`` and ``comfi_examples/viz_utils.py``:
 ``define_scene``, ``draw_table``, ``add_markers_to_meshcat``,
 ``make_visuals_gray``, ``load_robot_panda``, ``load_robot_base_pose``), so a

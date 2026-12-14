@@ -3,7 +3,7 @@
   <name>rtcosmik_ros</name>
   <version>0.1.0</version>
   <description>ROS 2 bridge for RT-COSMIK.</description>
-  <maintainer email="msabbah@laas.fr">Maxime Sabbah</maintainer>
+  <maintainer email="anonymous@anonymous.invalid">Anonymous</maintainer>
   <license>BSD-2-Clause</license>
 
   <buildtool_depend>ament_python</buildtool_depend>

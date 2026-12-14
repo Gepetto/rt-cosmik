@@ -15,7 +15,6 @@ create-missing = false
 after = ["links"]
 
 [output.html]
-git-repository-url = "https://github.com/Gepetto/rt-cosmik"
 site-url = "/rt-cosmik/"
 default-theme = "light"
 preferred-dark-theme = "navy"

@@ -9,26 +9,22 @@
   Joint angles of an anatomical human model, from one to four webcams, at 40&nbsp;Hz.
 </p>
 
-<p align="center">
-  <a href="https://gepetto.github.io/rt-cosmik/"><img src="https://img.shields.io/badge/docs-book-D53920" alt="Documentation"></a>
-  <a href="LICENSE"><img src="https://img.shields.io/badge/license-BSD--2--Clause-D53920" alt="License: BSD-2-Clause"></a>
-  <img src="https://img.shields.io/badge/python-3.10-D53920" alt="Python 3.10">
-  <img src="https://img.shields.io/badge/ROS%202-Humble-D53920" alt="ROS 2 Humble">
-  <img src="https://img.shields.io/badge/runs%20on-Linux%20%2B%20NVIDIA%20GPU-D53920" alt="Runs on Linux with an NVIDIA GPU">
-  <a href="https://doi.org/10.5281/zenodo.17223909"><img src="https://img.shields.io/badge/evaluated%20on-COMFI-D53920" alt="Evaluated on the COMFI dataset"></a>
-</p>
-
-<p align="center">
-  <a href="#quick-start">Quick start</a> ·
-  <a href="#use-your-own-cameras">Your own cameras</a> ·
-  <a href="#accuracy">Accuracy</a> ·
-  <a href="#documentation">Documentation</a> ·
-  <a href="#citing-rt-cosmik">Cite</a>
-</p>
-
-<p align="center">
-  <img src="docs/assets/hero.gif" width="100%" alt="Left: a camera view of a person welding with a collaborative robot, with RT-COSMIK's estimated body model drawn over them. Right: the same motion in RT-COSMIK's 3D viewer, with the robot following its recorded joint states.">
-</p>
+> [!IMPORTANT]
+> **For the reviewers.** This is the anonymous code of the paper *RT-COSMIK: a
+> Real-Time low-Cost and Open-Source toolbox for Markerless Inverse Kinematics*,
+> submitted to IEEE Transactions on Industrial Informatics. The whole repository is
+> the toolbox; [`paper/`](paper/README.md) reproduces the paper's results: which
+> command gives which table, figure and number, from the public COMFI and OpenCap
+> datasets, and how long each takes. Every table and statistic of the paper comes
+> back from the published per-trial scores in seconds, without a GPU:
+>
+> ```bash
+> python3 paper/scripts/tables.py --results paper/results/table1
+> ```
+>
+> The runs behind them are redone on the CPU from the recorded pose estimates;
+> those of one participant are included, so that the published per-trial scores
+> can be checked without a GPU ([`paper/README.md`](paper/README.md)).
 
 RT-COSMIK estimates the joint angles and the global pose of a whole-body
 biomechanical model from synchronized RGB cameras, live, at the camera rate. It
@@ -55,17 +51,13 @@ body is.
   landmarks per view can replace the default one, including slower foundation
   models for offline processing.
 
-RT-COSMIK is developed in collaboration between [LAAS-CNRS](https://www.laas.fr) and [NUS](https://www.nus.edu.sg) and builds on
+RT-COSMIK builds on
 [Pinocchio](https://github.com/stack-of-tasks/pinocchio),
 [CasADi](https://web.casadi.org), [acados](https://github.com/acados/acados) and
 [fatrop](https://github.com/meco-group/fatrop), with
 [NLF](https://github.com/isarandi/nlf) as its default pose estimator.
 
 ## How it works
-
-<p align="center">
-  <img src="docs/assets/pipeline.jpg" width="100%" alt="The RT-COSMIK pipeline: synchronized camera images, 3D landmarks estimated in each view, landmarks fused over a sliding window, and the biomechanical model fitted to them.">
-</p>
 
 For every set of synchronized images:
 
@@ -83,7 +75,7 @@ For every set of synchronized images:
 
 ## Quick start
 
-No cameras needed: this runs RT-COSMIK on a 20-second recording from the
+No cameras needed: this runs RT-COSMIK on a recording of the
 [COMFI dataset](https://doi.org/10.5281/zenodo.17223909), someone welding with a
 Franka robot, filmed by four cameras.
 
@@ -96,8 +88,7 @@ Franka robot, filmed by four cameras.
 **1. Get the code and start the container.**
 
 ```bash
-git clone https://github.com/Gepetto/rt-cosmik.git
-cd rt-cosmik
+# download this repository and enter its folder, then:
 docker/run.sh
 ```
 
@@ -123,10 +114,13 @@ two minutes.
 **3. Run the sample.**
 
 ```bash
-scripts/bash/fetch_sample.sh
 python3 scripts/python/core/run_pipeline.py \
-    --dataset data/comfi_sample --participant 2112 --task RobotWelding
+    --dataset /path/to/COMFI --participant 2112 --task RobotWelding
 ```
+
+(It reads COMFI's `metadata/`, `cam_params/`, `videos/`, `robot/` and `mocap/`
+folders for participant 2112. The 20 s sample that `scripts/bash/fetch_sample.sh`
+downloads is not available in this anonymous copy.)
 
 Open the URL it prints, <http://127.0.0.1:9090/?url=...>, to watch the
 reconstruction: the body in 3D, in the room it was recorded in, with the
@@ -137,18 +131,18 @@ another computer, forward the two ports it prints over SSH:
 `ssh -L 9090:localhost:9090 -L 9876:localhost:9876 <this computer>`. The results are written to
 `output/2112/RobotWelding/4cam_mhe_acados/`.
 
-**4. Compare with motion capture** (optional). The sample includes the
+**4. Compare with motion capture** (optional). COMFI includes the
 marker-based reference of the same trial:
 
 ```bash
 python3 scripts/python/eval/compare_to_mocap.py \
-    --reference data/comfi_sample/mocap/aligned/2112/RobotWelding \
+    --reference /path/to/COMFI/mocap/aligned/2112/RobotWelding \
     rt-cosmik=output/2112/RobotWelding/4cam_mhe_acados \
     --plots output/2112/eval
 ```
 
-It prints the error of every joint angle and marker (about 9° and 43 mm on
-average on this trial) and draws them in `output/2112/eval/`.
+It prints the error of every joint angle and marker and draws them in
+`output/2112/eval/`.
 
 ## What you get
 
@@ -177,7 +171,7 @@ The joint names, their order and the model are described in
 
 **1. Place the cameras.** Frame the whole working area in every view. Then
 place them for what you measure (from the paper's evaluation; see
-[Published evaluation](#published-evaluation-paper-29-dof-model)):
+[the paper's evaluation](paper/README.md)):
 
 - **Joint angles only**, for ergonomics: one camera is almost as accurate as four.
 - **Positions in the room**, for distances to a robot: put cameras on opposite
@@ -260,46 +254,14 @@ on 71 % of frames. Details in [docs/accuracy.md](docs/accuracy.md).
 
 The paper evaluated an earlier configuration on 18 participants performing six
 demanding industrial tasks (two of them with a collaborative robot), against
-motion capture processed through the same model. These figures compare camera
-layouts and methods; they do not validate this release's defaults.
-
-<p align="center">
-  <img src="docs/assets/tasks.jpg" width="100%" alt="The six tasks of the evaluation. Top: RT-COSMIK's estimate drawn over a camera image. Bottom: the same instant in 3D, with the motion capture reference in black, RT-COSMIK in green, and a 2D-keypoint baseline in yellow.">
-</p>
-<p align="center"><sub>
-Top: RT-COSMIK's estimate (NLF-3D) drawn over one camera image. Bottom: the same
-instant in 3D, with the motion capture reference in black and a 2D-keypoint
-baseline (RTMPose+LSTM) in yellow.
-</sub></p>
-
-| Cameras | Joint angles (RMSE) | Position (marker error) | Hand–robot distance (RMSE) | Processing rate |
-|---|---|---|---|---|
-| 4 | **9.7°** | **53 mm** | **24 mm** | 43 Hz |
-| 2, facing each other | 10.0° | 61 mm | 32 mm | 58 Hz |
-| 2, side by side | 10.0° | 111 mm | 43 mm | 58 Hz |
-| 1 | 10.5° | 124 mm | 58 mm | 73 Hz |
-
-Means across participants, whole body, on an RTX 4500 Ada GPU and an Intel
-i9-14900K. On the same data, a 2D-keypoint baseline (RTMPose with OpenCap's
-marker augmenter) reached 13.1° with four cameras. Errors are lowest on the
-trunk and legs (3 to 4° for lumbar and knee flexion) and highest on elbow
-pronation–supination and ankle inversion–eversion. The evaluation's model had
-the thoracic and wrist joints frozen (29 degrees of freedom), with a 7-frame
-horizon and a 5 Hz filter (the defaults are the full model, 10 frames and
-10 Hz); details are in the paper.
-
-## Related repositories
-
-| Repository | What it is for |
-|---|---|
-| [COMFI](https://doi.org/10.5281/zenodo.17223909) | Multimodal industrial dataset used for the evaluation: videos, motion capture, robot states, forces |
-| [comfi-examples](https://github.com/Gepetto/comfi-examples) | Scripts to download and visualize COMFI |
+motion capture processed through the same model, with the thoracic and wrist joints
+frozen (29 degrees of freedom). Its figures compare camera layouts and methods;
+they do not validate this release's defaults. Its numbers are those of the paper,
+and [`paper/`](paper/README.md) reproduces them.
 
 ## Documentation
 
-The [RT-COSMIK book](https://gepetto.github.io/rt-cosmik/) gathers the guides,
-how-tos and the API reference generated from the code. Its pages can also be
-read here:
+The guides and how-tos (the RT-COSMIK book, built from `docs/`):
 
 - [Quick start](docs/getting-started.md): the sample trial, from the install to the comparison with motion capture
 - [Your own cameras](docs/own-cameras.md): placing, calibrating and running a rig
@@ -317,50 +279,6 @@ read here:
   [run the IK on your own markers](docs/howto/ik-from-markers.md),
   [publish to ROS 2](docs/howto/ros2.md)
 
-## Citing RT-COSMIK
-
-If you use RT-COSMIK in your work, please cite:
-
-> Maxime Sabbah\*, Kahina Chalabi\*, Mohamed Adjel, Mathilde Lalanne, Leslie Lu
-> Zhuye, Harold Soh, Guilhem Saurel, Bruno Watier and Vincent Bonnet,
-> "RT-COSMIK: a Real-Time low-Cost and Open-Source toolbox for Markerless Inverse
-> Kinematics," *IEEE Transactions on Industrial Informatics*, under review.
->
-> <sub>\*Equal contribution.</sub>
-
-```bibtex
-@article{rtcosmik2026,
-  title   = {{RT-COSMIK}: a Real-Time low-Cost and Open-Source toolbox for Markerless Inverse Kinematics},
-  author  = {Sabbah, Maxime and Chalabi, Kahina and Adjel, Mohamed and Lalanne, Mathilde and
-             {Leslie Lu Zhuye} and Soh, Harold and Saurel, Guilhem and Watier, Bruno and
-             Bonnet, Vincent},
-  journal = {IEEE Transactions on Industrial Informatics},
-  year    = {2026},
-  note    = {Under review}
-}
-```
-
-If you use the sample data or COMFI, please also cite:
-
-```bibtex
-@article{chalabi2026comfi,
-  title   = {{COMFI}: A multimodal industrial human motion dataset for markerless motion capture and collaborative robotics},
-  author  = {Chalabi, K. and others},
-  journal = {The International Journal of Robotics Research},
-  year    = {2026},
-  doi     = {10.1177/02783649261468361}
-}
-```
-
-## Acknowledgments
-
-This work was supported by the French ANR-23-CE33-0010 HERCULES project. We
-thank Dr Ajay Sathya (Inria Willow) and Dr Lander Vanroye (KU Leuven) for their
-help on the CasADi and fatrop integrations, and Dr István Sárándi (Real Virtual
-Humans) for his insights on integrating NLF.
-
 ## License
 
-RT-COSMIK is released under the [BSD 2-Clause license](LICENSE). Questions, bug
-reports and contributions are welcome through
-[GitHub issues](https://github.com/Gepetto/rt-cosmik/issues).
+RT-COSMIK is released under the [BSD 2-Clause license](LICENSE).

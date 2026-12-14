@@ -37,8 +37,8 @@ setup(
     data_files=data_files,
     install_requires=['setuptools'],
     zip_safe=True,
-    maintainer='Maxime Sabbah',
-    maintainer_email='msabbah@laas.fr',
+    maintainer='Anonymous',
+    maintainer_email='anonymous@anonymous.invalid',
     description='ROS 2 bridge for RT-COSMIK',
     license='BSD-2-Clause',
     entry_points={

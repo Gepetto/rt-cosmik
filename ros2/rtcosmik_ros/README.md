@@ -1,6 +1,6 @@
 # rtcosmik_ros
 
-ROS 2 overlay for [RT-COSMIK](https://github.com/Gepetto/rt-cosmik): runs the
+ROS 2 overlay for RT-COSMIK: runs the
 live pipeline and publishes the result for RViz and for control.
 
 The node is a thin wrapper: it runs RT-COSMIK's per-frame chain,

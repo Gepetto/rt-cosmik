@@ -16,7 +16,7 @@ from pathlib import Path
 
 import griffe
 
-REPO_URL = "https://github.com/Gepetto/rt-cosmik/blob/main"
+REPO_URL = "https://anonymous.4open.science/r/paper-artifact-review-E602"
 
 #: The reference, one page per area: file, title, introduction, modules.
 PAGES = [

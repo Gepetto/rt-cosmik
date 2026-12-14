@@ -1,12 +1,7 @@
 # Your own cameras
 
-From a rig of webcams to joint angles, live. This one-minute video shows the
-whole setup: placing the cameras, calibrating them, setting the world frame,
-and two operators tracked live next to a robot.
-
-<video controls preload="metadata" width="100%" src="assets/how_to_setup.mp4"></video>
-
-([Download the video](assets/how_to_setup.mp4) if it does not play here.)
+From a rig of webcams to joint angles, live: placing the cameras, calibrating
+them, setting the world frame, and tracking operators next to a robot.
 
 ## What you need
 

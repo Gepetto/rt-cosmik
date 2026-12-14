@@ -12,13 +12,11 @@ Hz with four 720p webcams on a single workstation. It was built for the
 workplace: continuous ergonomic monitoring of operators, and human–robot
 collaboration, where the robot needs to know where the operator's body is.
 
-![Left: a camera view of a person welding with a collaborative robot, with RT-COSMIK's estimated body model drawn over them. Right: the same motion in RT-COSMIK's 3D viewer.](assets/hero.gif)
-
 ## Where to start
 
 - **Try it without cameras.** The [quick start](getting-started.md) installs
-  RT-COSMIK with Docker and runs it on a 20-second recording of the COMFI
-  dataset, then compares the result with motion capture.
+  RT-COSMIK with Docker and runs it on a recording of the COMFI dataset, then
+  compares the result with motion capture.
 - **Set up your own cameras.** [Your own cameras](own-cameras.md) covers what to
   buy, where to place the cameras, how to calibrate them, and how to run and
   record live.
@@ -28,14 +26,9 @@ collaboration, where the robot needs to know where the operator's body is.
 - **Build on it from Python.** The how-to guides show how to
   [plug in another pose estimator](howto/pose-estimator.md) and
   [run the inverse kinematics on your own markers](howto/ik-from-markers.md);
-  the [API reference](https://gepetto.github.io/rt-cosmik/api/) documents every module.
+  the API reference, generated from the code by `docs/gen_api.py`, documents every module.
 
 ## Related projects
 
-- [rt-cosmik](https://github.com/Gepetto/rt-cosmik): the code, and the place for
-  questions and bug reports, through GitHub issues.
 - [COMFI](https://doi.org/10.5281/zenodo.17223909): the multimodal industrial
   dataset RT-COSMIK is evaluated on.
-
-To cite RT-COSMIK, see the
-[README](https://github.com/Gepetto/rt-cosmik#citing-rt-cosmik).
