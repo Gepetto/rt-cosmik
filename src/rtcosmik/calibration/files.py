@@ -73,6 +73,15 @@ def foreign_world_poses(root, camera_ids):
     return foreign
 
 
+def foreign_world_poses_message(root, foreign, outcome):
+    """How a calibration script that would write into ``root`` stops first, when
+    :func:`foreign_world_poses` names the cameras ``foreign``: ``outcome`` says
+    what writing there would do; the script says next what to copy where."""
+    return (f"this toolbox did not write the world poses of "
+            f"{', '.join(f'camera_{c}' for c in foreign)} in {root}, such as a dataset's fits "
+            f"against motion capture: {outcome}. Calibrate in a folder of your own")
+
+
 def _refuse_foreign(root, camera_ids):
     foreign = foreign_world_poses(root, camera_ids)
     if foreign:

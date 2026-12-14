@@ -30,7 +30,8 @@ import numpy as np
 from rtcosmik.config_loader import settings
 from rtcosmik.camera.cam_utils import (
     chain_relative_poses, intrinsics_path, load_cam_params, select_live_cameras)
-from rtcosmik.calibration.files import save_world_pose
+from rtcosmik.calibration.files import (
+    foreign_world_poses, foreign_world_poses_message, save_world_pose)
 from rtcosmik.calibration.world_frame import (
     HOLD, WandHold, fuse_world_anchor, ground_frame, invert_pose, robot_frame, several_markers,
     wand_corners, wand_detector, wand_pose_in_camera, wand_positions_in_camera)
@@ -249,6 +250,15 @@ def main():
     args = parser.parse_args()
 
     cameras, root = args.cameras, args.cam_params
+    # Before the capture: the world frame replaces the reference camera's pose.
+    foreign = foreign_world_poses(root, cameras[:1])
+    if foreign:
+        raise SystemExit(
+            foreign_world_poses_message(root, foreign, "the world frame would replace them")
+            + f", holding the intrinsics and the stereo pairs:\n"
+            f"  mkdir -p <folder>/extrinsics && cp -r {os.path.join(root, 'intrinsics')} <folder>/"
+            f" && cp -r {os.path.join(root, 'extrinsics', 'cam_to_cam')} <folder>/extrinsics/\n"
+            f"then give it to --cam-params")
     build_frame, positions, frame_name = FRAMES["robot" if args.robot else "ground"]
     required_images = len(positions)
 

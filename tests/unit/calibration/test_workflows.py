@@ -495,6 +495,48 @@ def test_the_world_frame_pairs_each_view_with_its_intrinsics_after_recabling(
     assert_camera_0_placed(calibrated)
 
 
+def dataset_world_pose(root, camera_id):
+    """A camera's world pose as a dataset holds it, fitted against motion capture."""
+    path = os.path.join(root, "extrinsics", "cam_to_world", f"camera_{camera_id}", "calib_1",
+                        "soder.txt")
+    os.makedirs(os.path.dirname(path))
+    with open(path, "w") as handle:
+        handle.write("R = [1 0 0; 0 1 0; 0 0 1]\nd = [0 0 1]\n")
+    return path
+
+
+def contents(root):
+    return {name: open(os.path.join(root, name), "rb").read() for name in written(root)}
+
+
+def test_a_dataset_folder_is_refused_before_the_wand_is_captured(rig, calibrated, tmp_path,
+                                                                monkeypatch):
+    # The world frame would replace a pose fitted against motion capture: said
+    # before anyone holds the wand at every position, not after.
+    dataset_world_pose(calibrated, 0)
+    fake = FakeRig({index: [] for index in RECABLED})
+    recabled(monkeypatch, calibrated, fake)
+    before = contents(calibrated)
+
+    with pytest.raises(SystemExit, match=r"(?s)did not write the world poses of camera_0.*cam_to_cam"):
+        run_script("set_world_frame", "--cameras", "0", "2", "--robot", "--cam-params", calibrated,
+                   "--images", str(tmp_path / "images"), live=True)
+    assert fake.reads == {}
+    assert contents(calibrated) == before
+
+
+def test_a_dataset_folder_is_refused_before_the_cameras_are_calibrated(rig, tmp_path):
+    # Its intrinsics, pairs and fitted world poses stay as the dataset gave them.
+    root = exact_calibration(str(tmp_path / "cam_params"))
+    for camera_id in PLACEMENTS:
+        dataset_world_pose(root, camera_id)
+    before = contents(root)
+
+    with pytest.raises(SystemExit, match=r"(?s)of camera_0, camera_2 in .*new folder"):
+        run_script("calibrate_cameras", "--cameras", "0", "2", "--cam-params", root, "--images", rig)
+    assert contents(root) == before
+
+
 def test_calibrating_again_takes_the_cameras_the_ids_name(rig, tmp_path, monkeypatch):
     """And records the device each was captured from, keeping the other entries."""
     shots = {camera_id: [cv2.imread(path) for path in sorted(

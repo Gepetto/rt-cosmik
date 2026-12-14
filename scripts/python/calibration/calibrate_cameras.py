@@ -33,7 +33,8 @@ from rtcosmik.calibration.checkerboard import (
     PAIR_VIEWS_GOAL, ShotSelector, calibrate_intrinsics, calibrate_stereo_pair,
     checkerboard_grid, count_shared_checkerboard_views, find_checkerboard)
 from rtcosmik.calibration.files import (
-    remove_stereo_poses, save_camera_manifest, save_intrinsics, save_stereo_pose)
+    foreign_world_poses, foreign_world_poses_message, remove_stereo_poses, save_camera_manifest,
+    save_intrinsics, save_stereo_pose)
 
 # A pair with fewer shared views is not solved.
 MIN_SHARED_VIEWS = 6
@@ -183,6 +184,12 @@ def main():
     args = parser.parse_args()
 
     cameras, root = args.cameras, args.cam_params
+    # Before the capture: a dataset's folder keeps the calibration it came with.
+    foreign = foreign_world_poses(root, cameras)
+    if foreign:
+        raise SystemExit(foreign_world_poses_message(
+            root, foreign, "its intrinsics and stereo pairs would be overwritten")
+            + ": give --cam-params a new folder")
     labels = parse_labels(args.labels)
 
     pairs = [] if args.no_pairs else list(zip(cameras[:-1], cameras[1:]))
