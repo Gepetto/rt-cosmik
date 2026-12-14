@@ -68,8 +68,11 @@ class OfflineVideoSource:
         for stream_idx, p in enumerate(self.paths):
             filter_graph=f"scale={w}:{h}"
  
+            # -nostdin: ffmpeg otherwise takes the terminal it inherits out of
+            # line mode, and the viewer's "press Enter" at the end never returns.
             command = [
                 'ffmpeg',
+                '-nostdin',
                 '-loglevel', 'error',
                 "-hwaccel", 'auto',
                 '-i', str(p),

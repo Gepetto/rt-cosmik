@@ -277,6 +277,25 @@ def main(args):
         pose_parts = {"yolo": [], "h2d+pre": [], "nlf": []}
         try:
 
+            # Front end, fusion, world transform, filter and IK (docs/adr/0005).
+            # The front end is the pose estimator of the settings, or landmarks
+            # an offline estimator computed.
+            front_end = (PrecomputedFrontEnd(settings, calibration, args.landmarks, camera_ids)
+                         if args.landmarks else None)
+            try:
+                pipeline = FramePipeline(
+                    settings, calibration,
+                    subject=(subject_height, subject_weight, subject_gender),
+                    front_end=front_end,
+                    logger=LOGGER,
+                )
+            except RuntimeError as exc:
+                # A setup the run cannot start with (an engine to rebuild...):
+                # the message says what to do.
+                LOGGER.error("[ERR] %s", exc)
+                sys.exit(1)
+
+            # Only once the run can start, so that a failed one leaves no files.
             # joint_angles.csv uses the reference mocap's column names so a trial's
             # estimate lines up with its ground truth without renaming anything.
             if not args.no_save:
@@ -288,18 +307,6 @@ def main(args):
                     reba_header=['Frame'] + list(REBA_COLUMNS),
                 )
                 LOGGER.info("Writing markers.csv, joint_angles.csv and reba.csv to %s", out_dir)
-
-            # Front end, fusion, world transform, filter and IK (docs/adr/0005).
-            # The front end is the pose estimator of the settings, or landmarks
-            # an offline estimator computed.
-            front_end = (PrecomputedFrontEnd(settings, calibration, args.landmarks, camera_ids)
-                         if args.landmarks else None)
-            pipeline = FramePipeline(
-                settings, calibration,
-                subject=(subject_height, subject_weight, subject_gender),
-                front_end=front_end,
-                logger=LOGGER,
-            )
             first_frame_calibration_ms = 0.0  # subtracted from frame 0
 
             # From the first frame on, Ctrl-C ends the run once the frame in
