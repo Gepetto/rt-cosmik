@@ -1,9 +1,11 @@
 """The toolbox, with the published thorax formula, gives the paper's own runs.
 
 On 60 frames of COMFI 1012 Lifting (the fixture): the reference and the 4-camera
-NLF-3D run equal the joint angles and markers the paper's runs wrote, to rounding.
-The first test builds the solvers, about a minute each, unless they exist.
+NLF-3D, NLF-2D and baseline runs equal the joint angles (and NLF-3D's markers) the
+paper's runs wrote, to rounding. The first test builds the solvers, about a minute
+each, unless they exist.
 """
+import pytest
 from pathlib import Path
 
 import numpy as np
@@ -58,3 +60,25 @@ def test_the_release_thorax_gives_other_angles(tmp_path, paper_settings, expecte
     _, (q, _) = replay_four_cameras(tmp_path, paper_settings)
     difference = np.nanmax(np.abs(q[expected["nlf_frames"]] - expected["nlf_q"]))
     assert 1e-4 < difference < 0.05, difference
+
+
+def test_the_four_camera_nlf2d_run_is_the_papers(tmp_path, paper_settings, expected, published_thorax):
+    from rtcosmik.calibration import Calibration
+    from rtcosmik_paper.landmarks import triangulated_view
+    from rtcosmik_paper.replay import replay
+    calibration = Calibration.load(FIXTURE / "cam_params" / "1012", [0, 2, 4, 6])
+    view = triangulated_view(FIXTURE / "views" / "1012" / "Lifting.npz", calibration,
+                             list(paper_settings.marker_names))
+    replay(view, FIXTURE, "1012", "Lifting", [0], tmp_path, paper_settings)
+    q, _ = by_frame(tmp_path, list(paper_settings.joint_angles_names))
+    np.testing.assert_allclose(q[expected["nlf2d_frames"]], expected["nlf2d_q"], rtol=0, atol=TOLERANCE)
+
+
+def test_the_baseline_run_is_the_papers(tmp_path, paper_settings, expected, published_thorax):
+    from rtcosmik_paper.augmenter import MODELS, Augmenter
+    from rtcosmik_paper.baseline import run_baseline
+    if not (MODELS / "v0.3_lower" / "model.onnx").exists():
+        pytest.skip(f"OpenCap's LSTM models are not in {MODELS}")
+    run_baseline(FIXTURE, "1012", "Lifting", [0, 2, 4, 6], tmp_path, paper_settings, Augmenter())
+    q, _ = by_frame(tmp_path, list(paper_settings.joint_angles_names))
+    np.testing.assert_allclose(q[expected["mmpose_frames"]], expected["mmpose_q"], rtol=0, atol=TOLERANCE)

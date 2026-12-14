@@ -14,8 +14,29 @@ from rtcosmik_paper import PAPER
 #: The six industrial tasks of the paper's evaluation (COMFI has more).
 TASKS = ("Lifting", "Polishing", "RobotPolishing", "RobotWelding", "Screwing", "SideOverhead")
 
-#: Table I's NLF-3D configurations: name -> cameras, camera 0 the reference.
-NLF_CONFIGURATIONS = {"nlf_0-2-4-6": [0, 2, 4, 6], "nlf_0-2": [0, 2], "nlf_0-4": [0, 4], "nlf_0": [0]}
+#: The runs of Table I: name -> (reconstruction, cameras), the first camera the
+#: reference. "baseline": RTMPose keypoints and OpenCap's LSTM (rtcosmik_paper.baseline);
+#: from NLF's views, "fuse3d" fuses their metric 3D landmarks (NLF-3D), "tri2d"
+#: triangulates their pixels (NLF-2D). Then the NLF-3D run on the cameras Fast SAM
+#: 3D Body was run on, which the statistics compare it with.
+CONFIGURATIONS = {
+    "mmpose_0-2-4-6": ("baseline", [0, 2, 4, 6]),
+    "nlf_0-2-4-6": ("fuse3d", [0, 2, 4, 6]), "nlf_0-2": ("fuse3d", [0, 2]),
+    "nlf_0-4": ("fuse3d", [0, 4]), "nlf_0": ("fuse3d", [0]),
+    "nlf2d_0-2-4-6": ("tri2d", [0, 2, 4, 6]), "nlf2d_0-2": ("tri2d", [0, 2]),
+    "nlf2d_0-4": ("tri2d", [0, 4]),
+    "nlf_2-4-6": ("fuse3d", [2, 4, 6]),
+}
+#: Fast SAM 3D Body's meshes of participant 3361 are of cameras 6, 0 and 2.
+FASTSAM_CAMERAS = {"3361": [6, 0, 2]}
+
+
+def configuration(name, participant):
+    """``(reconstruction, cameras)`` of a configuration for a participant."""
+    reconstruction, cameras = CONFIGURATIONS[name]
+    if name == "nlf_2-4-6":
+        cameras = FASTSAM_CAMERAS.get(str(participant), cameras)
+    return reconstruction, list(cameras)
 
 #: The six fixed folds: fold k holds every sixth participant of the sorted IDs, from k.
 FOLDS = (

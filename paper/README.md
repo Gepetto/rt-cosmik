@@ -7,15 +7,28 @@ kinematics, the camera calibration tools and the ROS 2 package. This folder adds
 only what the evaluation needs: COMFI's layout and participant folds, the
 motion-capture reference, the scoring, and the paper's configuration.
 
-## One difference from the toolbox
+## Where the numbers can differ from the published ones
 
-The published numbers were computed before one correction to the toolbox's human
-model: the placement of the thoracic joint, which used to be right only when the
-world's up direction is a positive axis. On COMFI (z up) the joint moves by about
-3 mm and the whole-body error of Table I by a few hundredths of a degree. The scripts
-here use the formula of the published numbers by default
-(`rtcosmik_paper/thorax.py`), so that they give those numbers; `--release-thorax`
-runs the toolbox's own.
+The published numbers were computed with an earlier version of this toolbox. Two of
+its changes since then move them:
+
+- **The thoracic joint's placement**, corrected since for worlds whose up direction
+  is not a positive axis. On COMFI (z up) the joint moves by about 3 mm and the
+  whole-body error of Table I by a few hundredths of a degree. The scripts here use
+  the formula of the published numbers by default (`rtcosmik_paper/thorax.py`), so
+  that they give those numbers; `--release-thorax` runs the toolbox's own.
+- **The inverse kinematics' problem**, now built for all 43 landmarks with the
+  untracked ones weighted out (so that one compiled solver serves any set of
+  tracked landmarks), where the published runs built it for the tracked ones only.
+  Both give the same angles to 1e-12 rad wherever the solver converges, which is
+  every run but some of NLF-2D with two cameras: there the triangulation is
+  ill-conditioned on some trials, the solver's QP fails, and the two problems part
+  ways. This is kept as the toolbox has it. NLF-2D with two cameras differs on 4
+  (2S) and 15 (2F) of the 108 trials; in Table I, the 2F row's whole-body error is
+  22.02 (8.45) instead of 22.11 (8.35), three cells of the 2S row change in the
+  last digit, and no statistic of the paper changes.
+
+Every other number of Table I and of its statistics comes out as published.
 
 ## Setup
 
@@ -30,16 +43,34 @@ Every command below runs from the repository's root, on the CPU.
 | Result | Command | Time |
 |---|---|---|
 | The reference: motion capture through the toolbox's model and IK | `python3 paper/scripts/reference.py --dataset COMFI` | 4 min on 8 cores |
-| Table I, NLF-3D rows (4, 2F, 2S, 1 camera) | `python3 paper/scripts/table1_nlf.py --dataset COMFI --views VIEWS --compare` | 25 min on 8 cores |
+| Table I's runs, scored per trial | `python3 paper/scripts/table1.py --dataset COMFI --views VIEWS --compare` | 55 min on 8 cores |
+| Table I, the error per joint and per task, the statistics of the main text | `python3 paper/scripts/tables.py` | seconds |
 
-`table1_nlf.py` replays the NLF landmarks of every trial (`VIEWS/<participant>/<task>.npz`)
-through the toolbox's offline pipeline, in each camera configuration, scores each
-run against the reference, and with `--compare` sets the per-trial scores beside
-the published ones (`results/table1/`). Outputs go to `output/paper/`: the runs in
-the toolbox's own format (`docs/outputs.md`), and one row of scores per trial in
-`results/<configuration>.csv`.
+`tables.py --results paper/results/table1` gives the same tables and statistics from
+the published per-trial scores, without running anything.
 
-The landmarks were estimated once per trial and camera by NLF, with the landmark map
+`table1.py` runs, on each of the 108 trials, and scores against the reference:
+
+- **NLF-3D** (4, 2S, 2F and 1 camera): the NLF landmarks of each view
+  (`VIEWS/<participant>/<task>.npz`), replayed through the toolbox's offline
+  pipeline: fusion of the views' metric 3D landmarks, filter, inverse kinematics;
+- **NLF-2D** (4, 2S, 2F): the same views' pixels, triangulated by the toolbox's
+  weighted DLT, then the same pipeline;
+- **RTMPose + LSTM** (4 cameras), the baseline: COMFI's RTMPose keypoints,
+  triangulated, filtered, completed by OpenCap's LSTM marker augmenter on the last
+  30 frames, then the toolbox's inverse kinematics (`rtcosmik_paper/baseline.py`).
+  OpenCap's models (Apache-2.0), converted to ONNX, are in
+  `rtcosmik_paper/models/augmenter` (`NOTICE.md`);
+- NLF-3D on the cameras Fast SAM 3D Body was run on, which the statistics compare
+  with Fast SAM. Fast SAM's own runs are given as their published scores only
+  (`results/table1/fastsam_*.csv`).
+
+With `--compare` the per-trial scores are set beside the published ones
+(`results/table1/`). Outputs go to `output/paper/`: the runs in the toolbox's own
+format (`docs/outputs.md`); per run, one row of scores per trial in
+`results/<run>.csv` and one per scored degree of freedom in `results/<run>_per_dof.csv`.
+
+The NLF landmarks were estimated once per trial and camera, with the landmark map
 of the participant's fold, fitted on the other folds' participants. Estimating them
 from COMFI's videos needs a GPU.
 
@@ -68,6 +99,7 @@ lines up the knee flexion. Shoulder angles are compared in their nearest branch.
 
     PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest paper/tests
 
-On 60 frames of one trial (`tests/fixtures/`, cut from COMFI), the reference and a
-four-camera run equal the joint angles and landmarks of the paper's own runs to
-1e-9 rad. The first run compiles the solvers, about a minute each.
+On 60 frames of one trial (`tests/fixtures/`, cut from COMFI), the reference and the
+four-camera NLF-3D, NLF-2D and baseline runs equal the joint angles of the paper's
+own runs to 1e-9 rad; from the published scores, the tables and statistics give the
+paper's values. The first run compiles the solvers, about a minute each.

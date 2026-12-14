@@ -13,14 +13,18 @@ from collections import Counter, OrderedDict
 from pathlib import Path
 
 from rtcosmik_paper import comfi
+from rtcosmik_paper.landmarks import in_world
 from rtcosmik_paper.runs import write_run_info
 
 
-def replay(landmark_dir, dataset, participant, task, cameras, out_dir, settings, thorax="published"):
+def replay(landmarks, dataset, participant, task, cameras, out_dir, settings, thorax="published"):
     """Run one configuration of a trial; returns the frames' statuses, counted.
 
-    ``cameras``: the configuration's camera ids, the first one the reference
-    (camera 0 in the paper). ``thorax`` is recorded; select it with
+    ``landmarks``: a folder of precomputed landmark files (``camera_<id>.npz``),
+    or a front end replaying them from memory
+    (:class:`rtcosmik_paper.landmarks.ArrayFrontEnd`). ``cameras``: the
+    configuration's camera ids, the first one the reference (camera 0 in the
+    paper). ``thorax`` is recorded; select it with
     :func:`rtcosmik_paper.thorax.select` before calling.
     """
     from rtcosmik.calibration import Calibration
@@ -33,7 +37,10 @@ def replay(landmark_dir, dataset, participant, task, cameras, out_dir, settings,
     order = [int(c) for c in calibration.cameras]
     if order[0] != cameras[0]:
         raise ValueError(f"camera {cameras[0]} must stay the reference, the calibration orders {order}")
-    front_end = PrecomputedFrontEnd(settings, calibration, landmark_dir, order)
+    front_end = (PrecomputedFrontEnd(settings, calibration, landmarks, order)
+                 if isinstance(landmarks, (str, Path)) else landmarks)
+    if getattr(front_end, "in_world", False):
+        calibration = in_world(calibration)
     pipeline = FramePipeline(settings, calibration, subject=comfi.subject(dataset, participant),
                              front_end=front_end, logger=logging.getLogger("replay"))
     saver = CSVSaver(str(out_dir), markers_header=["Frame"] + list(settings.marker_names),

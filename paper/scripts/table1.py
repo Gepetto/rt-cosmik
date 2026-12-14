@@ -1,19 +1,20 @@
 #!/usr/bin/env python3
-"""Table I's NLF-3D rows: replay the recorded NLF views of COMFI's trials in each camera configuration, and score them.
+"""Table I's runs: the RTMPose + LSTM baseline, NLF-2D and NLF-3D, on COMFI's 108 trials, scored.
 
-Needs the reference (``scripts/reference.py``) and the recorded views, one
-``<participant>/<task>.npz`` per trial. CPU only: about 25 minutes for the 108 trials
-and 4 configurations on 8 cores.
+Needs the reference (``scripts/reference.py``). The NLF runs replay the recorded NLF
+views, one ``<participant>/<task>.npz`` per trial (``--views``); the baseline reads
+COMFI's RTMPose keypoints and runs OpenCap's LSTM augmenter (``--augmenter``, default
+``rtcosmik_paper/models/augmenter``). CPU only: about 55 minutes on 8 cores.
 
-    python3 paper/scripts/table1_nlf.py --dataset /path/to/COMFI --views /path/to/views \\
-        [--configurations nlf_0-2-4-6 nlf_0] [--participants 1012 ...] [--tasks Lifting ...]
+    python3 paper/scripts/table1.py --dataset /path/to/COMFI --views /path/to/views [--arms nlf_0-2-4-6 ...]
 
-Writes the runs to ``<out>/runs/<participant>/<task>/<configuration>/`` (the toolbox's
-output files) and one score row per trial to ``<out>/results/<configuration>.csv``
-(default ``<out>`` = output/paper; reference read from ``<out>/reference``). Trials
-already scored there are skipped. ``--compare FOLDER`` then sets the scores beside
-the published ones (``paper/results/table1``). ``--release-thorax`` places the
-thoracic joint as the toolbox now does, instead of as the published numbers did.
+Writes the runs to ``<out>/runs/<participant>/<task>/<arm>/`` (the toolbox's output
+files), and per arm one row of scores per trial to ``<out>/results/<arm>.csv`` and
+one per scored degree of freedom to ``<out>/results/<arm>_per_dof.csv`` (default
+``<out>`` = output/paper; reference read from ``<out>/reference``). Trials already
+scored there are skipped. ``--compare [FOLDER]`` then sets the scores beside the
+published ones (``paper/results/table1``). ``--release-thorax`` places the thoracic
+joint as the toolbox now does, instead of as the published numbers did.
 """
 import argparse
 import csv
@@ -34,9 +35,18 @@ def scored(path):
         return {(r["participant"], r["task"]) for r in csv.DictReader(handle) if r["status"] == "ok"}
 
 
-def compare(results, published, configurations):
-    """Print, per configuration, the largest per-trial difference from the published scores."""
-    for name in configurations:
+def append(path, fields, rows):
+    fresh = not path.exists()
+    with open(path, "a", newline="") as handle:
+        writer = csv.DictWriter(handle, fieldnames=fields)
+        if fresh:
+            writer.writeheader()
+        writer.writerows(rows)
+
+
+def compare(results, published, arms):
+    """Print, per arm, how many trials differ from the published scores, and by how much at most."""
+    for name in arms:
         new_path, old_path = results / f"{name}.csv", published / f"{name}.csv"
         if not (new_path.exists() and old_path.exists()):
             continue
@@ -57,10 +67,11 @@ def compare(results, published, configurations):
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--dataset", type=Path, required=True, help="COMFI's root folder")
-    ap.add_argument("--views", type=Path, required=True, help="the recorded NLF views")
+    ap.add_argument("--views", type=Path, default=None, help="the recorded NLF views (for the NLF runs)")
+    ap.add_argument("--augmenter", type=Path, default=None, help="OpenCap's LSTM models (for the baseline)")
     ap.add_argument("--out", type=Path, default=REPO / "output" / "paper")
     ap.add_argument("--reference", type=Path, default=None, help="default <out>/reference")
-    ap.add_argument("--configurations", nargs="*", default=None)
+    ap.add_argument("--arms", nargs="*", default=None, help="default: every run of Table I")
     ap.add_argument("--participants", nargs="*")
     ap.add_argument("--tasks", nargs="*")
     ap.add_argument("--workers", type=int, default=8)
@@ -71,33 +82,37 @@ def main():
     args = ap.parse_args()
     use_settings(COMFI)
     from rtcosmik_paper import comfi
-    from rtcosmik_paper.nlf import FIELDS, run_trial
+    from rtcosmik_paper.arms import FIELDS, run_trial
+    from rtcosmik_paper.scoring import DOF_FIELDS
 
-    configurations = args.configurations or list(comfi.NLF_CONFIGURATIONS)
+    arms = args.arms or list(comfi.CONFIGURATIONS)
+    if args.views is None and any(comfi.CONFIGURATIONS[name][0] != "baseline" for name in arms):
+        ap.error("the NLF runs need --views")
     results = args.out / "results"
     results.mkdir(parents=True, exist_ok=True)
     reference = args.reference or args.out / "reference"
     trials = [(p, t) for p, t in comfi.trials(args.dataset, args.participants, args.tasks)
-              if any((p, t) not in scored(results / f"{name}.csv") for name in configurations)]
-    jobs = [(str(args.dataset), str(args.views), str(reference), str(args.out), p, t, configurations,
-             not args.release_thorax, args.keep_landmarks) for p, t in trials]
-    print(f"{len(jobs)} trials x {len(configurations)} configurations", flush=True)
+              if any((p, t) not in scored(results / f"{name}.csv") for name in arms)]
+    jobs = [(str(args.dataset), args.views and str(args.views), str(reference), str(args.out), p, t,
+             [name for name in arms if (p, t) not in scored(results / f"{name}.csv")],
+             not args.release_thorax, args.keep_landmarks, args.augmenter and str(args.augmenter))
+            for p, t in trials]
+    print(f"{len(jobs)} trials, {len(arms)} arms", flush=True)
     failed = 0
     for rows in run_all(run_trial, jobs, args.workers):
         for row in rows:
-            path = results / f"{row['configuration']}.csv"
-            fresh = not path.exists()
-            with open(path, "a", newline="") as handle:
-                writer = csv.DictWriter(handle, fieldnames=FIELDS)
-                if fresh:
-                    writer.writeheader()
-                writer.writerow(row)
+            name, p, t = row["configuration"], row["participant"], row["task"]
+            if row["status"] == "ok":
+                with open(args.out / "runs" / p / t / name / "per_dof.csv") as handle:
+                    dofs = [{"participant": p, "task": t, **d} for d in csv.DictReader(handle)]
+                append(results / f"{name}_per_dof.csv", ["participant", "task"] + DOF_FIELDS, dofs)
+            append(results / f"{name}.csv", FIELDS, [row])
             failed += row["status"] != "ok"
-            print(f"  {row['participant']} {row['task']} {row['configuration']}: "
+            print(f"  {p} {t} {name}: "
                   + (f"{row['causal_rmse_mean']} deg" if row["status"] == "ok" else row["status"]), flush=True)
     print(f"done, {failed} failed: {results}")
     if args.compare:
-        compare(results, args.compare, configurations)
+        compare(results, args.compare, arms)
     return 1 if failed else 0
 
 

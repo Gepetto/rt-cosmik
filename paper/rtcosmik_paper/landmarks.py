@@ -97,3 +97,89 @@ def write_trial_landmarks(views_path, out_dir, marker_names, stand_in_scale=1.0)
         write_landmarks(Path(out_dir), camera, P, valid, marker_names, estimator,
                         pixels=K, uncertainties=S)
     return cameras, estimator
+
+
+
+def triangulated_view(views_path, calibration, marker_names, stand_in_scale=1.0):
+    """A trial's NLF 2D landmarks, triangulated into the world frame, as one view replayed from memory.
+
+    The NLF-2D rows of Table I: in each frame, the pixels of the configuration's
+    cameras (``calibration.cameras``) are triangulated by the toolbox's weighted
+    DLT (``rtcosmik.fusion.triangulate_points``, each camera weighted by NLF's
+    uncertainty). A frame is triangulated only when every camera of the
+    configuration saw the person. The points go to the world frame as the
+    published runs put them there (:func:`to_world`), and the toolbox's pipeline
+    takes them as a view already in the world frame (:func:`in_world`): its
+    fusion and world transform leave them as they are, then its filter and IK
+    run. The last bit matters: with two cameras the triangulation is
+    ill-conditioned on some trials, and the IK there amplifies any difference.
+
+    Returns:
+        ArrayFrontEnd: the view, in double precision.
+    """
+    from dataclasses import replace
+    from rtcosmik.fusion import triangulate_points
+
+    tracked = kept(marker_names, PARITY_DROPPED)
+    cameras = [int(c) for c in calibration.cameras]
+    with np.load(views_path) as views:
+        recorded = [int(c) for c in views["cameras"]]
+        rows = [recorded.index(c) for c in cameras]
+        pixels, sigma = views["keypoints"][:, rows], views["uncertainties"][:, rows]
+        landmark_map = json.loads(str(views["landmark_map"]))
+    in_reference = replace(calibration, world_R=np.eye(3), world_T=np.zeros(3))
+    frames = len(pixels)
+    points = np.full((frames, len(tracked), 3), np.nan)
+    valid = np.zeros(frames, bool)
+    for f in range(frames):
+        if not np.isfinite(pixels[f]).all():
+            continue
+        frame_sigma = sigma[f].astype(np.float64)
+        fused = triangulate_points(list(pixels[f]), in_reference, calibration.distortions, len(tracked),
+                                   uncertainties=None if np.isnan(frame_sigma).all() else frame_sigma)
+        points[f], valid[f] = to_world(fused.points, calibration), not fused.missing.any()
+    completed = with_stand_ins({name: points[:, i] for i, name in enumerate(tracked)}, stand_in_scale)
+    estimator = (f"NLF 2D landmarks, recorded views, landmark map of fold {landmark_map['fold']}, "
+                 f"triangulated from cameras {'-'.join(map(str, cameras))}")
+    return ArrayFrontEnd(np.stack([completed[name] for name in marker_names], axis=1), valid, estimator,
+                         in_world=True)
+
+
+def to_world(points, calibration):
+    """Reference-camera points ``(J, 3)`` in the world frame, with the published runs' arithmetic."""
+    return points @ np.asarray(calibration.world_R).T + np.asarray(calibration.world_T)
+
+
+def in_world(calibration):
+    """The calibration of a single view whose points are already in the world frame.
+
+    The view's camera is put at the world's origin, exactly, so that fusion and the
+    world transform leave its points as they are.
+    """
+    from dataclasses import replace
+    return replace(calibration, projections=np.hstack([np.eye(3), np.zeros((3, 1))])[None],
+                   world_R=np.eye(3), world_T=np.zeros(3),
+                   intrinsics=calibration.intrinsics[:1] if calibration.intrinsics else None,
+                   distortions=calibration.distortions[:1] if calibration.distortions else None,
+                   cameras=tuple(calibration.cameras[:1]) if calibration.cameras else None)
+
+
+class ArrayFrontEnd:
+    """A front end replaying one camera's landmarks from memory: ``(F, J, 3)`` points, ``(F,)`` valid.
+
+    Like the toolbox's precomputed front end, for a single view held in memory, in
+    double precision. With ``in_world``, the points are already in the world frame.
+    """
+
+    def __init__(self, points, valid, estimator, in_world=False):
+        self.points, self.valid, self.estimator = points, valid, estimator
+        self.in_world = in_world        # the points are in the world frame: see in_world()
+        self.frames = len(points)
+        self._frame = 0
+
+    def __call__(self, frames):
+        from rtcosmik.front_end import Views
+        f, self._frame = self._frame, self._frame + 1
+        if not self.valid[f]:
+            return Views([None], [None], None, []), {}
+        return Views([None], [self.points[f]], None, [0]), {}

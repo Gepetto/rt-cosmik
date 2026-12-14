@@ -1,0 +1,2 @@
+# OpenCap models are part of this folder: keep them under version control.
+!*.onnx
