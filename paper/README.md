@@ -156,6 +156,17 @@ against the published scores:
 The 108 trials' estimates (700 MB for each estimator) are too large for this
 repository.
 
+## What is not regenerated here
+
+- **The timings** (Section IV-H, Table S4, Section S-V): they were measured on the
+  machines the paper names, and depend on them. The toolbox reports its own timings
+  in a live replay (`docs/live.md`, "Reading the timings").
+- **Fast SAM 3D Body's runs**: given as their published scores (`results/table1/fastsam_*`);
+  they were computed from Fast SAM's own export of COMFI, outside this toolbox.
+- **The fusion rules the toolbox no longer has** (weighted by reprojection error, the
+  weighted median): given as their published scores.
+- **The figures other than Fig. 5**: illustrations, as published.
+
 ## The paper's configuration
 
 `rtcosmik_paper/settings/comfi.py`, a toolbox settings file:

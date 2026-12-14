@@ -14,7 +14,7 @@
 > Real-Time low-Cost and Open-Source toolbox for Markerless Inverse Kinematics*,
 > submitted to IEEE Transactions on Industrial Informatics. The whole repository is
 > the toolbox; [`paper/`](paper/README.md) reproduces the paper's results: which
-> command gives which table, figure and number, from the public COMFI and OpenCap
+> command gives which table and number, from the public COMFI and OpenCap
 > datasets, and how long each takes. Every table and statistic of the paper comes
 > back from the published per-trial scores in seconds, without a GPU:
 >
