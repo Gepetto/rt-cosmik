@@ -2,17 +2,44 @@
 
 Running RT-COSMIK on cameras: which cameras it opens, how it records, how to
 test the live path without a rig, and how to read its timings. Calibrate the
-cameras first (see the [README](own-cameras.md) and
-[data-format.md](data-format.md)).
+cameras first (see [Your own cameras](own-cameras.md) and
+[Data format and camera conventions](data-format.md)).
 
 ```bash
 python3 scripts/python/core/run_pipeline.py --online --cameras 0 2 4 6
 ```
 
+The session prints the URL of its viewer, <http://127.0.0.1:8080>. Stand still
+and in full view for a second when it starts: the model is fitted to you on the
+first frame. This is what you should then see:
+
+<video controls preload="metadata" width="100%" src="assets/live.mp4"></video>
+
+([Download the video](assets/live.mp4) if it does not play here. It shows a
+session recorded with two cameras, replayed through the live path.)
+
+The body follows the person in real time: about 0.1 s from the capture to the
+page, measured on the computer that runs the pipeline. The panel shows the
+frame's [status](outputs.md#frame-status), the REBA score, and each camera's
+image ten times a second, with the landmarks (red) drawn on it: they should
+stay on the person in **every** image. If they are off in one image only, that
+camera's calibration is wrong or it has moved. While nobody is tracked, the
+status is `lost` and the body is not drawn. Drag with the mouse to turn the 3D
+view, and scroll to zoom.
+
+The page always shows the present: over a slow link it skips updates instead of
+falling behind. It is served on this computer only: from another one, forward
+its port over SSH (`ssh -L 8080:127.0.0.1:8080 <this computer>`).
+
 Cameras are opened through **ffmpeg**, not OpenCV: `cv2.VideoCapture` ignores
 `CAP_PROP_BUFFERSIZE` on the V4L2 backend, so frames queue in the driver and
 arrive late, and it cannot record without a decode/re-encode cycle. ffmpeg needs
 to be on `PATH`.
+
+Each camera's stream is read as fast as it comes, and only its newest frame is
+kept, so no frame waits in a queue. Measured on two webcams at 40 fps: 31–45 ms
+from capture to the pipeline, and the frames processed together were captured
+12–15 ms apart.
 
 Camera calibration comes from `settings.cam_calib_path`, or `--cam-params`.
 
@@ -23,17 +50,17 @@ the `camera_<id>` of the calibration files. RT-COSMIK lists the attached
 devices, works out which calibrated camera each one is, and opens only the ones
 requested, in the requested order:
 
-- With a `cameras.yaml` in the calibration (cams_calibration writes one), each
+- With a `cameras.yaml` in the calibration (`calibrate_cameras.py` writes one), each
   device is recognised by its USB port, so a camera keeps its calibration when
   the rig is recabled or the computer rebooted.
 - Without it, the id is the `/dev/video<id>` number.
 - Anything else plugged in, such as a laptop's built-in webcam, stays closed.
-- A requested camera that is not attached stops the run, with the list of what
-  is attached.
+- A requested camera that is not attached, or that another program is using,
+  stops the run: the message says which of the two, and lists what is attached.
 
 The first camera is the reference frame. If it has no world pose and another
 requested camera has one, that camera becomes the reference, so positions stay
-in room coordinates (see [data-format.md](data-format.md#providing-extrinsics)).
+in room coordinates (see [Data format and camera conventions](data-format.md#providing-extrinsics)).
 
 Moving a camera to a new place in the room cannot be detected: recalibrate.
 
@@ -43,18 +70,119 @@ Set in `settings.py`:
 
 | | |
 |---|---|
-| `SAVE_CSV` | markers and joint angles, with a frame counter per camera |
-| `SAVE_VID` | one `camera_<id>.mkv` per camera |
+| `SAVE_CSV` | markers, joint angles and the posture REBA, with a frame counter per camera, each frame's [status](outputs.md#frame-status) and each camera's capture time |
+| `SAVE_VID` | one `camera_<id>.mkv` per camera, and `camera_<id>_times.txt`, when each of its images was captured |
 | `record_on_start` | begin recording immediately, for headless or scripted runs |
 | `SAVE_DIR` | where they go (`output/<no_trial>`) |
 
 Video is a **stream copy of the camera's own MJPEG**: no decode, no re-encode,
 so recording is nearly free and the file is what the sensor produced.
 
-Recording starts with the run by default. With `record_on_start = False`,
-press **`s`** to start and **`q`** to stop. The
+The CSV files are written from the start by default. With
+`record_on_start = False`, press **`s`** to start them and **`q`** to stop; the
+videos cover the whole session either way. The
 listener reads the terminal, so it works over SSH — unlike a keyboard hook,
 which needs an X display and fails on a headless or remote session.
+
+## When a camera stops
+
+Each turn of the pipeline waits for a new frame from every camera. A camera that
+has sent none for 0.5 s while the others sent theirs is **offline**: it was
+unplugged, it froze, or its recording ended. The pipeline goes on without it,
+the frames are [`degraded`](outputs.md#frame-status) and its `view_<i>` column
+reads `offline`. It rejoins as soon as it sends frames again. The log says when
+a camera stops or its source ends, and when it comes back.
+
+The cameras grab their frames together, at a shared barrier, so a frozen camera
+holds the others for those 0.5 s, once. The pipeline gets no frame meanwhile;
+the next one is processed as after any slow turn, and the capture times
+(`time_<i>`) show the pause. A camera that comes back hands over new frames
+only, not those its device queued meanwhile.
+
+An **unplugged** camera is reopened once it is plugged back into the **same USB
+port**, under whatever `/dev/video` number it comes back as; the log says
+`back as /dev/videoN; reopening it`, then `delivers again`, about 1.5 s after
+it was plugged back in (measured on a webcam). A camera plugged into another
+port stays offline until the run is restarted: identical webcams cannot be told
+apart otherwise, and the wrong one would be paired with the calibration.
+Conversely, another camera plugged into that port is taken for it. A camera
+moved while it was unplugged needs recalibrating.
+
+Each reopening records to a new file: `camera_<id>.mkv`, then
+`camera_<id>.2.mkv`, `camera_<id>.3.mkv`, ...; the capture times in the CSV
+tell which rows each file holds. In Docker, `/dev` must be mounted, as
+`docker/run.sh` does: a container whose `/dev` is a copy made at its start
+has no node for a camera that comes back under a new number, and the log says
+so.
+
+With fewer cameras, the joint angles change little but the position of the body
+does, unless two of the remaining cameras face each other (see
+[Accuracy](accuracy.md#deployment-guidelines)).
+
+## When the person changes
+
+The model is scaled to the person it was calibrated on, at the start of the
+session. Someone else is tracked with the wrong segment lengths: on walking
+trials of three COMFI subjects scored against motion capture, a model calibrated
+on someone of another build cost 9–15° of joint-angle error (median over a
+trial), against 3–6° with their own calibration.
+
+Press **`c`** while the new person stands still and in full view of the
+cameras: the model is calibrated again on the next frame they are tracked in.
+That frame's [status](outputs.md#frame-status) is `calibrating`, as the first
+one's was, and the viewer redraws the new body. The run stops for the 1.3–1.6 s
+the calibration takes. The subject's height, weight and gender stay the
+configured ones: calibrating with someone else's changed the joint angles by
+0.05° at most.
+
+The log warns when the person may have changed, and nothing changes until `c`
+is pressed:
+
+- when someone is tracked after **nobody was for 3 s** or more;
+- when the **body proportions** of the last 5 s — the lengths of the shanks,
+  forearms, feet, pelvis and trunk — are more than **6 %** off those of the
+  first 2 s after calibration, and again every 30 s while they stay off. Only
+  images where a camera sees the feet count: with the legs hidden behind a
+  table, the same person is estimated up to 10 % smaller. While the feet stay
+  hidden, the proportions are not compared at all.
+
+The proportions only tell apart people of a different build: on COMFI, half of
+the pairs whose heights differ by 10 cm or more. Someone of a similar build who
+steps in where the previous person stood, without a gap, goes unnoticed: press
+`c` anyway. Without a terminal, as in Docker without `-it`, there are no keys
+and the warning can only be read.
+
+## Stopping a session
+
+**Ctrl-C** stops a session; so does SIGTERM (`docker stop`, `timeout`). Every
+process then ends by itself, usually within a second or two: the cameras
+release their devices and finish their videos, and the pipeline writes the
+rest of its CSV. A pipeline still loading its models ends at once. A process
+still running 10 s later is killed, and the log names it; a second Ctrl-C
+meanwhile only prints that the session is already stopping. The viewer closes
+with the session.
+
+A session also stops when one of its processes ends: a camera that could not
+start (below), or the pipeline failing. The log names the process and its exit
+code. If the script itself is killed, its processes notice and stop.
+
+The script exits with status 1 when a process failed or had to be killed, and
+0 otherwise, so a launcher can tell a failed session from a stopped one.
+
+## When a camera cannot start
+
+A camera that sends no first frame within 5 s, or whose ffmpeg ends before
+sending one, stops the session: the device is busy, the format is not
+supported, the USB bus has not enough bandwidth for every camera, or the
+recording cannot be read. The log names the camera and gives ffmpeg's reason,
+for example `camera 0: /dev/video0 could not start: /dev/video0: Device or
+resource busy`. Going on without it would calibrate on fewer cameras than
+asked for; to run without it, leave it out of `--cameras`. The webcams tested
+send their first frame about 0.6 s after starting.
+
+A camera that stops later, once the session runs, does not stop it (see
+[When a camera stops](#when-a-camera-stops)); the log gives ffmpeg's reason
+there too.
 
 ## Testing it without a rig
 
@@ -77,21 +205,23 @@ and the model gets scaled from whatever pose it lands on.
 
 It exercises the software path, not the capture hardware: every file source is
 always ready, so the barrier never actually waits and real inter-camera skew
-stays invisible.
+stays invisible. A file is also read one frame after the other, not newest
+first as a device is: a replay that falls behind resumes where it stopped.
 
 ## Reading the timings
 
 The pipeline prints a line every couple of seconds while it runs:
 
 ```
-[TIME]  37.2 turns/s | loop  26.9 ms (pose 18.9, ik  5.1) | kept  93% of camera frames
+[TIME]  37.2 turns/s | loop  26.9 ms (pose 18.9, ik  5.1) | kept  93% of camera frames | 75 turns in 2.0s
 ```
 
 and a per-stage summary on exit. `wait` is time blocked waiting for every camera
 to publish a new frame, so a late camera shows up there rather than in `pose`.
 
-`kept %` is how many camera frames were processed. To see *where* frames were
-lost — a warm-up cost, or a recurring stall:
+`kept %` is how many camera frames were processed; [Throughput](throughput.md)
+gives it for each front-end configuration. To see *where* frames were lost — a
+warm-up cost, or a recurring stall:
 
 ```bash
 python3 scripts/python/eval/frame_drops.py output/<run>/markers.csv
@@ -99,6 +229,25 @@ python3 scripts/python/eval/frame_drops.py output/<run>/markers.csv
 
 ## Related entry points
 
-`run_nlf_inference.py` (pose estimation only) and `run_triangulation.py`
-(through triangulation) accept the same trial arguments, which is handy for
-isolating a stage.
+Three scripts stop at an earlier stage, to isolate it or to check a rig and its
+calibration. Each serves its viewer at the URL it prints; live, a camera that
+stops is left out once it is offline, as in a session. `run_cameras.py` shows
+the attached cameras' images alone, before any calibration (see
+[Your own cameras](own-cameras.md#1-place-the-cameras)). The other two accept
+the same trial arguments as `run_pipeline.py`.
+
+`run_pose_estimation.py` runs the pose estimator of `settings.py` only: each
+view's landmarks and box, drawn over its image.
+
+<video controls preload="metadata" width="100%" src="assets/viewer/pose_estimation.mp4"></video>
+
+([Download the video](assets/viewer/pose_estimation.mp4) if it does not play here.)
+
+`run_triangulation.py` goes through fusion: the points in 3D, the person's right
+side in green and left side in red, with the cameras and the points projected
+into their images. Points that miss the person in an image mean a calibration
+to redo.
+
+<video controls preload="metadata" width="100%" src="assets/viewer/triangulation.mp4"></video>
+
+([Download the video](assets/viewer/triangulation.mp4) if it does not play here.)

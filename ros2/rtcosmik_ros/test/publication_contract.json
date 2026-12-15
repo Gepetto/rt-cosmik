@@ -1,0 +1,861 @@
+{
+ "launch_arguments": {
+  "replay_dir": "",
+  "use_rviz": "true",
+  "cam_calib_path": "",
+  "robot_description_topic": "/rtcosmik/robot_description"
+ },
+ "topics": {
+  "/rtcosmik/collision_markers": {
+   "type": "visualization_msgs/msg/MarkerArray",
+   "publishers": [
+    {
+     "node": "/rtcosmik_bridge",
+     "reliability": "RELIABLE",
+     "durability": "VOLATILE"
+    }
+   ]
+  },
+  "/rtcosmik/collision_pose/head": {
+   "type": "geometry_msgs/msg/Pose",
+   "publishers": [
+    {
+     "node": "/rtcosmik_bridge",
+     "reliability": "RELIABLE",
+     "durability": "VOLATILE"
+    }
+   ]
+  },
+  "/rtcosmik/collision_pose/left_foot": {
+   "type": "geometry_msgs/msg/Pose",
+   "publishers": [
+    {
+     "node": "/rtcosmik_bridge",
+     "reliability": "RELIABLE",
+     "durability": "VOLATILE"
+    }
+   ]
+  },
+  "/rtcosmik/collision_pose/left_hand": {
+   "type": "geometry_msgs/msg/Pose",
+   "publishers": [
+    {
+     "node": "/rtcosmik_bridge",
+     "reliability": "RELIABLE",
+     "durability": "VOLATILE"
+    }
+   ]
+  },
+  "/rtcosmik/collision_pose/left_lowerarm": {
+   "type": "geometry_msgs/msg/Pose",
+   "publishers": [
+    {
+     "node": "/rtcosmik_bridge",
+     "reliability": "RELIABLE",
+     "durability": "VOLATILE"
+    }
+   ]
+  },
+  "/rtcosmik/collision_pose/left_lowerleg": {
+   "type": "geometry_msgs/msg/Pose",
+   "publishers": [
+    {
+     "node": "/rtcosmik_bridge",
+     "reliability": "RELIABLE",
+     "durability": "VOLATILE"
+    }
+   ]
+  },
+  "/rtcosmik/collision_pose/left_shoulder": {
+   "type": "geometry_msgs/msg/Pose",
+   "publishers": [
+    {
+     "node": "/rtcosmik_bridge",
+     "reliability": "RELIABLE",
+     "durability": "VOLATILE"
+    }
+   ]
+  },
+  "/rtcosmik/collision_pose/left_upperarm": {
+   "type": "geometry_msgs/msg/Pose",
+   "publishers": [
+    {
+     "node": "/rtcosmik_bridge",
+     "reliability": "RELIABLE",
+     "durability": "VOLATILE"
+    }
+   ]
+  },
+  "/rtcosmik/collision_pose/left_upperleg": {
+   "type": "geometry_msgs/msg/Pose",
+   "publishers": [
+    {
+     "node": "/rtcosmik_bridge",
+     "reliability": "RELIABLE",
+     "durability": "VOLATILE"
+    }
+   ]
+  },
+  "/rtcosmik/collision_pose/middle_abdomen_left": {
+   "type": "geometry_msgs/msg/Pose",
+   "publishers": [
+    {
+     "node": "/rtcosmik_bridge",
+     "reliability": "RELIABLE",
+     "durability": "VOLATILE"
+    }
+   ]
+  },
+  "/rtcosmik/collision_pose/middle_abdomen_right": {
+   "type": "geometry_msgs/msg/Pose",
+   "publishers": [
+    {
+     "node": "/rtcosmik_bridge",
+     "reliability": "RELIABLE",
+     "durability": "VOLATILE"
+    }
+   ]
+  },
+  "/rtcosmik/collision_pose/middle_pelvis": {
+   "type": "geometry_msgs/msg/Pose",
+   "publishers": [
+    {
+     "node": "/rtcosmik_bridge",
+     "reliability": "RELIABLE",
+     "durability": "VOLATILE"
+    }
+   ]
+  },
+  "/rtcosmik/collision_pose/middle_thorax_left": {
+   "type": "geometry_msgs/msg/Pose",
+   "publishers": [
+    {
+     "node": "/rtcosmik_bridge",
+     "reliability": "RELIABLE",
+     "durability": "VOLATILE"
+    }
+   ]
+  },
+  "/rtcosmik/collision_pose/middle_thorax_right": {
+   "type": "geometry_msgs/msg/Pose",
+   "publishers": [
+    {
+     "node": "/rtcosmik_bridge",
+     "reliability": "RELIABLE",
+     "durability": "VOLATILE"
+    }
+   ]
+  },
+  "/rtcosmik/collision_pose/right_foot": {
+   "type": "geometry_msgs/msg/Pose",
+   "publishers": [
+    {
+     "node": "/rtcosmik_bridge",
+     "reliability": "RELIABLE",
+     "durability": "VOLATILE"
+    }
+   ]
+  },
+  "/rtcosmik/collision_pose/right_hand": {
+   "type": "geometry_msgs/msg/Pose",
+   "publishers": [
+    {
+     "node": "/rtcosmik_bridge",
+     "reliability": "RELIABLE",
+     "durability": "VOLATILE"
+    }
+   ]
+  },
+  "/rtcosmik/collision_pose/right_lowerarm": {
+   "type": "geometry_msgs/msg/Pose",
+   "publishers": [
+    {
+     "node": "/rtcosmik_bridge",
+     "reliability": "RELIABLE",
+     "durability": "VOLATILE"
+    }
+   ]
+  },
+  "/rtcosmik/collision_pose/right_lowerleg": {
+   "type": "geometry_msgs/msg/Pose",
+   "publishers": [
+    {
+     "node": "/rtcosmik_bridge",
+     "reliability": "RELIABLE",
+     "durability": "VOLATILE"
+    }
+   ]
+  },
+  "/rtcosmik/collision_pose/right_shoulder": {
+   "type": "geometry_msgs/msg/Pose",
+   "publishers": [
+    {
+     "node": "/rtcosmik_bridge",
+     "reliability": "RELIABLE",
+     "durability": "VOLATILE"
+    }
+   ]
+  },
+  "/rtcosmik/collision_pose/right_upperarm": {
+   "type": "geometry_msgs/msg/Pose",
+   "publishers": [
+    {
+     "node": "/rtcosmik_bridge",
+     "reliability": "RELIABLE",
+     "durability": "VOLATILE"
+    }
+   ]
+  },
+  "/rtcosmik/collision_pose/right_upperleg": {
+   "type": "geometry_msgs/msg/Pose",
+   "publishers": [
+    {
+     "node": "/rtcosmik_bridge",
+     "reliability": "RELIABLE",
+     "durability": "VOLATILE"
+    }
+   ]
+  },
+  "/rtcosmik/collision_poses": {
+   "type": "geometry_msgs/msg/PoseArray",
+   "publishers": [
+    {
+     "node": "/rtcosmik_bridge",
+     "reliability": "RELIABLE",
+     "durability": "VOLATILE"
+    }
+   ]
+  },
+  "/rtcosmik/joint_states": {
+   "type": "sensor_msgs/msg/JointState",
+   "publishers": [
+    {
+     "node": "/rtcosmik_bridge",
+     "reliability": "RELIABLE",
+     "durability": "VOLATILE"
+    }
+   ]
+  },
+  "/rtcosmik/markers": {
+   "type": "visualization_msgs/msg/MarkerArray",
+   "publishers": [
+    {
+     "node": "/rtcosmik_bridge",
+     "reliability": "RELIABLE",
+     "durability": "VOLATILE"
+    }
+   ]
+  },
+  "/rtcosmik/q": {
+   "type": "std_msgs/msg/Float64MultiArray",
+   "publishers": [
+    {
+     "node": "/rtcosmik_bridge",
+     "reliability": "RELIABLE",
+     "durability": "VOLATILE"
+    }
+   ]
+  },
+  "/rtcosmik/robot_description": {
+   "type": "std_msgs/msg/String",
+   "publishers": [
+    {
+     "node": "/rtcosmik_robot_state_publisher",
+     "reliability": "RELIABLE",
+     "durability": "TRANSIENT_LOCAL"
+    }
+   ]
+  },
+  "/rtcosmik/status": {
+   "type": "diagnostic_msgs/msg/DiagnosticArray",
+   "publishers": [
+    {
+     "node": "/rtcosmik_bridge",
+     "reliability": "RELIABLE",
+     "durability": "VOLATILE"
+    }
+   ]
+  },
+  "/tf": {
+   "type": "tf2_msgs/msg/TFMessage",
+   "publishers": [
+    {
+     "node": "/rtcosmik_bridge",
+     "reliability": "RELIABLE",
+     "durability": "VOLATILE"
+    },
+    {
+     "node": "/rtcosmik_robot_state_publisher",
+     "reliability": "RELIABLE",
+     "durability": "VOLATILE"
+    }
+   ]
+  },
+  "/tf_static": {
+   "type": "tf2_msgs/msg/TFMessage",
+   "publishers": [
+    {
+     "node": "/rtcosmik_robot_state_publisher",
+     "reliability": "RELIABLE",
+     "durability": "TRANSIENT_LOCAL"
+    }
+   ]
+  }
+ },
+ "frame_ids": {
+  "/rtcosmik/joint_states": [
+   "world"
+  ],
+  "/rtcosmik/collision_poses": [
+   "world"
+  ],
+  "/rtcosmik/markers": [
+   "world"
+  ],
+  "/rtcosmik/collision_markers": [
+   "world"
+  ]
+ },
+ "tf": [
+  [
+   "left_clavicle",
+   "left_upperarm_virtual"
+  ],
+  [
+   "left_foot_virtual",
+   "left_foot"
+  ],
+  [
+   "left_hand_virtual",
+   "left_hand"
+  ],
+  [
+   "left_lowerarm",
+   "left_hand_virtual"
+  ],
+  [
+   "left_lowerarm_virtual",
+   "left_lowerarm"
+  ],
+  [
+   "left_lowerleg",
+   "left_foot_virtual"
+  ],
+  [
+   "left_upperarm",
+   "left_lowerarm_virtual"
+  ],
+  [
+   "left_upperarm_virtual",
+   "left_upperarm_virtual_2"
+  ],
+  [
+   "left_upperarm_virtual_2",
+   "left_upperarm"
+  ],
+  [
+   "left_upperleg",
+   "left_lowerleg"
+  ],
+  [
+   "left_upperleg_virtual",
+   "left_upperleg_virtual_2"
+  ],
+  [
+   "left_upperleg_virtual_2",
+   "left_upperleg"
+  ],
+  [
+   "middle_abdomen",
+   "middle_thorax_virtual"
+  ],
+  [
+   "middle_abdomen_virtual",
+   "middle_abdomen"
+  ],
+  [
+   "middle_head_virtual",
+   "middle_head_virtual_2"
+  ],
+  [
+   "middle_head_virtual_2",
+   "middle_head"
+  ],
+  [
+   "middle_pelvis",
+   "left_upperleg_virtual"
+  ],
+  [
+   "middle_pelvis",
+   "middle_abdomen_virtual"
+  ],
+  [
+   "middle_pelvis",
+   "right_upperleg_virtual"
+  ],
+  [
+   "middle_thorax",
+   "left_clavicle"
+  ],
+  [
+   "middle_thorax",
+   "middle_head_virtual"
+  ],
+  [
+   "middle_thorax",
+   "right_clavicle"
+  ],
+  [
+   "middle_thorax_virtual",
+   "middle_thorax_virtual_2"
+  ],
+  [
+   "middle_thorax_virtual_2",
+   "middle_thorax"
+  ],
+  [
+   "right_clavicle",
+   "right_upperarm_virtual"
+  ],
+  [
+   "right_foot_virtual",
+   "right_foot"
+  ],
+  [
+   "right_hand_virtual",
+   "right_hand"
+  ],
+  [
+   "right_lowerarm",
+   "right_hand_virtual"
+  ],
+  [
+   "right_lowerarm_virtual",
+   "right_lowerarm"
+  ],
+  [
+   "right_lowerleg",
+   "right_foot_virtual"
+  ],
+  [
+   "right_upperarm",
+   "right_lowerarm_virtual"
+  ],
+  [
+   "right_upperarm_virtual",
+   "right_upperarm_virtual_2"
+  ],
+  [
+   "right_upperarm_virtual_2",
+   "right_upperarm"
+  ],
+  [
+   "right_upperleg",
+   "right_lowerleg"
+  ],
+  [
+   "right_upperleg_virtual",
+   "right_upperleg_virtual_2"
+  ],
+  [
+   "right_upperleg_virtual_2",
+   "right_upperleg"
+  ],
+  [
+   "world",
+   "middle_pelvis"
+  ]
+ ],
+ "tf_static": [
+  [
+   "left_clavicle",
+   "LSHO"
+  ],
+  [
+   "left_foot",
+   "L5MHD"
+  ],
+  [
+   "left_foot",
+   "LHEE"
+  ],
+  [
+   "left_foot",
+   "LTOE"
+  ],
+  [
+   "left_hand",
+   "LMID"
+  ],
+  [
+   "left_hand",
+   "LPIN"
+  ],
+  [
+   "left_hand",
+   "LTHU"
+  ],
+  [
+   "left_lowerarm",
+   "LMWRI"
+  ],
+  [
+   "left_lowerarm",
+   "LWRI"
+  ],
+  [
+   "left_lowerleg",
+   "LANK"
+  ],
+  [
+   "left_lowerleg",
+   "LMANK"
+  ],
+  [
+   "left_upperarm",
+   "LELB"
+  ],
+  [
+   "left_upperarm",
+   "LMELB"
+  ],
+  [
+   "left_upperleg",
+   "LKNE"
+  ],
+  [
+   "left_upperleg",
+   "LMKNE"
+  ],
+  [
+   "middle_abdomen",
+   "T11"
+  ],
+  [
+   "middle_head",
+   "Head"
+  ],
+  [
+   "middle_head",
+   "LEar"
+  ],
+  [
+   "middle_head",
+   "LEye"
+  ],
+  [
+   "middle_head",
+   "Nose"
+  ],
+  [
+   "middle_head",
+   "REar"
+  ],
+  [
+   "middle_head",
+   "REye"
+  ],
+  [
+   "middle_pelvis",
+   "LASI"
+  ],
+  [
+   "middle_pelvis",
+   "LPSI"
+  ],
+  [
+   "middle_pelvis",
+   "RASI"
+  ],
+  [
+   "middle_pelvis",
+   "RPSI"
+  ],
+  [
+   "middle_thorax",
+   "C7"
+  ],
+  [
+   "middle_thorax",
+   "T6"
+  ],
+  [
+   "right_clavicle",
+   "RSHO"
+  ],
+  [
+   "right_foot",
+   "R5MHD"
+  ],
+  [
+   "right_foot",
+   "RHEE"
+  ],
+  [
+   "right_foot",
+   "RTOE"
+  ],
+  [
+   "right_hand",
+   "RMID"
+  ],
+  [
+   "right_hand",
+   "RPIN"
+  ],
+  [
+   "right_hand",
+   "RTHU"
+  ],
+  [
+   "right_lowerarm",
+   "RMWRI"
+  ],
+  [
+   "right_lowerarm",
+   "RWRI"
+  ],
+  [
+   "right_lowerleg",
+   "RANK"
+  ],
+  [
+   "right_lowerleg",
+   "RMANK"
+  ],
+  [
+   "right_upperarm",
+   "RELB"
+  ],
+  [
+   "right_upperarm",
+   "RMELB"
+  ],
+  [
+   "right_upperleg",
+   "RKNE"
+  ],
+  [
+   "right_upperleg",
+   "RMKNE"
+  ]
+ ],
+ "joint_names": [
+  "left_hip_Z",
+  "left_hip_X",
+  "left_hip_Y",
+  "left_knee_Z",
+  "left_ankle_Z",
+  "left_ankle_X",
+  "middle_lumbar_Z",
+  "middle_lumbar_X",
+  "middle_thoracic_Z",
+  "middle_thoracic_X",
+  "middle_thoracic_Y",
+  "left_clavicle_joint_X",
+  "left_shoulder_Z",
+  "left_shoulder_X",
+  "left_shoulder_Y",
+  "left_elbow_Z",
+  "left_elbow_Y",
+  "left_wrist_Z",
+  "left_wrist_X",
+  "middle_cervical_Z",
+  "middle_cervical_X",
+  "middle_cervical_Y",
+  "right_clavicle_joint_X",
+  "right_shoulder_Z",
+  "right_shoulder_X",
+  "right_shoulder_Y",
+  "right_elbow_Z",
+  "right_elbow_Y",
+  "right_wrist_Z",
+  "right_wrist_X",
+  "right_hip_Z",
+  "right_hip_X",
+  "right_hip_Y",
+  "right_knee_Z",
+  "right_ankle_Z",
+  "right_ankle_X"
+ ],
+ "markers": {
+  "namespaces": [
+   "rtcosmik_markers"
+  ],
+  "texts": [
+   "RASI",
+   "LASI",
+   "RPSI",
+   "LPSI",
+   "C7",
+   "T11",
+   "T6",
+   "RSHO",
+   "LSHO",
+   "RELB",
+   "LELB",
+   "RMELB",
+   "LMELB",
+   "RWRI",
+   "LWRI",
+   "RMWRI",
+   "LMWRI",
+   "RTHU",
+   "LTHU",
+   "RMID",
+   "LMID",
+   "RPIN",
+   "LPIN",
+   "RKNE",
+   "LKNE",
+   "RMKNE",
+   "LMKNE",
+   "RANK",
+   "LANK",
+   "RMANK",
+   "LMANK",
+   "R5MHD",
+   "L5MHD",
+   "RTOE",
+   "LTOE",
+   "RHEE",
+   "LHEE",
+   "Nose",
+   "Head",
+   "REar",
+   "LEar",
+   "REye",
+   "LEye"
+  ]
+ },
+ "capsules": {
+  "namespaces": [
+   "rtcosmik_collision",
+   "rtcosmik_collision_caps"
+  ],
+  "ids": [
+   0,
+   0,
+   1,
+   1,
+   2,
+   3,
+   2,
+   4,
+   5,
+   3,
+   6,
+   7,
+   4,
+   8,
+   9,
+   5,
+   10,
+   11,
+   6,
+   12,
+   13,
+   7,
+   14,
+   15,
+   8,
+   16,
+   17,
+   9,
+   18,
+   19,
+   10,
+   20,
+   21,
+   11,
+   22,
+   23,
+   12,
+   24,
+   25,
+   13,
+   26,
+   27,
+   14,
+   28,
+   29,
+   15,
+   30,
+   31,
+   16,
+   32,
+   33,
+   17,
+   34,
+   35,
+   18,
+   36,
+   37,
+   19,
+   38,
+   39
+  ],
+  "types": [
+   3,
+   2,
+   2,
+   3,
+   2,
+   2,
+   3,
+   2,
+   2,
+   3,
+   2,
+   2,
+   3,
+   2,
+   2,
+   3,
+   2,
+   2,
+   3,
+   2,
+   2,
+   3,
+   2,
+   2,
+   3,
+   2,
+   2,
+   3,
+   2,
+   2,
+   3,
+   2,
+   2,
+   3,
+   2,
+   2,
+   3,
+   2,
+   2,
+   3,
+   2,
+   2,
+   3,
+   2,
+   2,
+   3,
+   2,
+   2,
+   3,
+   2,
+   2,
+   3,
+   2,
+   2,
+   3,
+   2,
+   2,
+   3,
+   2,
+   2
+  ]
+ }
+}

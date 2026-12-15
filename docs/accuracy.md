@@ -1,18 +1,41 @@
 # Accuracy
 
-RT-COSMIK was evaluated on [COMFI](https://doi.org/10.5281/zenodo.17223909): 18
-participants performing six demanding industrial tasks (screwing, polishing,
-overhead work, lifting, and polishing and welding with a collaborative robot),
-against marker-based motion capture processed through the same model and the
-same inverse kinematics.
+RT-COSMIK is evaluated on [COMFI](https://doi.org/10.5281/zenodo.17223909), a
+dataset of industrial tasks recorded with cameras and marker-based motion
+capture at once.
+
+## This release
+
+The release's defaults (the full model: 36 joints and the floating pelvis; the
+`"standard"` preset; four cameras) were run offline on 36 COMFI trials:
+participants 1118, 1602, 2198, 3361, 4509 and 4827, each in six tasks (circular
+walking, lifting, overhead work at the side, squatting, hammering, and welding
+with the robot). Against COMFI's motion capture, means over the trials:
+
+| Joint angles (RMSE) | Pelvis position (RMSE) | Markers (mean error) | Posture REBA (mean abs. error) | Same REBA risk level |
+|---|---|---|---|---|
+| **10.7°** | **26 mm** | **56 mm** | **0.71** | 71 % of frames (weighted κ 0.63) |
+
+The pelvis error is the RMSE of each axis, averaged over the three. The hardest
+trials were participant 2198's overhead work (15.4°) and hammering (14.9°).
+[Recorded data and evaluation](offline.md) shows how to score runs the same way.
+
+## Published evaluation (paper, 29-DoF model)
+
+The paper evaluated an earlier configuration on 18 participants performing six
+demanding industrial tasks (screwing, polishing, overhead work, lifting, and
+polishing and welding with a collaborative robot), against marker-based motion
+capture processed through the same model and the same inverse kinematics. Its
+model had the thoracic and wrist joints frozen (29 degrees of freedom), with a
+7-frame horizon and a 5 Hz filter; the defaults are the full model, 10 frames
+and 10 Hz. Its figures compare camera layouts and methods; they do not validate
+this release's defaults, which are measured above.
 
 ![The six tasks of the evaluation. Top: RT-COSMIK's estimate drawn over a camera image. Bottom: the same instant in 3D, with the motion capture reference in black, RT-COSMIK in green, and a 2D-keypoint baseline in yellow.](assets/tasks.jpg)
 
 *Top: RT-COSMIK's estimate (NLF-3D) drawn over one camera image. Bottom: the
 same instant in 3D, with the motion capture reference in black and a
 2D-keypoint baseline (RTMPose+LSTM) in yellow.*
-
-## Results
 
 | Cameras | Joint angles (RMSE) | Position (marker error) | Hand–robot distance (RMSE) | REBA score (mean abs. error) | Processing rate |
 |---|---|---|---|---|---|
@@ -31,15 +54,16 @@ rotations that barely move the surface of the body. Most of the error is an
 offset rather than noise, so scores computed relative to a neutral posture,
 such as REBA, are less affected than absolute angles.
 
-The evaluation used a 7-frame horizon and a 5 Hz filter (the defaults are 10
-frames and 10 Hz), with the thoracic and wrist joints frozen for the comparison
-with the baseline. Details are in the paper.
+Details are in the paper. Its REBA is the posture REBA of
+[`reba.csv`](outputs.md#rebacsv), each side relative to its own neutral posture,
+with the frozen wrists scored 1 and the trunk's side bending read from the
+lumbar joint alone; the toolbox reads the wrists and the thoracic joints too.
 
 ## Deployment guidelines
 
-What the evaluation suggests when setting up a workcell:
+What the paper's evaluation suggests when setting up a workcell:
 
-- **For ergonomics, one camera is almost enough.** It lost 0.7° of joint-angle
+- **For ergonomics, one camera is almost enough.** It lost 0.8° of joint-angle
   accuracy and 0.07 points of REBA error against four cameras.
 - **For positions relative to a robot, place the cameras first.** Joint angles
   depend on relative positions and barely change with the camera layout, but

@@ -6,23 +6,34 @@ model to compute anything else from the results.
 ## Files
 
 Offline runs write to `output/<participant>/<task>/<variant>/` (see
-[offline.md](offline.md)), live runs to `output/<no_trial>/` (see
-[live.md](live.md)).
+[Recorded data and evaluation](offline.md)), live runs to `output/<no_trial>/`
+(see [Live capture](live.md)).
 
 | File | Written by | Contents |
 |---|---|---|
-| `joint_angles.csv` | all runs | The model's configuration, one row per frame |
-| `markers.csv` | all runs | The fused 3D landmarks, one row per frame |
-| `run_info.json` | offline runs | The configuration of the run and the person's calibrated model |
+| `joint_angles.csv` | all runs | The model's configuration, one row per processed frame |
+| `markers.csv` | all runs | The fused 3D landmarks, one row per processed frame |
+| `reba.csv` | all runs | The posture REBA score, one row per processed frame |
+| `run_info.json` | offline runs | The configuration of the run, the person's calibrated model, and `"interrupted": true` if Ctrl-C stopped it |
 | `camera_<id>.mkv` | live runs, with `SAVE_VID` | Each camera's video, a copy of the stream the camera sent |
+| `camera_<id>_times.txt` | with each `camera_<id>.mkv` | The capture time of each image of the video, in milliseconds since 1970-01-01 UTC, one a line. The cameras do not start recording together: keep this file with its video, to read them back in step |
 
-In live runs, both CSV files start with one frame counter per camera, `Frame_0`,
-`Frame_1`, ... in the order of `--cameras`, to check that the cameras stayed in
-step. The columns below follow them.
+In live runs, the CSV files start with one frame counter per camera, `Frame_0`,
+`Frame_1`, ... in the order the cameras ran, to check that the cameras stayed in
+step. That is the order of `--cameras`, except that the reference camera, the
+first with a pose in the world, comes first (the log says when it is moved). A camera that sent no frame for the row, being offline, has `nan` there.
+The columns below follow them, and every file ends with the
+[frame's status](#frame-status).
+
+Every processed frame has a row, in the same order in every file. That includes
+the calibration frame and the frames where tracking was lost: a lost frame's
+positions and angles are `nan`, but its row keeps the frame's place in time, so
+a recording can be resampled and its gaps measured.
 
 ## `joint_angles.csv`
 
-43 columns: the pelvis position and orientation, then 36 joint angles.
+43 columns of configuration (the pelvis position and orientation, then 36
+joint angles), then the [frame's status](#frame-status).
 
 | Columns | Unit | Meaning |
 |---|---|---|
@@ -45,15 +56,21 @@ The joints and their degrees of freedom:
 | Elbow, left and right | `Flexion_Extension`, `Pronation_Supination` |
 | Wrist, left and right | `Flexion_Extension`, `Radial_Ulnar_Deviation` |
 
+With `shoulder_reseed` on (the default), a shoulder's three angles can jump to the other angle
+triple that describes the same arm orientation; see
+[Inverse kinematics](inverse-kinematics.md#shoulder-branch).
+
 Columns are named `<Side>_<Joint>_<motion>[rad]` (`Lumbar_...`, `Thoracic_...`,
-`Cervical_...` have no side), in the model's own order; `joint_angles_names` in
-`settings.py` lists them all. They are the column names of the COMFI dataset's
+`Cervical_...` have no side), in the model's own order; `joint_angles_names` in the
+settings lists them all. They are the column names of the COMFI dataset's
 reference, so estimates and motion capture line up without renaming.
 
 ## `markers.csv`
 
-A `Frame` column, then `<name>_x`, `<name>_y`, `<name>_z` (m, world frame) for
-each of the 43 landmarks of `marker_names` in `settings.py`:
+In offline runs a `Frame` column, the frame's number in the videos counting from
+1, then `<name>_x`, `<name>_y`, `<name>_z` (m, world frame) for each of the 43
+landmarks of the setting `marker_names`, then the
+[frame's status](#frame-status):
 
 | Region | Landmarks |
 |---|---|
@@ -72,11 +89,59 @@ The names follow the usual motion capture conventions (`ASI`: anterior superior
 iliac spine, `M...`: medial, `5MHD`: fifth metatarsal head, ...). They are
 points of NLF's body template, placed where these markers would be.
 
+## `reba.csv`
+
+The Rapid Entire Body Assessment (Hignett & McAtamney, 2000) of each frame's
+posture. In offline runs a `Frame` column as in `markers.csv`, then:
+
+| Column | Meaning |
+|---|---|
+| `neck`, `trunk`, `legs` | The scores of REBA's group A |
+| `upper_arm`, `lower_arm`, `wrist` | The scores of group B, of the arm that scores higher |
+| `score_a`, `score_b` | Tables A and B |
+| `reba` | The REBA score, from table C, 1 to 12 |
+| `risk` | Its action level: `negligible` (1), `low` (2-3), `medium` (4-7), `high` (8-10), `very high` (11 and above) |
+
+then the [frame's status](#frame-status). It is a posture REBA: what the cameras
+cannot see counts as zero (the load, the coupling and the activity score), and
+both feet are taken to be on the ground. The angles are measured from the
+person's neutral posture, the first 0.5 s of frames from each calibration, when
+the person stands still: those frames and lost frames have `nan` and no risk
+level. The trunk's flexion is its inclination from its direction in the neutral
+posture. Thresholds REBA leaves open are those of the paper: 5° of trunk side
+bending or twist, 15° for the neck and the wrist, 15° of shoulder abduction, and
+a shoulder 25 mm farther from the hip than in the neutral posture for a raised one. [`rtcosmik.ergonomics.reba`](https://gepetto.github.io/rt-cosmik/api/ergonomics.html) has the
+details, and computes the same score from any joint angles and landmarks.
+
+## Frame status
+
+Every file ends with the same columns, which say how each frame was estimated:
+
+| Column | Meaning |
+|---|---|
+| `status` | `calibrating`: the first frame estimated, on which the model is calibrated, and the first after a [recalibration](live.md#when-the-person-changes). `tracking`: every camera saw the person. `degraded`: fewer cameras did, one was offline, or a detection was held. `lost`: no estimate, the positions and angles are `nan` |
+| `valid_views` | How many cameras' poses were fused |
+| `consecutive_lost` | On a `lost` frame, how many lost frames in a row end with it; 0 on any other frame |
+| `restarted` | 1 if the inverse kinematics restarted on this frame, the first after a gap, because continuing from before the gap missed the markers; 0 otherwise |
+| `missing` | The landmarks no camera saw, separated by spaces; all of them when no camera saw the person |
+| `view_0`, `view_1`, ... | Each camera, in the order the cameras ran (above; `cameras` in `run_info.json`): `fresh` if its pose was fused, `held` if the detector missed the person and the box was held from an earlier frame, `none` if it did not see the person (no box, or NLF's uncertainty said its box held nobody), `offline` if it sent no frame: it sent none for more than 0.5 s while the others did, and the frame was processed without it (see [Live capture](live.md#when-a-camera-stops)) |
+| `pose_ms`, `yolo_ms`, `nlf_ms`, `reconstruct_ms`, `ik_ms` | The frame's processing times in ms: the whole pose estimation, its person detection (with `detection_trigger = "when_lost"`, near zero on frames where the boxes come from the keypoints), its NLF inference, the fusion, and the inverse kinematics; `nan` for a stage that did not run |
+| `time_0`, `time_1`, ... | Live runs only: when each camera's frame was grabbed, read from the computer's clock, in seconds since 1970-01-01 UTC; `nan` for an offline camera |
+| `person_changed` | Empty, or why the tracked person may have changed since the model was calibrated (someone tracked after 3 s with nobody, or body proportions off those calibrated), from the frame that warned until the next calibration (see [Live capture](live.md#when-the-person-changes)) |
+
+A held view is fused only next to a fresh one; a frame whose every view was held
+is lost (see [ADR-0007](https://github.com/Gepetto/rt-cosmik/blob/main/docs/adr/0007-observation-validity-contract.md)). Offline
+runs have no capture time: frame `Frame` is at (`Frame` − 1) / `fps` seconds,
+with `fps` from `run_info.json`.
+
+The status columns hold words, so read the values by column name, for example
+`pd.read_csv(path)[info["joint_angles_names"]]` for the configuration.
+
 ## Frames
 
 Positions are in the world frame of the calibration: the floor, or the robot
 base when the world frame was set with `--robot` (see
-[data-format.md](data-format.md)). Without a world pose, they are in the
+[Calibration](calibration.md#2-point-the-wand-at-the-world-frame)). Without a world pose, they are in the
 reference camera's frame.
 
 The pelvis orientation needs one extra step. The model's root joint carries a
@@ -130,7 +195,7 @@ for joint, translation in zip(model.jointPlacements, info["joint_placements"]):
     joint.translation = np.asarray(translation)
 model.jointPlacements[1].rotation = np.asarray(info["root_placement_rotation"])
 
-q = pd.read_csv(f"{run}/joint_angles.csv").to_numpy()
+q = pd.read_csv(f"{run}/joint_angles.csv")[info["joint_angles_names"]].to_numpy()
 data = model.createData()
 pin.framesForwardKinematics(model, data, q[400])
 print(data.oMf[model.getFrameId("right_hand")].translation)   # right hand in the world, m

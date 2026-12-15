@@ -1,25 +1,24 @@
 """The live pipeline: one process from the cameras' images to joint angles."""
-import torch
+from dataclasses import replace
 import numpy as np
-import pinocchio as pin
-from datetime import datetime
-from multiprocessing import Process, Array, Lock, Value, Event, Queue
-from typing import List
+from multiprocessing import Event, Process
 import time
 
-from rtcosmik.nlf.nlf import NLFEstimator, extract_views
-from rtcosmik.triangulation.triangulation import reconstruct_3d
-from rtcosmik.filtering.iir import MarkerFilter
-from rtcosmik.pipeline.solver import HumanSolver
+from rtcosmik.pipeline.frame_pipeline import FramePipeline, FrameStatus
+from rtcosmik.camera.camera import NewestFrames
 from rtcosmik.saver.recorder import Recorder
 from rtcosmik.viewer.async_display import AsyncDisplay
-from rtcosmik.viewer.viewer import Viewer
-from rtcosmik.camera.cam_utils import load_camera_parameters,load_world_transformation
-from rtcosmik.model_weights import resolve_detector_engine
+from rtcosmik.viewer.live_view import LiveView
+from rtcosmik.viewer.page import start_page
+from rtcosmik.utils.mp_utils import StopRequest
 
 import logging
 
 LOGGER = logging.getLogger(__name__)
+
+# The most camera images a second the live viewer is sent: they are most of
+# its data (about 32 kB each). The rest is sent for every frame.
+LIVE_IMAGES_PER_S = 10
 
 class PipelineProcess(Process):
     """Turn the images the camera processes publish into joint angles, live.
@@ -30,21 +29,27 @@ class PipelineProcess(Process):
     kinematics, calibrating the model on the first frame. Results are
     recorded, drawn in the 3D viewer, and timings are logged periodically.
 
+    A turn waits for a new image from every camera, except one the others
+    have gone on without for :data:`~rtcosmik.camera.camera.NO_FRAME_TIMEOUT`
+    (see :class:`~rtcosmik.camera.camera.CameraWatch`): that camera is
+    offline, and the frame is processed without it.
+
     Args:
         settings: the RT-COSMIK settings object.
         frame_counters, camera_buffers, camera_locks, timestamp_buffers: the
             shared memory of the camera processes, one entry per camera
             (see :func:`~rtcosmik.utils.mp_utils.create_camera_shared_ressources`).
         stop_event: set to stop the process.
-        mtxs, dists: per-camera intrinsics and distortion coefficients.
-        projections: per-camera 3x4 ``[R | T]`` from the reference camera.
-        world_R1_cam, world_T1_cam: pose of the reference camera in the world.
+        calibration: the rig's :class:`~rtcosmik.calibration.Calibration`.
         frame_shape: ``(height, width, 3)`` of the images.
         num_cameras: number of cameras.
         saving_flag: shared flag turning recording on and off.
         subject: ``(height, weight, gender)`` of the person.
         calibrated_event: set once the model is calibrated, which releases
             replayed recordings.
+        recalibrate_event: set to calibrate the model anew, for a new person,
+            on the next frame the person is tracked in
+            (:meth:`FramePipeline.recalibrate`); cleared here.
         report_every: seconds between two timing reports.
         logger: optional logger.
     """
@@ -55,20 +60,17 @@ class PipelineProcess(Process):
                  camera_locks, 
                  timestamp_buffers,
                  stop_event: Event,
-                 mtxs,
-                 dists,
-                 projections,
-                 world_R1_cam,
-                 world_T1_cam,
+                 calibration,
                  frame_shape: tuple = (720, 1280, 3),
                  num_cameras: int = 2,
                  saving_flag=None,
                  subject=None,   # (height, weight, gender)
                  calibrated_event=None,
+                 recalibrate_event=None,
                  report_every: float = 2.0,
                  logger=None,
                  ):
-        super().__init__()
+        super().__init__(name="pipeline")
         # MP
         self.camera_buffers = camera_buffers
         self.camera_locks = camera_locks
@@ -79,23 +81,15 @@ class PipelineProcess(Process):
         self.saving_flag = saving_flag
         self.subject = subject
         self.calibrated_event = calibrated_event
+        self.recalibrate_event = recalibrate_event
         self.report_every = report_every
 
-        self.last_frame_counters = [0] * self.num_cameras
         self.frame_counters = frame_counters
 
         # Settings related parameters
         self.settings=settings
 
-        # Others, cam parameters
-        self.first_sample = True
-
-        self.mtxs=mtxs
-        self.dists=dists
-        self.projections=projections
-        self.world_R1_cam=world_R1_cam
-        self.world_T1_cam=world_T1_cam
-        
+        self.calibration = calibration
         self.logger = logger or LOGGER
 
     def _log_live(self, recent, window_s):
@@ -134,14 +128,26 @@ class PipelineProcess(Process):
                 np.median(steps), np.percentile(steps, 95), steps.max(), kept)
 
     def run(self):
-        """Process frames until ``stop_event`` is set, then log the timing summary."""
-        height, weight, gender = self.subject or (None, None, None)
-        self.solver = HumanSolver(self.settings, gender=gender, height=height,
-                                  weight=weight, logger=self.logger)
+        """Process frames until the session stops
+        (:class:`~rtcosmik.utils.mp_utils.StopRequest`), then log the timing
+        summary."""
+        # Front end, fusion, world transform, filter and IK (docs/adr/0005).
+        # Built here, in the child process, never pickled; imported here too, as
+        # FramePipeline does: importing this module does not load the GPU stack.
+        from rtcosmik.front_end.estimator import EstimatorFrontEnd
+        calibration = self.calibration
+        pipeline = FramePipeline(
+            self.settings, calibration, subject=self.subject,
+            front_end=EstimatorFrontEnd(self.settings, calibration.intrinsics,
+                                        image_size=(self.frame_shape[1], self.frame_shape[0])),
+            logger=self.logger)
+        # Only now is there anything to finish before ending: until here, a
+        # stop ends the loading at once.
+        should_stop = StopRequest(self.stop_event)
 
-        # Recording and display both live here now, with the data. The display
-        # is a thread that drops frames when it falls behind, so a slow viewer
-        # can never hold up the estimate; recording writes straight from the
+        # Recording and display both live here, with the data. The display is a
+        # thread that drops frames when it falls behind, so a slow viewer can
+        # never hold up the estimate; recording writes straight from the
         # calibrated results.
         # Same stage breakdown as the offline script, plus what only matters
         # online: how many camera frames went by between the ones processed.
@@ -156,112 +162,72 @@ class PipelineProcess(Process):
 
         recorder = Recorder(self.settings, self.num_cameras,
                             saving_flag=self.saving_flag, logger=self.logger).start()
-        display = AsyncDisplay(logger=self.logger)
+        # Drawn on the display thread, where a viewer that fails or stops
+        # answering cannot stop the session.
+        view = start_page(lambda: LiveView(calibration, LIVE_IMAGES_PER_S), self.logger)
+        display = AsyncDisplay(enabled=view is not None, logger=self.logger)
         display.__enter__()
-        viewer = None
-
-        est = NLFEstimator(
-            yolo_path=resolve_detector_engine(self.settings.yolo_path, self.num_cameras),
-            nlf_path=self.settings.nlf_path,
-            cano_path=self.settings.cano_path,
-            image_size=(self.frame_shape[1], self.frame_shape[0]),
-            cam_Ks=self.mtxs,
-            indices=self.settings.nlf_indices,
-            conf=self.settings.yolo_conf,
-            imgsz=self.settings.yolo_imgsz,
-            device=self.settings.device,
-        )
-
-        marker_filter = MarkerFilter(len(self.settings.marker_names), self.settings)
+        reader = NewestFrames(self.frame_counters, self.camera_buffers, self.camera_locks,
+                              self.timestamp_buffers, self.frame_shape, logger=self.logger)
 
         try:
-            while not self.stop_event.is_set():
+            while not should_stop():
                     t_loop0 = time.perf_counter()
-                    frames = []
-                    new_counters = []
-                    for i, (lock, buffer, cam_ts, frame_counter) in enumerate(zip(self.camera_locks, self.camera_buffers, self.timestamp_buffers, self.frame_counters)):
-                        with lock:
-                            #  Only accept data if this camera has produced a new frame
-                            if frame_counter.value > self.last_frame_counters[i]:
-                                # Read and copy shared data atomically
-                                arr = np.frombuffer(buffer, dtype=np.uint8)
-                                frame = arr.reshape(self.frame_shape).copy()
-                                # Get current timestamp
-                                timestamp = bytes(cam_ts[:]).decode().strip('\x00')
-
-                                if timestamp == '': # empty data
-                                    continue
-                                else:
-                                    frames.append(frame)
-                                new_counters.append(frame_counter.value)
-                    
-                    if len(frames)!=self.num_cameras:
+                    frame_set = reader.read()
+                    if frame_set is None:
                         continue
-
+                    frames, stamps, new_counters = frame_set.frames, frame_set.stamps, frame_set.counters
                     # How far the cameras moved on since the last processed
                     # frame: 1 means keeping up, more means frames were missed.
-                    if self.last_frame_counters[0]:
-                        skipped.append(new_counters[0] - self.last_frame_counters[0])
-                    self.last_frame_counters = new_counters.copy()
+                    if frame_set.advance is not None:
+                        skipped.append(frame_set.advance)
                     t_wait = time.perf_counter()
 
-                    nlf_out, infer_ms, yres, boxes = est.estimate_from_frames(frames)
-                    t_pose = time.perf_counter()
+                    if self.recalibrate_event is not None and self.recalibrate_event.is_set():
+                        self.recalibrate_event.clear()
+                        pipeline.recalibrate()
+                    result = pipeline.process(frames)
+                    frame_ms = result.timings_ms
+                    # Every processed frame is recorded, LOST ones too: their
+                    # row places the gap in time (docs/outputs.md).
+                    t_rec0 = time.perf_counter()
+                    recorder.record(new_counters, stamps, result)
+                    record_ms = (time.perf_counter()-t_rec0)*1e3
 
-                    views = extract_views(nlf_out, self.num_cameras)
-                    p3d = reconstruct_3d(views, self.projections)
-                    t_rec = time.perf_counter()
-                    if len(p3d) == 0:
+                    # Every frame is drawn, LOST ones as such, with its images,
+                    # at its capture time. A calibration, which draws the
+                    # person from the model it scaled (and again for a new
+                    # person), is never dropped.
+                    t_disp0 = time.perf_counter()
+                    shown = replace(
+                        result, markers=None if result.markers is None else result.markers.copy(),
+                        q=None if result.q is None else np.array(result.q, copy=True))
+                    display.submit(lambda shown=shown, images=frames,
+                                   captured=frame_set.captured:
+                                   view.show(shown, images, captured),
+                                   keep=result.calibrated_model is not None)
+                    display_ms = (time.perf_counter() - t_disp0) * 1e3
+                    if result.status is FrameStatus.LOST:
                         continue
 
-                    p3d_np = torch.from_numpy(p3d).to(dtype=torch.float32)
-
-                    p3d_in_world=np.array([np.dot(self.world_R1_cam,point) + self.world_T1_cam for point in p3d_np])
-
-                    # One frame in, one filtered frame out. IIR.filter is
-                    # stateful, so it must see each sample exactly once.
-                    augmented_markers = marker_filter(p3d_in_world)
-
-                    mks_dict = dict(zip(self.settings.marker_names, augmented_markers))
-
-                    if self.first_sample:
-                        q = self.solver.calibrate(mks_dict)
-                        self.first_sample = False
-                        # Built here, from the *calibrated* model. The old
-                        # viewer process rebuilt its own from settings
-                        # defaults and drew a differently sized person.
+                    if result.status is FrameStatus.CALIBRATING:
                         # Releases the replay sources, which have been
                         # holding their first frame while this ran.
                         if self.calibrated_event is not None:
                             self.calibrated_event.set()
-                        viewer = Viewer(self.solver.model,
-                                        self.solver.collision_model,
-                                        self.solver.visual_model,
-                                        self.settings.marker_names)
                     else:
-                        t_ik0 = time.perf_counter()
-                        q = self.solver.step(mks_dict)
-                        stage_ms["ik"].append((time.perf_counter()-t_ik0)*1e3)
+                        stage_ms["ik"].append(frame_ms["ik"])
 
-                        t_rec0 = time.perf_counter()
-                        recorder.record(new_counters, mks_dict, q)
-                        stage_ms["record"].append((time.perf_counter()-t_rec0)*1e3)
-
-                        t_disp0 = time.perf_counter()
-                        if viewer is not None:
-                            display.submit(
-                                lambda m=dict(mks_dict), qq=np.array(q, copy=True):
-                                (viewer.display_markers(m), viewer.display_q(qq)))
-                        stage_ms["display"].append(
-                            (time.perf_counter()-t_disp0)*1e3)
+                        stage_ms["record"].append(record_ms)
+                        stage_ms["display"].append(display_ms)
                         stage_ms["wait"].append((t_wait-t_loop0)*1e3)
-                        stage_ms["pose"].append((t_pose-t_wait)*1e3)
-                        stage_ms["reconstruct"].append((t_rec-t_pose)*1e3)
+                        stage_ms["pose"].append(frame_ms["pose"])
+                        stage_ms["reconstruct"].append(frame_ms["reconstruct"])
                         loop_ms = (time.perf_counter()-t_loop0)*1e3
                         stage_ms["loop"].append(loop_ms)
 
                         recent["loop"].append(loop_ms)
-                        recent["pose"].append((t_pose-t_wait)*1e3)
+                        recent["pose"].append(frame_ms["pose"])
                         recent["ik"].append(stage_ms["ik"][-1])
                         recent["skip"].append(skipped[-1] if skipped else 1)
                         now = time.perf_counter()
@@ -274,5 +240,7 @@ class PipelineProcess(Process):
         finally:
             self._log_timing(stage_ms, skipped)
             display.close()
+            if view is not None:
+                view.close()
             recorder.close()
             self.logger.info("[INFO] Pipeline Process terminated")

@@ -9,28 +9,40 @@ any dataset in that format.
         1cam=output/1012/Lifting/1cam_mhe_fatrop \
         2cam=output/1012/Lifting/2cam_mhe_fatrop \
         4cam=output/1012/Lifting/4cam_mhe_fatrop \
-        --plots output/1012/eval_Lifting --meshcat
+        --plots output/1012/eval_Lifting --viewer
 
 The runs are time-aligned to the mocap first, then compared joint by joint and
-marker by marker. --plots writes the figures and the error table, --meshcat
-replays every modality as a posed human model. A modality keeps the same colour
-and label in every output.
+marker by marker, and on their posture REBA (rtcosmik.ergonomics.reba), each
+relative to its own neutral posture over its first 0.5 s. --plots writes the
+figures and the error table, --viewer replays every modality as a posed human
+model, with its REBA score, on a timeline. A modality keeps the same colour and
+label in every output.
 """
 import argparse
 import csv
 import json
+import logging
 import math
 import sys
-import time
 from pathlib import Path
 
+SRC_ROOT = Path(__file__).resolve().parents[3] / "src"
+if str(SRC_ROOT) not in sys.path:
+    sys.path.insert(0, str(SRC_ROOT))
+
 import numpy as np
+
+from rtcosmik.ergonomics.reba import ANGLES as REBA_ANGLES, LANDMARKS as REBA_LANDMARKS
+from rtcosmik.ergonomics.reba import RISK_NAMES, trial as reba_trial
+
+LOGGER = logging.getLogger("compare_to_mocap")
 
 LINEAR_SUFFIX = "[m]"
 ANGULAR_SUFFIX = "[rad]"
 FREEFLYER_PREFIX = "Freeflyer"
 SYNC_SIGNAL = "Knee_Flexion"          # cross-correlated to time-align the runs
 SYNC_MAX_LAG = 120                    # frames searched either way, 3 s at 40 Hz
+FS = 40                               # Hz, for a run without run_info.json
 MODEL_OPACITY = 0.55                  # so overlapping bodies stay readable
 
 # One palette for every output: a modality keeps its colour in the tables, the
@@ -68,21 +80,43 @@ def _resolve(path, *filenames):
     raise FileNotFoundError(f"No such file or directory: {path}")
 
 
+def _number(cell):
+    """A CSV cell as a float; a blank or a word (a frame's status) is NaN."""
+    try:
+        return float(cell)
+    except ValueError:
+        return math.nan
+
+
 def _read_table(path):
-    """Read a numeric CSV into (header, array), blanks becoming NaN."""
+    """Read a CSV into (header, array), blanks and words becoming NaN."""
     with open(path) as handle:
         reader = csv.reader(handle)
         header = next(reader)
-        rows = [[float(v) if v not in ("", "nan", "NaN", "NA") else math.nan
-                 for v in row] for row in reader]
-    return header, np.array(rows, dtype=float)
+        rows = [[_number(v) for v in row] for row in reader]
+    return header, np.array(rows, dtype=float).reshape(len(rows), len(header))
 
 
-def load_run(path):
-    """Load one run or reference: joint angles, markers and any provenance."""
+def load_run(path, joints=None):
+    """Load one run or reference: joint angles, markers and any provenance.
+
+    Args:
+        joints: the joint angle columns to keep, in this order, such as the
+            reference's; None keeps every column. A run's files also hold frame
+            counters, each frame's status and its timings (docs/outputs.md).
+
+    Raises:
+        ValueError: a column of ``joints`` is not in the run.
+    """
     run = {"path": Path(path)}
-    run["joint_header"], run["joint_values"] = _read_table(
-        _resolve(path, "joint_angles.csv"))
+    header, values = _read_table(_resolve(path, "joint_angles.csv"))
+    if joints is not None:
+        absent = [name for name in joints if name not in header]
+        if absent:
+            raise ValueError(f"{path} has no joint angle columns {absent}")
+        values = values[:, [header.index(name) for name in joints]]
+        header = list(joints)
+    run["joint_header"], run["joint_values"] = header, values
 
     try:
         marker_path = _resolve(path, "markers.csv", "markers_trajectories.csv")
@@ -158,6 +192,8 @@ def apply_lag(run, reference, lag):
         out = dict(entry)
         out["joint_values"] = entry["joint_values"][start:start + length]
         out["markers"] = {n: v[start:start + length] for n, v in entry["markers"].items()}
+        if entry.get("reba") is not None:
+            out["reba"] = entry["reba"][start:start + length]
         return out
 
     return cut(run, run_start), cut(reference, ref_start)
@@ -325,6 +361,57 @@ def compare_markers(run, reference):
 
 
 # ---------------------------------------------------------------------------
+# Posture REBA
+# ---------------------------------------------------------------------------
+
+def posture_reba(run, fs):
+    """A run's or reference's posture REBA score and risk level per frame, (N, 2),
+    relative to its own neutral posture over its whole trial; None without the
+    joint angles or landmarks REBA reads. Computed before the time alignment,
+    so that the neutral posture is each one's own first frames."""
+    header = run["joint_header"]
+    if not (set(REBA_ANGLES.values()) <= set(header) and set(REBA_LANDMARKS) <= set(run["markers"])):
+        return None
+    joints = {name: run["joint_values"][:, header.index(name)] for name in REBA_ANGLES.values()}
+    scores = reba_trial(joints, run["markers"], fs)
+    return np.column_stack([scores["reba"], scores["risk"]])
+
+
+def weighted_kappa(confusion):
+    """Linear-weighted Cohen's kappa of a confusion matrix of counts."""
+    total = confusion.sum()
+    if total == 0:
+        return float("nan")
+    observed = confusion / total
+    expected = np.outer(observed.sum(1), observed.sum(0))
+    i, j = np.indices(confusion.shape)
+    weights = np.abs(i - j) / (len(confusion) - 1)
+    chance = (weights * expected).sum()
+    return float(1 - (weights * observed).sum() / chance) if chance > 0 else float("nan")
+
+
+def compare_reba(run, reference):
+    """Agreement of a run's posture REBA with the reference's, over the frames
+    both score: score error, share of frames at the same risk level, and the
+    linear-weighted kappa of the risk levels; None if no frame is shared."""
+    if run.get("reba") is None or reference.get("reba") is None:
+        return None
+    est, ref = _trim(run["reba"], reference["reba"])
+    both = np.isfinite(est).all(1) & np.isfinite(ref).all(1)
+    if not both.any():
+        return None
+    est, ref = est[both], ref[both]
+    confusion = np.zeros((len(RISK_NAMES),) * 2, int)
+    np.add.at(confusion, (ref[:, 1].astype(int), est[:, 1].astype(int)), 1)
+    error = est[:, 0] - ref[:, 0]
+    return {"frames": int(both.sum()), "mae": float(np.abs(error).mean()),
+            "rmse": float(np.sqrt((error ** 2).mean())),
+            "same_risk_pct": float(100 * (est[:, 1] == ref[:, 1]).mean()),
+            "kappa": weighted_kappa(confusion), "run_mean": float(est[:, 0].mean()),
+            "reference_mean": float(ref[:, 0].mean())}
+
+
+# ---------------------------------------------------------------------------
 # Reporting
 # ---------------------------------------------------------------------------
 
@@ -394,6 +481,18 @@ def report(results, reference_label):
         lag_text = f"{lag:+d}" if lag is not None else "-"
         print(f"  {label:10}{np.mean(angular):>9.2f} deg{marker_text:>15}"
               f"{lag_text:>8}{str(cameras):>9}")
+
+    if any(data.get("reba") for _, data in results):
+        print("\nPosture REBA, each relative to its own neutral posture (its first 0.5 s)")
+        print(f"  {'run':10}{'frames':>8}{'mean abs. error':>17}{'same risk level':>17}"
+              f"{'weighted kappa':>16}{'mean, run / reference':>24}")
+        for label, data in results:
+            r = data.get("reba")
+            if r:
+                print(f"  {label:10}{r['frames']:>8}{r['mae']:>17.2f}{r['same_risk_pct']:>16.1f}%"
+                      f"{r['kappa']:>16.2f}{r['run_mean']:>14.2f} / {r['reference_mean']:.2f}")
+            else:
+                print(f"  {label:10}   no frame scored by both")
 
 
 # ---------------------------------------------------------------------------
@@ -582,83 +681,46 @@ def write_plots(results, reference, out_dir, reference_label, colours):
 
 
 # ---------------------------------------------------------------------------
-# Meshcat replay
+# Replay in the viewer
 # ---------------------------------------------------------------------------
 
-class KeyReader:
-    """Read single keypresses without waiting for Enter, when on a terminal."""
-
-    def __enter__(self):
-        self._fd = None
-        try:
-            import termios, tty
-            self._termios = termios
-            self._fd = sys.stdin.fileno()
-            self._saved = termios.tcgetattr(self._fd)
-            tty.setcbreak(self._fd)
-        except Exception:
-            self._fd = None
-        return self
-
-    def get(self):
-        if self._fd is None:
-            return None
-        import select
-        if select.select([sys.stdin], [], [], 0)[0]:
-            return sys.stdin.read(1)
-        return None
-
-    def __exit__(self, *exc):
-        if self._fd is not None:
-            self._termios.tcsetattr(self._fd, self._termios.TCSADRAIN, self._saved)
-
-
-def show_in_meshcat(results, reference, colours):
-    """Replay every modality together in Meshcat.
+def replay(page, results, reference, colours):
+    """Put every modality on a page, on a timeline to play and look back through.
 
     Every source is drawn as a posed human model, tinted with the colour it has
-    everywhere else, the reference in near-black. All of them use the same body,
-    so what differs on screen is the joint angles, not the anthropometry.
-    With `manual`, playback is driven from the terminal.
+    everywhere else, the reference in near-black; its markers in the same
+    colour; and its posture REBA score plotted. Each run is drawn on the body
+    it solved on (``run_info.json``); the reference on the first run's, since
+    its joint angles are the same degrees of freedom in the same order. Returns
+    the timeline, or None when there is nothing to show.
     """
-    import meshcat
-    import meshcat.geometry as g
-    from pinocchio.visualize import MeshcatVisualizer
+    from rtcosmik.viewer.page import Body
+    from rtcosmik.viewer.run_view import add_plot, plot
+    from rtcosmik.viewer.timeline import Timeline
 
     sources = [("mocap", reference, REFERENCE_COLOUR)]
     for (label, data), colour in zip(results, colours):
         sources.append((label, data, colour))
-
     lengths = [len(d["markers"][next(iter(d["markers"]))])
                for _, d, _ in sources if d.get("markers")]
     if not lengths:
         print("  Nothing to display: no markers found.")
-        return
-    start, step, end = 0, 1, min(lengths)
-    fps = results[0][1].get("info", {}).get("fps") or 40
+        return None
+    end = min(lengths)
+    fps = float(results[0][1].get("info", {}).get("fps") or FS)
 
-    viewer = meshcat.Visualizer()
-    print(f"\nMeshcat: {viewer.url()}\n")
-    # Light background so the reference reads dark here as it does in the plots.
-    viewer["/Background"].set_property("top_color", [0.96, 0.96, 0.97])
-    viewer["/Background"].set_property("bottom_color", [0.80, 0.82, 0.85])
-
-    # The reference is posed on the same body as the runs, since its joint
-    # angles are the same 43 degrees of freedom in the same order. Only its
-    # free-flyer needs rotating into the model's root frame.
     reference_info = results[0][1].get("info") or {}
-    visualizers = {}
+    bodies = {}
     for label, data, colour in sources:
         info = reference_info if label == "mocap" else (data.get("info") or {})
         try:
-            model, collision_model, visual_model = build_human_model(info)
-            visualizer = MeshcatVisualizer(model, collision_model, visual_model)
-            visualizer.initViewer(viewer)
-            visualizer.loadViewerModel(rootNodeName=f"model_{label}",
-                                       color=list(colour) + [MODEL_OPACITY])
+            model, _, visual_model = build_human_model(info)
+            body = Body(page.server.scene, f"/bodies/{label}", model, visual_model,
+                        rgba=(*colour, MODEL_OPACITY))
+            # Only the reference's free flyer needs rotating into the model's root frame.
             root = (np.asarray(model.jointPlacements[1].rotation, dtype=float)
                     if label == "mocap" else None)
-            visualizers[label] = (visualizer, model, root)
+            bodies[label] = (body, root)
         except Exception as exc:
             print(f"  Could not build the model for {label}: {exc}")
 
@@ -667,90 +729,49 @@ def show_in_meshcat(results, reference, colours):
         lag = data.get("lag")
         print(f"  {label:10}{str(tuple(round(c, 2) for c in colour)):24}"
               f"{len(data.get('markers') or {}):>9}"
-              f"{('yes' if label in visualizers else 'no'):>8}"
+              f"{('yes' if label in bodies else 'no'):>8}"
               f"{(f'{lag:+d}' if lag is not None else '-'):>7}")
 
-    def draw(frame):
-        for label, data, colour in sources:
-            markers = data.get("markers") or {}
-            if markers:
-                points = np.array([markers[n][frame] for n in sorted(markers)])
-                points = points[np.isfinite(points).all(1)]
-                if points.size:
-                    tint = np.tile(np.array(colour, np.float32).reshape(3, 1),
-                                   (1, points.shape[0]))
-                    viewer[f"markers/{label}"].set_object(
-                        g.PointCloud(position=points.T.astype(np.float32),
-                                     color=tint, size=0.022))
-            entry = visualizers.get(label)
-            values = data.get("joint_values")
-            if entry is not None and values is not None and frame < len(values):
-                visualizer, model, to_root_frame = entry
+    def draw(frame, _):
+        with page.server.atomic():
+            for label, data, colour in sources:
+                markers = data.get("markers") or {}
+                if markers:
+                    page.set_points(label, [markers[name][frame] for name in sorted(markers)],
+                                    [round(255 * c) for c in colour], size=0.022)
+                values = data.get("joint_values")
+                if label not in bodies or values is None or frame >= len(values):
+                    continue
+                body, to_root_frame = bodies[label]
                 q = np.asarray(values[frame], dtype=float)
                 if to_root_frame is not None:
                     q = freeflyer_to_model_frame(q, to_root_frame)
-                if len(q) == model.nq:
-                    visualizer.display(q)
+                if len(q) == body.model.nq and np.isfinite(q).all():
+                    body.pose(q)
 
-    if not sys.stdin.isatty():
-        # No terminal to take keys from, so just play it through once.
-        print("\n  stdin is not a terminal, playing straight through instead.")
-        try:
-            for frame in range(start, end, step):
-                tick = time.perf_counter()
-                draw(frame)
-                remaining = step / float(fps) - (time.perf_counter() - tick)
-                if remaining > 0:
-                    time.sleep(remaining)
-        except KeyboardInterrupt:
-            print("\n  stopped")
-        return
+    # The page opens 3 m from the person.
+    markers = next(data["markers"] for _, data, _ in sources if data.get("markers"))
+    person = np.nanmean([values[0] for values in markers.values()], axis=0)
+    if np.isfinite(person).all():
+        page.server.initial_camera.position = tuple(person + [2.0, 2.0, 0.8])
+        page.server.initial_camera.look_at = tuple(person)
 
-    print("\n  space play/pause   n next   p previous   f/b jump 25   "
-          "[/] speed   r restart   q quit")
-    frame, playing, speed = start, False, 1.0
-    draw(frame)
-
-    def status():
-        print(f"\r  frame {frame:6d}/{end - 1}  t={frame / fps:6.2f}s  "
-              f"{'playing' if playing else 'paused '}  x{speed:g}   ",
-              end="", flush=True)
-
-    status()
-    with KeyReader() as keys:
-        while True:
-            key = keys.get()
-            if key:
-                if key == "q":
-                    break
-                if key == " ":
-                    playing = not playing
-                elif key == "n":
-                    playing, frame = False, min(end - 1, frame + step)
-                elif key == "p":
-                    playing, frame = False, max(start, frame - step)
-                elif key == "f":
-                    playing, frame = False, min(end - 1, frame + 25)
-                elif key == "b":
-                    playing, frame = False, max(start, frame - 25)
-                elif key == "]":
-                    speed = min(8.0, speed * 1.5)
-                elif key == "[":
-                    speed = max(0.125, speed / 1.5)
-                elif key == "r":
-                    frame = start
-                draw(frame)
-                status()
-            if playing:
-                frame += step
-                if frame >= end:
-                    frame, playing = start, True
-                draw(frame)
-                status()
-                time.sleep(step / (float(fps) * speed))
-            else:
-                time.sleep(0.02)
-    print("\n  stopped")
+    timeline = Timeline(page, fps, draw, follow=False)
+    for frame in range(end):
+        timeline.add(frame, None)
+    scored = [(label, data["reba"], colour) for label, data, colour in sources
+              if data.get("reba") is not None]
+    if scored:
+        scores = np.full((end, len(scored)), np.nan)
+        for column, (_, values, _) in enumerate(scored):
+            count = min(end, len(values))
+            scores[:count, column] = np.asarray(values)[:count, 0]
+        plot(add_plot(page.server.gui, "posture REBA score", [label for label, _, _ in scored],
+                      ["#%02x%02x%02x" % tuple(round(255 * c) for c in colour)
+                       for _, _, colour in scored], height=220),
+             np.arange(end) / fps, scores)
+    timeline.go(0)
+    return timeline
 
 
 # ---------------------------------------------------------------------------
@@ -766,9 +787,11 @@ def main():
                         help="Reference mocap trial directory")
     parser.add_argument("--plots", default=None, metavar="DIR",
                         help="Write the figures and the error table to this directory")
-    parser.add_argument("--meshcat", action="store_true",
-                        help="Replay every modality as a posed human model in Meshcat")
+    parser.add_argument("--viewer", action="store_true",
+                        help="Replay every modality as a posed human model in the viewer, "
+                             "on a timeline")
     args = parser.parse_args()
+    logging.basicConfig(level=logging.INFO, format="%(message)s")
 
     reference = load_run(args.reference)
     reference_label = Path(args.reference).name
@@ -778,7 +801,13 @@ def main():
         label, _, path = spec.partition("=")
         if not path:
             path, label = label, Path(label).name
-        loaded.append((label, load_run(path)))
+        loaded.append((label, load_run(path, joints=reference["joint_header"])))
+
+    # Each relative to its own neutral posture, so before the time alignment.
+    fs = next((run["info"]["fps"] for _, run in loaded if run["info"].get("fps")), FS)
+    reference["reba"] = posture_reba(reference, fs)
+    for _, run in loaded:
+        run["reba"] = posture_reba(run, fs)
 
     # The cameras are synchronised with each other but not with the mocap, so
     # one common offset covers them all. Estimate it per run from knee flexion
@@ -799,9 +828,11 @@ def main():
         results.append((label, {
             "joints": joints, "freeflyer": freeflyer,
             "markers": compare_markers(aligned_run, aligned_reference),
+            "reba": compare_reba(aligned_run, aligned_reference),
             "info": run["info"], "joint_header": aligned_run["joint_header"],
             "joint_values": aligned_run["joint_values"],
-            "markers_raw": aligned_run["markers"], "lag": lag}))
+            "markers_raw": aligned_run["markers"], "reba_frames": aligned_run.get("reba"),
+            "lag": lag}))
     _, reference = apply_lag(loaded[0][1], reference, lag)
 
     colours = [modality_colour(i) for i in range(len(results))]
@@ -814,18 +845,34 @@ def main():
         table = Path(args.plots) / "errors.csv"
         with open(table, "w", newline="") as handle:
             writer = csv.writer(handle)
-            writer.writerow(["run", "name", "unit", "rmse", "mae"])
+            # Joints and REBA are scored by RMSE and MAE, markers by their
+            # mean and median distance: each number in its own column.
+            writer.writerow(["run", "name", "unit", "rmse", "mae", "mean", "median"])
             for label, data in results:
                 for row in data["joints"]:
-                    writer.writerow([label, row["name"], row["unit"], row["rmse"], row["mae"]])
+                    writer.writerow([label, row["name"], row["unit"], row["rmse"], row["mae"],
+                                     "", ""])
                 for row in data["markers"]:
-                    writer.writerow([label, row["name"], "m", row["mean"], row["median"]])
+                    writer.writerow([label, row["name"], "m", "", "", row["mean"], row["median"]])
+                if data["reba"]:
+                    writer.writerow([label, "Posture_REBA", "score", data["reba"]["rmse"],
+                                     data["reba"]["mae"], "", ""])
         print(f"  {table}")
 
-    if args.meshcat:
-        display = [(label, {**data, "markers": data["markers_raw"]})
+    if args.viewer:
+        from rtcosmik.viewer.page import Page, keep_open, start_page
+        page = start_page(Page, LOGGER)
+        if page is None:
+            return 1
+        display = [(label, {**data, "markers": data["markers_raw"],
+                            "reba": data["reba_frames"]})
                    for label, data in results]
-        show_in_meshcat(display, reference, colours)
+        print("\nViewer")
+        try:
+            if replay(page, display, reference, colours) is not None:
+                keep_open(page)
+        finally:
+            page.close()
     return 0
 
 

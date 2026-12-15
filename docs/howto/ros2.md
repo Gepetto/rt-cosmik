@@ -1,24 +1,28 @@
 # Publish to ROS 2
 
-[rtcosmik_ros](https://github.com/Gepetto/rtcosmik_ros) is a ROS 2 node that
+`rtcosmik_ros`, in this repository's `ros2/rtcosmik_ros`, is a ROS 2 node that
 runs RT-COSMIK's live pipeline and publishes its results for RViz and for the
 rest of a robot's software. It is a thin wrapper: cameras, calibration,
 inverse kinematics and recording are RT-COSMIK's own, configured by the same
-`settings.py`. Its [README](https://github.com/Gepetto/rtcosmik_ros#readme) has
-the details; this page is the short version.
+`settings.py`. Its [README](https://github.com/Gepetto/rt-cosmik/tree/main/ros2/rtcosmik_ros#readme)
+has the details; this page is the short version.
 
 ## Build and run
 
-RT-COSMIK's Docker image has ROS 2 Humble. Clone `rtcosmik_ros` next to
-`rt-cosmik` before starting the container: `docker/run.sh` mounts it at
-`/root/workspace/ros_ws/src/rtcosmik_ros`. Then, in the container:
+RT-COSMIK's Docker image has ROS 2 Humble. In the container:
 
 ```bash
 cd /root/workspace/ros_ws
-colcon build --packages-select rtcosmik_ros
+colcon build --base-paths /root/workspace/rt-cosmik/ros2
 source install/setup.bash
 ros2 launch rtcosmik_ros start.launch.py
 ```
+
+`--base-paths` points colcon at `ros2/` alone: over the whole checkout it would
+stop at RT-COSMIK's own `setup.py` and never find the bridge. The build is
+local to the container: rebuild it in each new container. Outside Docker, build
+from any colcon workspace the same way, with the path of your checkout's
+`ros2/`.
 
 The node opens the cameras of `settings.cameras`, as `run_pipeline.py --online`
 does (see [Live capture](../live.md#which-cameras-are-used)), and starts RViz
@@ -33,9 +37,97 @@ once the model is calibrated on the person in front of the cameras.
 | `/rtcosmik/markers` | `MarkerArray` | The fused landmarks |
 | `/rtcosmik/collision_poses` | `PoseArray` | Poses of the body's collision capsules |
 | `/rtcosmik/collision_markers` | `MarkerArray` | The same capsules, drawable |
+| `/rtcosmik/collision_pose/<capsule>` | `Pose` | One capsule's pose, for each capsule of the collision body below |
+| `/rtcosmik/status` | `diagnostic_msgs/DiagnosticArray` | Every processed frame's status, lost frames too (below) |
 
 The node also writes a URDF of the model scaled to the person and hands it to
 `robot_state_publisher`, so RViz shows a body of the right size.
+
+## The status
+
+Every processed frame publishes its status on `/rtcosmik/status`, stamped like
+that frame's markers, lost frames included: they publish nothing else. The
+message holds one `DiagnosticStatus`, named `rtcosmik: person tracking`:
+
+- `message`: the frame's status, `calibrating`, `tracking`, `degraded` or
+  `lost`, as the recordings' `status` column ([Frame status](../outputs.md#frame-status)).
+- `level`: `OK` for calibrating and tracking, `WARN` for degraded, `ERROR` for
+  lost, for monitoring tools such as `rqt_runtime_monitor`. Tracking is `WARN`
+  too while `person_changed` is set.
+- `values`: the recordings' status columns, by name, as text: `valid_views`,
+  `consecutive_lost`, `restarted`, `missing`, each camera's `view_<i>`
+  (`fresh`, `held`, `none` or `offline`), the timings and capture times, and
+  `person_changed`: empty, or why the tracked person may have changed since the
+  model was calibrated (below).
+
+A person lost is a `lost` status. A pipeline that stalled, stopped or crashed
+publishes no status at all: while tracking, one arrives every 17-40 ms (on the
+sample, 24 ms median, 39 ms at the 99th percentile), and the frame the model is
+calibrated on takes 1.3 to 1.6 s. So no status for more than about 2 s means the
+pipeline is not running; diagnostics tools call that STALE.
+
+## Cameras and a change of person
+
+The bridge runs live as [Live capture](../live.md) does:
+
+- **A camera that stops** (unplugged, frozen, or its recording ended) is
+  offline once the others have gone on for 0.5 s: the frames are processed
+  without it, `degraded`, its `view_<i>` `offline`, and it rejoins when it
+  sends again ([When a camera stops](../live.md#when-a-camera-stops)).
+- **A change of person** is warned about, in the log and as the status's
+  `person_changed`, when someone is tracked after 3 s with nobody, or when the
+  body proportions drift from the calibrated ones
+  ([When the person changes](../live.md#when-the-person-changes)). To calibrate
+  the model on the new person, while they stand still in full view:
+
+  ```bash
+  ros2 service call /rtcosmik/recalibrate std_srvs/srv/Trigger
+  ```
+
+  The next frame they are tracked in is `calibrating` again; the bridge writes
+  their URDF and hands it to `robot_state_publisher`, which publishes it again.
+
+## The collision body
+
+Twenty capsules cover the person, fitted to them: each moves with one segment
+of their model, and its axis, radius and length are fitted to their own
+surface, which the pose estimator locates at 1,024 points of the SMPL-X template over the 2 s
+after calibration (one frame in four, 20 frames). Until then, and from a
+recalibration until the new person's body is fitted, nothing is published on
+the collision topics, and a recalibration clears the previous person's
+capsules from `collision_markers`.
+
+A capsule's pose is the middle of its axis, with z along the axis;
+`collision_markers` draws its straight part as a cylinder (namespace
+`rtcosmik_collision`, `id` its place below, `scale.x` twice the radius,
+`scale.z` the straight part's length, 0 for a sphere) and its two rounded ends
+as spheres (namespace `rtcosmik_collision_caps`, ids `2 id` and `2 id + 1`).
+That is the capsule robot collision checkers take: the radius and the straight
+part's length, both in the markers. Each capsule has its pose topic too.
+
+| `id` | Capsule | Starts from (fitted from there) |
+|---|---|---|
+| 0, 1, 2 | `right_upperarm`, `right_lowerarm`, `right_hand` | shoulder to elbow, elbow to wrist, wrist to the middle and little fingers |
+| 3, 4, 5 | `left_upperarm`, `left_lowerarm`, `left_hand` | the same, left |
+| 6, 7 | `right_shoulder`, `left_shoulder` | base of the neck to the shoulder joint |
+| 8, 9 | `middle_thorax_right`, `middle_thorax_left` | the thorax, to each side of the spine |
+| 10, 11 | `middle_abdomen_right`, `middle_abdomen_left` | the abdomen, to each side of the spine |
+| 12 | `middle_pelvis` | hip to hip |
+| 13 | `head` | the neck to the top of the head |
+| 14, 15, 16 | `right_upperleg`, `right_lowerleg`, `right_foot` | hip to knee, knee to ankle, heel to the forefoot |
+| 17, 18, 19 | `left_upperleg`, `left_lowerleg`, `left_foot` | the same, left |
+
+Which capsule each surface point belongs to is fixed, from six COMFI
+participants (51 to 95 kg) lifting:
+`src/rtcosmik/human_model/surface_table.py`, derived by
+`scripts/python/eval/derive_surface_table.py`. On nine COMFI trials of those
+six, each fitted with the table of the other five, the capsules lie 19 mm (RMS)
+from the person's surface points over the rest of the trial, against 26 mm for
+the 16 fixed capsules of earlier versions; on the sample replay the
+landmarks lie within 2 cm of the fitted surface (median). The surface costs the
+bridge 1.7 s more to start and 315 MiB of GPU memory (NLF's TorchScript
+model), and each of the 20 frames that sample it about 10 to 60 ms. The
+capsules approximate the person: they are not a safety-rated body.
 
 ## Without cameras
 
@@ -50,3 +142,20 @@ ros2 launch rtcosmik_ros start.launch.py \
 
 The person's height, mass and sex come from `settings.py`; set them to 1.77 m,
 62 kg and `'f'` to match the sample's participant.
+
+## Checking what the bridge publishes
+
+What the bridge publishes is pinned in
+`ros2/rtcosmik_ros/test/publication_contract.json`: each topic's type and QoS, the
+launch arguments, the frame IDs and TF frames, the joint names and their order,
+the landmark markers and the collision capsules' order. A test replays the sample
+through the bridge and compares; it needs ROS 2 sourced, the GPU, the models and
+the sample. The bridge's tests, that one included, take about five minutes:
+
+```bash
+RTCOSMIK_ROS_TESTS=1 python3 -m pytest ros2/rtcosmik_ros/test
+```
+
+`docker/check.sh` runs it. After a deliberate change to what the bridge
+publishes, record the contract again with `RTCOSMIK_ROS_RECORD=1` and review the
+difference before committing it.

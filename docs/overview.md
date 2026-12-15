@@ -14,19 +14,37 @@ camera rate, 40 Hz with four 720p webcams on one workstation.
 ### 1. Landmarks in each view
 
 A person detector (YOLO, as a TensorRT engine) finds the operator in every image,
-in one batch over all cameras, and keeps tracking the same person in each view
-from frame to frame. [NLF](https://github.com/isarandi/nlf) (Neural Localizer
-Fields) then regresses, for each view, the 3D position of 43 landmarks: points
-of the SMPL-X body template placed where anatomical markers sit, on the pelvis,
+in one image holding all the views shrunk, with 2 to 4 cameras, or else in one
+batch over all cameras (`detection_mode`), and keeps tracking the same person in
+each view from frame to frame. With `detection_trigger = "when_lost"` it runs only on the first frame
+and when a view loses the person (NLF's uncertainty then says the box holds
+nobody); in between, each view's box follows the person's keypoints, and most
+frames skip the detector. When it misses that person in a view, the view's last
+box is held for up to ten frames; the view is then flagged as held, and the
+frame reported as degraded. A held view is fused like the others while another
+view still sees the person, and while NLF still sees the person in it: a box
+that NLF's uncertainty says holds nobody, held or not, is dropped, and its view
+reported as not seeing the person. After ten such frames in a row on boxes the
+detector gives, the view leaves that box for the other people detected: the
+detector can take a robot arm for a person. A frame whose every view is held is reported
+as lost: the person may have left every view, and the held boxes would show
+only background. When part of the person is hidden, say their legs behind a
+bench, the detector boxes only what it sees; NLF is then given the box of their
+whole body instead, from their keypoints in the previous frame: given only the
+visible part, it estimates the whole body much worse.
+[NLF](https://github.com/isarandi/nlf) (Neural Localizer Fields), run as a
+TensorRT engine of its crop network (or as the released TorchScript model,
+`nlf_backend`), then regresses, for each view, the 3D position of 43 landmarks: points of the SMPL-X body
+template placed where anatomical markers sit, on the pelvis,
 the spine, the limbs, the hands, the feet and the head. Positions are metric,
 in metres, in that camera's own frame, and each comes with an uncertainty. The
 landmarks are listed in [Outputs](outputs.md#markerscsv); the template points
-they correspond to are `nlf_indices` in `settings.py`.
+they correspond to are the setting `nlf_indices`.
 
 ### 2. Fusion of the views
 
 The landmarks of every view are brought into the frame of the reference camera,
-the first of `cameras`, and averaged, each view weighted by the inverse of its
+the first of `cameras` with a world pose, and averaged, each view weighted by the inverse of its
 variance:
 
 $$
@@ -38,6 +56,9 @@ where $\mathbf{p}_{c,i}$ is landmark $i$ in camera $c$, $\sigma_{c,i}$ its
 uncertainty, and $(\mathbf{R}_c, \mathbf{t}_c)$ maps the reference frame to
 camera $c$. A landmark a view is unsure of, typically an occluded one, counts
 less in that view only. The result is then expressed in the world frame.
+Inverse-variance weighting is the default; the `fusion` setting also offers the
+unweighted `mean` or `median` of the views, the median resisting one outlying
+view out of three or more (see [Configuration](configuration.md#fusion)).
 
 Each view's landmarks form a coherent body, so averaging them keeps segment
 lengths stable and cancels the depth error a single view has. With one camera,
@@ -50,7 +71,11 @@ accurate, and ill-conditioned when cameras face each other.
 
 The fused landmarks are low-pass filtered by a causal Butterworth filter, one
 frame at a time: fourth order, 10 Hz cutoff by default (`order`, `cutoff_freq`).
-A lower cutoff is smoother and lags more.
+A lower cutoff is smoother and lags more. `filter_type = "one_euro"` selects the
+One-Euro filter instead, whose cutoff rises with speed: each coordinate is
+filtered at $f_c = f_{\min} + \beta\,|\dot{x}|$, the speed itself smoothed at
+1 Hz, so a still body is smoothed hard and a fast one followed with little lag
+(see [Configuration](configuration.md#filtering)).
 
 ### 4. Fitting the model to the person, once
 
@@ -58,8 +83,12 @@ On the first frame, the human model of
 [example-robot-data](https://github.com/Gepetto/example-robot-data/tree/devel/robots/human_description)
 is scaled from the person's height, mass and sex with anthropometric tables,
 then its segment lengths and the positions of the landmarks on its segments are
-set from the measured landmarks. The person should stand still and fully in
-view for this. The model is described in [Outputs](outputs.md#the-human-model).
+set from the measured landmarks. The posture of that first frame is then fitted
+by the moving-horizon problem on that frame alone, pulled toward the zero
+posture, and each landmark is moved onto its measurement in that posture. Both
+types of inverse kinematics start from this fit. The person should stand still
+and fully in view for this. The model is described in
+[Outputs](outputs.md#the-human-model).
 
 ### 5. Inverse kinematics
 
@@ -74,11 +103,13 @@ generated once for everybody; a new person only changes its parameters. See
 
 **Live** (`run_pipeline.py --online`, or the ROS 2 node), the work is split
 across processes. One process per camera reads it through ffmpeg into shared
-memory, and records its stream as is when recording is on. A single pipeline
-process runs the detector and NLF on the GPU and the inverse kinematics on the
-CPU. It always takes the latest image of every camera: when processing falls
-behind, frames are skipped rather than queued, so the delay does not grow. A 3D
-viewer runs in the browser. See [Live capture](live.md).
+memory, keeping only its newest frame, and records its stream as is when
+recording is on. A single pipeline
+process runs the detector and the pose estimator on the GPU and the inverse
+kinematics on the CPU. It always takes the latest image of every camera: when
+processing falls behind, frames are skipped rather than queued, so the delay
+does not grow. `run_pipeline.py` serves a 3D viewer in the browser; the ROS 2
+node shows RViz. See [Live capture](live.md).
 
 **Offline** (`run_pipeline.py --dataset ...`), the same stages run one after
 the other over recorded videos, every frame is processed, and results are
@@ -101,11 +132,14 @@ written per trial, ready to be compared with motion capture. See
 
 | Stage | Module | Main entry points |
 |---|---|---|
-| Cameras and calibration | [`rtcosmik.camera`](https://gepetto.github.io/rt-cosmik/api/camera.html) | `select_live_cameras`, `load_camera_parameters`, `Camera` |
-| Landmarks in each view | [`rtcosmik.nlf`](https://gepetto.github.io/rt-cosmik/api/nlf.html) | `NLFEstimator`, `extract_views` |
-| Fusion | [`rtcosmik.triangulation`](https://gepetto.github.io/rt-cosmik/api/triangulation.html) | `reconstruct_3d`, `triangulate_points` |
+| Cameras | [`rtcosmik.camera`](https://gepetto.github.io/rt-cosmik/api/camera.html) | `select_live_cameras`, `Camera` |
+| Calibration | [`rtcosmik.calibration`](https://gepetto.github.io/rt-cosmik/api/calibration.html) | `Calibration.load` |
+| Landmarks in each view | [`rtcosmik.front_end`](https://gepetto.github.io/rt-cosmik/api/front_end.html) | `EstimatorFrontEnd`, `PoseEstimator`, `NLFEstimator`; `Views`, `extract_views`, `PrecomputedFrontEnd` |
+| Fusion | [`rtcosmik.fusion`](https://gepetto.github.io/rt-cosmik/api/fusion.html) | `Fusion`, `triangulate_points` |
 | Filtering | [`rtcosmik.filtering`](https://gepetto.github.io/rt-cosmik/api/filtering.html) | `MarkerFilter` |
 | Model and inverse kinematics | [`rtcosmik.pipeline.solver`](https://gepetto.github.io/rt-cosmik/api/pipeline.html), [`rtcosmik.ik`](https://gepetto.github.io/rt-cosmik/api/ik.html), [`rtcosmik.human_model`](https://gepetto.github.io/rt-cosmik/api/human_model.html) | `HumanSolver` |
+| One frame, from the views to the joint angles | [`rtcosmik.pipeline.frame_pipeline`](https://gepetto.github.io/rt-cosmik/api/pipeline.html) | `FramePipeline` |
+| Ergonomics | [`rtcosmik.ergonomics`](https://gepetto.github.io/rt-cosmik/api/ergonomics.html) | `PostureReba` |
 | Live pipeline | [`rtcosmik.pipeline.pipeline`](https://gepetto.github.io/rt-cosmik/api/pipeline.html) | `PipelineProcess` |
 | Recording | [`rtcosmik.saver`](https://gepetto.github.io/rt-cosmik/api/saver.html) | `Recorder` |
-| Viewer | [`rtcosmik.viewer`](https://gepetto.github.io/rt-cosmik/api/viewer.html) | `Viewer`, `ComfiScene` |
+| Viewer | [`rtcosmik.viewer`](https://gepetto.github.io/rt-cosmik/api/viewer.html) | `Page`, `LiveView`, `RunView`, `Timeline`, `Room` |

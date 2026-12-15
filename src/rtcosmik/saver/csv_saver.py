@@ -1,10 +1,108 @@
-"""Writing landmarks and joint angles to CSV files, one row per frame."""
+"""Writing landmarks, joint angles and posture REBA to CSV files, one row per frame."""
 import csv
 from collections import OrderedDict
 import os
 
+import numpy as np
+
+from rtcosmik.ergonomics.reba import COLUMNS as REBA_COLUMNS
+
+# The timing columns and the ``FrameResult.timings_ms`` keys they come from.
+_TIMINGS = (("pose_ms", "pose"), ("yolo_ms", "yolo_ms"), ("nlf_ms", "nlf_ms"),
+            ("reconstruct_ms", "reconstruct"), ("ik_ms", "ik"))
+
+
+def status_header(num_cameras, timestamps=False):
+    """The columns that end every row of both files, in order (docs/outputs.md).
+
+    Args:
+        num_cameras: one ``view_<i>`` column per camera, and as many
+            ``time_<i>`` when ``timestamps``.
+        timestamps: add each camera's capture time, which only live runs have.
+    """
+    return (["status", "valid_views", "consecutive_lost", "restarted", "missing"]
+            + [f"view_{i}" for i in range(num_cameras)]
+            + [column for column, _ in _TIMINGS]
+            + ([f"time_{i}" for i in range(num_cameras)] if timestamps else [])
+            + ["person_changed"])
+
+
+def status_values(result, marker_names, num_cameras, timestamps=None):
+    """One processed frame's status, as an OrderedDict following
+    :func:`status_header`: what both CSV files end with, and what the ROS
+    bridge publishes on its status topic.
+
+    Args:
+        result: the frame's :class:`~rtcosmik.pipeline.frame_pipeline.FrameResult`.
+        marker_names: the landmark names, in order.
+        num_cameras: how many cameras the run has.
+        timestamps: each camera's capture time (s since the epoch), or None.
+    """
+    nan = float("nan")
+    # No ``missing`` means no view saw anyone, so no landmark was seen.
+    missing = (marker_names if result.missing is None
+               else [name for name, gone in zip(marker_names, result.missing) if gone])
+    fused, held = set(result.fused_views), set(result.held_views)
+    offline = set(result.offline_views)
+    status = OrderedDict(
+        status=result.status.value, valid_views=result.valid_views,
+        consecutive_lost=result.consecutive_lost, restarted=int(result.restarted),
+        missing=" ".join(missing))
+    for i in range(num_cameras):
+        status[f"view_{i}"] = ("offline" if i in offline else "held" if i in held
+                               else "fresh" if i in fused else "none")
+    for column, key in _TIMINGS:
+        status[column] = float(result.timings_ms.get(key, nan))
+    if timestamps is not None:
+        for i, stamp in enumerate(timestamps):
+            status[f"time_{i}"] = float(stamp)
+    # Why the person may have changed since calibration, while it holds.
+    status["person_changed"] = result.person_changed or ""
+    return status
+
+
+def frame_rows(result, marker_names, joint_names, num_cameras, timestamps=None):
+    """One processed frame as ``(markers, joint_angles, status)`` OrderedDicts.
+
+    Every processed frame has a row, LOST ones too: their markers and angles are
+    NaN, and the row still places the frame in time, so a recording can be
+    resampled. ``status`` is :func:`status_values`.
+
+    Args:
+        result: the frame's :class:`~rtcosmik.pipeline.frame_pipeline.FrameResult`.
+        marker_names, joint_names: the landmark and joint angle names, in order.
+        num_cameras: how many cameras the run has.
+        timestamps: each camera's capture time (s since the epoch), or None.
+
+    Raises:
+        ValueError: ``result.q`` does not have one value per joint angle name.
+    """
+    nan = float("nan")
+    points = (result.markers if result.markers is not None
+              else np.full((len(marker_names), 3), nan))
+    markers = OrderedDict(
+        (f"{name}_{axis}", float(value))
+        for name, point in zip(marker_names, points) for axis, value in zip("xyz", point))
+    q = result.q if result.q is not None else np.full(len(joint_names), nan)
+    if len(q) != len(joint_names):
+        raise ValueError(f"Model has {len(q)} configuration variables but "
+                         f"{len(joint_names)} joint angle names are defined")
+    angles = OrderedDict(zip(joint_names, (float(value) for value in q)))
+    return markers, angles, status_values(result, marker_names, num_cameras, timestamps)
+
+
+def reba_row(result):
+    """One processed frame's posture REBA (``result.reba``), as an OrderedDict of
+    :data:`REBA_COLUMNS`: NaN, and an empty risk level, where there is none."""
+    reba = result.reba or {}
+    blank = {column: float("nan") for column in REBA_COLUMNS}
+    blank["risk"] = ""
+    return OrderedDict((column, blank[column] if reba.get(column) is None else reba[column])
+                       for column in REBA_COLUMNS)
+
+
 class CSVSaver:
-    """Write ``markers.csv`` and ``joint_angles.csv`` in a directory, row by row.
+    """Write ``markers.csv``, ``joint_angles.csv`` and ``reba.csv`` in a directory, row by row.
 
     Every row is flushed as it is written, so a run stopped abruptly keeps what
     it had computed.
@@ -16,24 +114,34 @@ class CSVSaver:
             ``Frame``, kept as one column. None writes no markers file.
         joint_angles_header: joint angle column names. None writes no joint
             angles file.
+        status_header: columns appended, as given, to every header; see
+            :func:`status_header`.
+        reba_header: the posture REBA file's columns (frame counters, then
+            :data:`REBA_COLUMNS`; see :func:`reba_row`). None writes no REBA file.
     """
 
-    def __init__(self, save_dir, markers_header=None, joint_angles_header=None):
+    def __init__(self, save_dir, markers_header=None, joint_angles_header=None,
+                 status_header=(), reba_header=None):
         self._save_dir = save_dir
         os.makedirs(self._save_dir, exist_ok=True)
 
         # Define file paths
         self.markers_path = os.path.join(self._save_dir, "markers.csv")
         self.joint_angles_path = os.path.join(self._save_dir, "joint_angles.csv")
+        self.reba_path = os.path.join(self._save_dir, "reba.csv")
 
         # Ensure headers are immutable and ordered
         self.markers_header = self._expand_xyz(markers_header)
         self.joint_angles_header = (
             list(joint_angles_header) if joint_angles_header is not None else None
         )
+        self.reba_header = list(reba_header) if reba_header is not None else None
+        for header in (self.markers_header, self.joint_angles_header, self.reba_header):
+            if header is not None:
+                header.extend(status_header)
 
-        self.markers_file = self.joint_angles_file = None
-        self.markers_writer = self.joint_angles_writer = None
+        self.markers_file = self.joint_angles_file = self.reba_file = None
+        self.markers_writer = self.joint_angles_writer = self.reba_writer = None
 
         # Initialize files and writers with error handling
         try:
@@ -41,6 +149,7 @@ class CSVSaver:
                 self.markers_path, self.markers_header)
             self.joint_angles_file, self.joint_angles_writer = self._open(
                 self.joint_angles_path, self.joint_angles_header)
+            self.reba_file, self.reba_writer = self._open(self.reba_path, self.reba_header)
         except IOError as e:
             self.close()
             raise RuntimeError(f"Failed to open CSV files: {e}")
@@ -100,9 +209,23 @@ class CSVSaver:
         self.joint_angles_writer.writerow(list(joint_angles_dict.values()))
         self.joint_angles_file.flush()
 
+    def save_reba(self, reba_dict):
+        """Write one row of ``reba.csv``: the values of ``reba_dict``, in order.
+
+        Raises:
+            ValueError: ``reba_dict`` is not an ``OrderedDict``.
+            RuntimeError: the saver was created without a REBA header.
+        """
+        if not isinstance(reba_dict, OrderedDict):
+            raise ValueError("reba_dict must be an OrderedDict")
+        if self.reba_writer is None:
+            raise RuntimeError("CSVSaver was created without a REBA header")
+        self.reba_writer.writerow(list(reba_dict.values()))
+        self.reba_file.flush()
+
     def close(self):
         """Close all open CSV files."""
-        for file in [self.markers_file, self.joint_angles_file]:
+        for file in [self.markers_file, self.joint_angles_file, self.reba_file]:
             if file and not file.closed:
                 file.close()
 

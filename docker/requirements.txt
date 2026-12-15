@@ -4,7 +4,7 @@
 numpy==1.26.4
 quadprog==0.1.13
 opencv-python==4.11.0.86
-meshcat==0.3.2
+viser==1.1.1
 pandas==2.3.3
 ultralytics==8.4.14
 ultralytics-thop==2.0.18

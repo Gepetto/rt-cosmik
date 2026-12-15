@@ -6,8 +6,7 @@ Segment frames built from the landmarks, scaling of the model to the person
 """
 import pinocchio as pin
 import numpy as np 
-from scipy.spatial.transform import Rotation as R
-from typing import List, Tuple, Dict
+from typing import List, Dict
 from rtcosmik.utils.linear_algebra_utils import col_vector_3D
 import logging 
 LOGGER = logging.getLogger(__name__)
@@ -50,8 +49,6 @@ SGTS_MKS_MAPPING = {
      "left_foot":     ['LTOE','L5MHD','LHEE'],       
     }
 
-
-#Build inertia matrix from 6 inertia components
 
 #Function that takes as input a matrix and orthogonalizes it
 #Its mainly used to orthogonalize rotation matrices constructed by hand
@@ -104,9 +101,6 @@ def get_left_upperarm_pose(mks_positions, gender='m', subject_height= 1.80):
     pose[:3, 2] = Z.flatten()
     pose[:3, 3] = shoulder_center.flatten()
     pose[:3, :3] = orthogonalize_matrix(pose[:3, :3])
-
-    # print("Upperarm Left Pose:\n", pose)  # Impression pour débogage
-    # check_orthogonality(pose)  # Ajoutez cette ligne pour vérifier l'orthogonalité
 
     return pose
 
@@ -356,47 +350,20 @@ def get_pelvis_pose(mks_positions, gender='m', subject_height= 1.80):
     the X, Y, and Z axes of the pelvis coordinate system. Finally, it constructs the 
     pose matrix and ensures it is orthogonal.
     Parameters:
-    mocap_mks_positions (dict): A dictionary containing the positions of the  markers.
+    mks_positions (dict): A dictionary containing the positions of the  markers.
                                 The keys include 'RPSI', 'LPSI', 'RASI', 
                                 'LASI'.
+    gender, subject_height: not used: the arguments every segment's pose takes.
     Returns:
     numpy.ndarray: A 4x4 pose matrix representing the pelvis pose.
     """
-
-    if gender == 'm':
-        ratio_x = 0.335
-        ratio_y = -0.032
-        ratio_z = 0.0
-    else : 
-        ratio_x = 0.34
-        ratio_y = 0.049
-        ratio_z = 0.0
-
     pose = np.eye(4,4)
-    center_PSIS = []
-    center_ASIS = []
-    center_right_ASIS_PSIS = []
-    center_left_ASIS_PSIS = []
-    LJC=np.zeros((3,1))
-
-    dist_rPL_lPL = np.linalg.norm(mks_positions["RASI"]-mks_positions["LASI"])
-    virtual_pelvis_pose = get_virtual_pelvis_pose(mks_positions)
-    LJC = virtual_pelvis_pose[:3, 3].reshape(3,1)
-
-
     center_PSIS = (mks_positions['RPSI'] + mks_positions['LPSI']).reshape(3,1)/2.0
     center_ASIS = (mks_positions['RASI'] + mks_positions['LASI']).reshape(3,1)/2.0
     
     center_right_ASIS_PSIS = (mks_positions['RPSI'] + mks_positions['RASI']).reshape(3,1)/2.0
     center_left_ASIS_PSIS = (mks_positions['LPSI'] + mks_positions['LASI']).reshape(3,1)/2.0
-    
-    offset_local = col_vector_3D(
-                                -ratio_x * dist_rPL_lPL,
-                                +ratio_y * dist_rPL_lPL,
-                                ratio_z * dist_rPL_lPL
-                                )
-    LJC = LJC + virtual_pelvis_pose[:3, :3] @ offset_local
- 
+
     X = center_ASIS - center_PSIS
     X = X/np.linalg.norm(X)
     Z = center_right_ASIS_PSIS - center_left_ASIS_PSIS
@@ -448,9 +415,6 @@ def get_left_lowerarm_pose(mks_positions, gender='m', subject_height= 1.80):
     pose[:3, 3] = elbow_center.flatten()
     pose[:3, :3] = orthogonalize_matrix(pose[:3, :3])
 
-    # print("Lowerarm Left Pose:\n", pose)  # Impression pour débogage
-    # check_orthogonality(pose)  # Ajoutez cette ligne pour vérifier l'orthogonalité
-
     return pose
 
 
@@ -494,40 +458,34 @@ def get_right_upperarm_pose(mks_positions, gender='m', subject_height= 1.80):
 
     return pose
 
-#construct abdomen frame and get its pose (middle thoracic joint in urdf)
 def get_thorax_pose(mks_positions, gender='m', subject_height= 1.80):
-    #pelvis + distance selon y
     """
-    Calculate the abdomen pose matrix from  marker positions.
-    The function computes the abdomen pose based on the positions of specific markers.
-    It first determines the center points of the PSIS and ASIS markers, then calculates
-    the X, Y, and Z axes of the abdomen coordinate system. Finally, it constructs the 
-    pose matrix and ensures it is orthogonal.
+    Calculate the thorax pose matrix from marker positions.
+    The thoracic joint lies on the line from the pelvis to the middle of the
+    shoulders, the abdomen's length above the pelvis (a ratio of the subject's
+    height, by gender); this does not depend on the frame the markers are in.
+    The axes are the pelvis's: X from the mid-PSIS to the mid-ASIS, Z to the
+    right, Y up, orthogonalized.
     Parameters:
-    mks_positions (dict): A dictionary containing the positions of the  markers.
-                                The keys include 'RPSI', 'LPSI', 'RASI', 
-                                'LASI'.
+    mks_positions (dict): A dictionary containing the positions of the markers.
+                                The keys include 'RPSI', 'LPSI', 'RASI',
+                                'LASI', 'RSHO', 'LSHO', 'C7'.
+    gender (str): 'm' or 'f'.
+    subject_height (float): the subject's height, in metres.
     Returns:
-    numpy.ndarray: A 4x4 pose matrix representing the abdomen pose.
+    numpy.ndarray: A 4x4 pose matrix representing the thorax pose.
     """
-    if gender == 'm' : 
+    if gender == 'm' :
         abdomen_ratio = 0.0839
-    else : 
+    else :
         abdomen_ratio = 0.0776
-    
-    pelvis_pose =(get_pelvis_pose(mks_positions,gender)[:3,3]).reshape(3,1)
-    torso_pose = (get_torso_pose(mks_positions)[:3,3]).reshape(3,1)
-    direction = torso_pose - pelvis_pose                     
-    direction = direction / np.linalg.norm(direction)  
 
-    p_local=col_vector_3D(0.0, subject_height * abdomen_ratio,0.0)
+    pelvis = get_pelvis_pose(mks_positions, gender)[:3,3].reshape(3,1)
+    torso = get_torso_pose(mks_positions)[:3,3].reshape(3,1)
+    direction = torso - pelvis
+    direction = direction / np.linalg.norm(direction)
 
-    p_global = (get_pelvis_pose(mks_positions,gender)[:3,:3].reshape(3,3) @ p_local).reshape(3,1)
-    
     pose = np.eye(4,4)
-    X, Y, Z = [], [], []
-    center_PSIS = []
-    center_ASIS = []
 
     center_PSIS = (mks_positions['RPSI'] + mks_positions['LPSI']).reshape(3,1)/2.0
     center_ASIS = (mks_positions['RASI'] + mks_positions['LASI']).reshape(3,1)/2.0
@@ -545,11 +503,11 @@ def get_thorax_pose(mks_positions, gender='m', subject_height= 1.80):
     pose[:3,0] = X.reshape(3,)
     pose[:3,1] = Y.reshape(3,)
     pose[:3,2] = Z.reshape(3,)
-    pose[:3,3] = ((get_pelvis_pose(mks_positions,gender)[:3,3]).reshape(3,1)+ (direction*p_global)).reshape(3,)
+    pose[:3,3] = (pelvis + direction * subject_height * abdomen_ratio).reshape(3,)
     pose[:3,:3] = orthogonalize_matrix(pose[:3,:3])
 
     return pose
- 
+
 
 def get_head_pose(mks_positions, gender='m', subject_height= 1.80):
     """
@@ -558,49 +516,30 @@ def get_head_pose(mks_positions, gender='m', subject_height= 1.80):
     The matrix includes rotation and translation components derived from the positions
     of specific markers.
     Parameters:
-    mks_positions (dict): A dictionary containing the positions of  markers.
-                                Expected keys are either 'C7', 'Head', 'RSHO', 'LSHO', 'REar', 'LEar' or 'RSHO', 'LSHO', 'FHD', 'BHD', 'RHD', 'LHD'. Each key should map to a 
+    mks_positions (dict): A dictionary containing the positions of  markers:
+                                'C7', 'Head', 'RSHO', 'LSHO', 'REar', 'LEar', each a
                                 numpy array of shape (3,).
     Returns:
     numpy.ndarray: A 4x4 transformation matrix representing the head pose.
     """
 
     pose = np.eye(4)
-
-    # default origin (your current behavior)
     shoulder_center = (mks_positions['RSHO'] + mks_positions['LSHO']) / 2.0
-    head_center = shoulder_center
 
-    X = Y = Z = None
+    Y = (mks_positions['Head'] - shoulder_center).reshape(3, 1)
+    Y = Y / np.linalg.norm(Y)
 
-    if 'Head' in mks_positions:
-        top_head = mks_positions['Head']
+    Z = (mks_positions['REar'] - mks_positions['LEar']).reshape(3, 1)
+    Z = Z / np.linalg.norm(Z)
 
-        Y = (top_head - shoulder_center).reshape(3, 1)
-        Y = Y / np.linalg.norm(Y)
+    X = np.cross(Y, Z, axis=0)        # X in WORLD coords
+    X = X / np.linalg.norm(X)
+    Z = np.cross(X, Y, axis=0)        # re-orthogonalize
+    Z = Z / np.linalg.norm(Z)
 
-        Z = (mks_positions['REar'] - mks_positions['LEar']).reshape(3, 1)
-        Z = Z / np.linalg.norm(Z)
-
-        X = np.cross(Y, Z, axis=0)        # X in WORLD coords
-        X = X / np.linalg.norm(X)
-        Z = np.cross(X, Y, axis=0)        # re-orthogonalize
-        Z = Z / np.linalg.norm(Z)
-
-        # special origin: ONLY if both Head and C7 exist
-        if 'C7' in mks_positions:
-            ear_width = np.linalg.norm(mks_positions['REar'] - mks_positions['LEar'])
-            dx = 0.70*ear_width     # meters if markers are in meters
-            head_center = mks_positions['C7'] + dx * X.reshape(3,)
-
-    else:
-        # unchanged fallback branch
-        X = (mks_positions['FHD'] - mks_positions['BHD'])
-        X = X / np.linalg.norm(X)
-        Z = (mks_positions['RHD'] - mks_positions['LHD'])
-        Z = Z / np.linalg.norm(Z)
-        Y = np.cross(Z, X, axis=0)
-        Z = np.cross(X, Y, axis=0)
+    # The origin: in front of C7 by 0.7 times the ears' distance.
+    ear_width = np.linalg.norm(mks_positions['REar'] - mks_positions['LEar'])
+    head_center = mks_positions['C7'] + 0.70 * ear_width * X.reshape(3,)
 
     pose[:3, 0] = X.reshape(3,)
     pose[:3, 1] = Y.reshape(3,)
@@ -610,7 +549,6 @@ def get_head_pose(mks_positions, gender='m', subject_height= 1.80):
     return pose
 
 
-#construct torso frame and get its pose from a dictionnary of mks positions and names
 def get_torso_pose(mks_positions, gender='m', subject_height= 1.80):
     """
     Calculate the torso pose matrix from  marker positions.
@@ -653,7 +591,6 @@ def get_right_lowerarm_pose(mks_positions, gender='m', subject_height= 1.80):
     """
     Calculate the pose of the right lower arm based on  marker positions.
     The function computes the transformation matrix (pose) of the right lower arm using the positions of specific markers.
-    It first checks for the presence of 'RMELB' in the marker positions to determine which set of markers to use.
     The pose is represented as a 4x4 homogeneous transformation matrix.
     Parameters:
     mks_positions (dict): A dictionary containing the positions of  markers. The keys are marker names,
@@ -770,15 +707,17 @@ def get_left_hand_pose(mks_positions, gender='m', subject_height=1.80):
 
 
 def get_local_mks_positions(sgts_poses: Dict, mks_positions: Dict, sgts_mks_dict: Dict)-> Dict:
-    """_Get the local 3D position of the markers_
+    """Each marker's position in the frame of the segment it is attached to.
 
     Args:
-        sgts_poses (Dict): _sgts_poses corresponds to a dictionnary to segments poses and names, constructed from global mks positions_
-        mks_positions (Dict): _mks_positions is a dictionnary of lstm mks names and 3x1 global positions_
-        sgts_mks_dict (Dict): _sgts_mks_dict a dictionnary containing the segments names, and the corresponding list of lstm mks names attached to the segment_
+        sgts_poses (Dict): segment name -> 4x4 pose in the world, as
+            :func:`construct_segments_frames` gives them.
+        mks_positions (Dict): marker name -> 3x1 position in the world.
+        sgts_mks_dict (Dict): segment name -> the names of the markers attached to it.
 
     Returns:
-        Dict: _returns a dictionnary of lstm mks names and their 3x1 local positions_
+        Dict: marker name -> 3x1 position in its segment's frame; markers whose
+        segment has no pose are left out.
     """
     mks_local_positions = {}
 
@@ -805,113 +744,45 @@ def get_local_mks_positions(sgts_poses: Dict, mks_positions: Dict, sgts_mks_dict
 
     return mks_local_positions
 
-def get_local_segments_positions(sgts_poses: Dict)->Dict:
-    """_Get the local positions of the segments_
+#: Each segment's parent in the model's kinematic tree; the pelvis is its base.
+SEGMENT_PARENTS = {
+    "thorax": "pelvis", "torso": "thorax", "head": "thorax",
+    "right_upperarm": "torso", "left_upperarm": "torso",
+    "right_lowerarm": "right_upperarm", "left_lowerarm": "left_upperarm",
+    "right_hand": "right_lowerarm", "left_hand": "left_lowerarm",
+    "right_upperleg": "pelvis", "left_upperleg": "pelvis",
+    "right_lowerleg": "right_upperleg", "left_lowerleg": "left_upperleg",
+    "right_foot": "right_lowerleg", "left_foot": "left_lowerleg",
+}
+
+
+def get_local_segments_positions(sgts_poses: Dict) -> Dict:
+    """Each segment's origin in its parent's frame (:data:`SEGMENT_PARENTS`).
 
     Args:
-        sgts_poses (Dict): _a dictionnary of segment poses_
+        sgts_poses (Dict): segment name -> 4x4 pose in the world, as
+            :func:`construct_segments_frames` gives them.
 
     Returns:
-        Dict: _returns a dictionnary of local positions for each segment except pelvis_
+        Dict: segment name -> (3,) position in its parent's frame; the pelvis,
+        the base, has none, and neither has a segment whose parent is missing
+        (its markers were not all seen).
     """
-    # Initialize the dictionary to store local positions
-    local_positions = {}
-
-    # Pelvis is the base, so it does not have a local position
-    if "pelvis" in sgts_poses:
-        pelvis_pose = sgts_poses["pelvis"]
-    
-    # Compute local positions for each segment
-    # Thorax with respect to pelvis
-    if "thorax" in sgts_poses:
-        thorax_global = sgts_poses["thorax"]
-        local_positions["thorax"] = (np.linalg.inv(pelvis_pose) @ thorax_global @ np.array([0, 0, 0, 1]))[:3]
-    
-    # Torso with respect to thorax
-    if "torso" in sgts_poses:
-        torso_global = sgts_poses["torso"]
-        thorax_global = sgts_poses["thorax"]
-        local_positions["torso"] = (np.linalg.inv(thorax_global) @ torso_global @ np.array([0, 0, 0, 1]))[:3]
-        #need to adjust torso frame to aligned it with thorax and pelvis frames.
-
-    # Head with respect to thorax
-    if "head" in sgts_poses:
-        head_global = sgts_poses["head"]
-        thorax_global = sgts_poses["thorax"]
-        local_positions["head"] = (np.linalg.inv(thorax_global) @ head_global @ np.array([0, 0, 0, 1]))[:3]
-
-    # Upperarm with respect to torso
-    if "right_upperarm" in sgts_poses:
-        upperarm_global = sgts_poses["right_upperarm"]
-        torso_global = sgts_poses["torso"]
-        local_positions["right_upperarm"] = (np.linalg.inv(torso_global) @ upperarm_global @ np.array([0, 0, 0, 1]))[:3]
-
-    if "left_upperarm" in sgts_poses:
-        upperarm_global = sgts_poses["left_upperarm"]
-        torso_global = sgts_poses["torso"]
-        local_positions["left_upperarm"] = (np.linalg.inv(torso_global) @ upperarm_global @ np.array([0, 0, 0, 1]))[:3]
-
-    # Lowerarm with respect to upperarm
-    if "right_lowerarm" in sgts_poses:
-        lowerarm_global = sgts_poses["right_lowerarm"]
-        upperarm_global = sgts_poses["right_upperarm"]
-        local_positions["right_lowerarm"] = (np.linalg.inv(upperarm_global) @ lowerarm_global @ np.array([0, 0, 0, 1]))[:3]
-
-    if "left_lowerarm" in sgts_poses:
-        lowerarm_global = sgts_poses["left_lowerarm"]
-        upperarm_global = sgts_poses["left_upperarm"]
-        local_positions["left_lowerarm"] = (np.linalg.inv(upperarm_global) @ lowerarm_global @ np.array([0, 0, 0, 1]))[:3]
-
-    # Hand with respect to lowerarm
-    if "right_hand" in sgts_poses:
-        hand_global = sgts_poses["right_hand"]
-        lowerarm_global = sgts_poses["right_lowerarm"]
-        local_positions["right_hand"] = (np.linalg.inv(lowerarm_global) @ hand_global @ np.array([0, 0, 0, 1]))[:3]
-
-    if "left_hand" in sgts_poses:
-        hand_global = sgts_poses["left_hand"]
-        lowerarm_global = sgts_poses["left_lowerarm"]
-        local_positions["left_hand"] = (np.linalg.inv(lowerarm_global) @ hand_global @ np.array([0, 0, 0, 1]))[:3]
-            
-    # Thigh with respect to pelvis
-    if "right_upperleg" in sgts_poses:
-        thigh_global = sgts_poses["right_upperleg"]
-        local_positions["right_upperleg"] = (np.linalg.inv(pelvis_pose) @ thigh_global @ np.array([0, 0, 0, 1]))[:3]
-
-    if "left_upperleg" in sgts_poses:
-        thigh_global = sgts_poses["left_upperleg"]
-        local_positions["left_upperleg"] = (np.linalg.inv(pelvis_pose) @ thigh_global @ np.array([0, 0, 0, 1]))[:3]
-
-    # Shank with respect to thigh
-    if "right_lowerleg" in sgts_poses:
-        shank_global = sgts_poses["right_lowerleg"]
-        thigh_global = sgts_poses["right_upperleg"]
-        local_positions["right_lowerleg"] = (np.linalg.inv(thigh_global) @ shank_global @ np.array([0, 0, 0, 1]))[:3]
-
-    if "left_lowerleg" in sgts_poses:
-        shank_global = sgts_poses["left_lowerleg"]
-        thigh_global = sgts_poses["left_upperleg"]
-        local_positions["left_lowerleg"] = (np.linalg.inv(thigh_global) @ shank_global @ np.array([0, 0, 0, 1]))[:3]
-
-    # Foot with respect to shank
-    if "right_foot" in sgts_poses:
-        foot_global = sgts_poses["right_foot"]
-        shank_global = sgts_poses["right_lowerleg"]
-        local_positions["right_foot"] = (np.linalg.inv(shank_global) @ foot_global @ np.array([0, 0, 0, 1]))[:3]
-    
-    if "left_foot" in sgts_poses:
-        foot_global = sgts_poses["left_foot"]
-        shank_global = sgts_poses["left_lowerleg"]
-        local_positions["left_foot"] = (np.linalg.inv(shank_global) @ foot_global @ np.array([0, 0, 0, 1]))[:3]
-    return local_positions
+    return {segment: (np.linalg.inv(sgts_poses[parent]) @ sgts_poses[segment]
+                      @ np.array([0, 0, 0, 1]))[:3]
+            for segment, parent in SEGMENT_PARENTS.items()
+            if segment in sgts_poses and parent in sgts_poses}
 
 def construct_segments_frames(mks_positions, gender='m', subject_height=1.80): 
     """
     Constructs a dictionary of segment poses from  marker positions.
     Args:
-        mocap_mks_positions (dict): A dictionary containing the positions of  markers.
+        mks_positions (dict): A dictionary containing the positions of  markers.
+        gender, subject_height: passed to each segment's pose function.
     Returns:
-        dict: A dictionary where keys are segment names (e.g., 'torso', 'upperarmR') and values are the corresponding poses.
+        dict: A dictionary where keys are segment names (e.g., 'torso', 'right_upperarm')
+        and values are the corresponding poses; a segment whose markers are not
+        all present is left out.
     """
     
     # Check if all required markers are in the dataset for each segment
@@ -1005,7 +876,7 @@ MKS_COSMIK_2_JOINTS = {
 
 def scale_human_model(model, mks_dict, gender='m', subject_height=1.80):
     """
-    Scales the segment lenghts a human Pinocchio model only.
+    Scale the segment lengths of a human Pinocchio model, and only them.
 
     Parameters
     ----------
@@ -1042,7 +913,7 @@ def scale_human_model(model, mks_dict, gender='m', subject_height=1.80):
         for joint_name in joint_names:
             joint_id = model.getJointId(joint_name)
             if joint_id == 0:
-                LOGGER.info(f"[WARN] Joint '{joint_name}' not found in model.")
+                LOGGER.warning(f"[WARN] Joint '{joint_name}' not found in model.")
                 continue
 
             if joint_name=="right_hip_Z" or joint_name=="left_hip_Z" or joint_name=="right_shoulder_Z" or joint_name=="left_shoulder_Z": # only 3D scaling of the model for this joints
@@ -1055,6 +926,82 @@ def scale_human_model(model, mks_dict, gender='m', subject_height=1.80):
             LOGGER.info(f"[INFO] Updated joint '{joint_name}' (ID {joint_id}) using segment '{segment_name}'")
 
     return model
+
+
+#: Half-width of a locked joint's position window, in radians. See
+#: apply_joint_locks for why this is not zero.
+LOCK_HALF_WIDTH = 1e-4
+
+
+def apply_joint_locks(model, locked_joints):
+    """Pin the named joints to zero by collapsing their position limits.
+
+    Some marker sets cannot observe every degree of freedom. Without markers
+    beyond the wrist, or with a single one on the back, the wrist DoF are
+    unobservable and the thoracic ones badly under-determined: free, they would
+    absorb error and corrupt the joints that *are* observable, through the
+    kinematic chain.
+
+    Locking is done through the position limits rather than by building a reduced
+    model: both IK backends already enforce the limits as box constraints, the
+    limits are part of the OCP fingerprint -- so a lock change forces a
+    regeneration instead of silently reusing a mismatched artefact -- and nq/nv
+    stay put, which keeps every joint name, frame id and CSV column aligned with
+    an unlocked run.
+
+    The window is narrow but deliberately not zero. acados solves the QP with an
+    interior-point method, and a zero-width box has no strict interior for it to
+    stay inside: locking to exactly [0, 0] made 22% of frames fail with
+    ACADOS_MINSTEP and dragged the per-frame p95 from 8 ms to 337 ms. At 1e-4 rad
+    the joint is fixed for any practical purpose -- 0.006 degrees, tens of
+    microns at the fingertip -- and the QP stays well conditioned.
+
+    Args:
+        model: the pinocchio model, modified in place.
+        locked_joints: joint names to pin. Unknown names raise, because a typo
+            here would silently leave a DoF free.
+
+    Returns:
+        The same model.
+    """
+    for name in locked_joints or []:
+        if not model.existJointName(name):
+            raise ValueError(
+                f"cannot lock unknown joint {name!r}; "
+                f"model joints are {list(model.names)[1:]}")
+        joint = model.joints[model.getJointId(name)]
+        span = slice(joint.idx_q, joint.idx_q + joint.nq)
+        model.lowerPositionLimit[span] = -LOCK_HALF_WIDTH
+        model.upperPositionLimit[span] = LOCK_HALF_WIDTH
+    return model
+
+
+def unobserved_joints(model, markers, locked=()):
+    """The joints no tracked marker observes, which nothing in the marker cost moves.
+
+    A joint is observed when at least one of ``markers`` sits on the segment it
+    moves or further down the chain. Locked joints are left out: they are held
+    at zero anyway. Only joints that nothing observes are found, not weakly
+    observed ones, such as the split of the trunk's bend between the lumbar and
+    thoracic joints when the lumbar segment carries no marker.
+
+    Args:
+        model: the pinocchio model, carrying a frame per marker.
+        markers: names of the tracked markers.
+        locked: names of the locked joints.
+
+    Returns:
+        The joint names, in model order.
+    """
+    carriers = set()
+    for name in markers:
+        if not model.existFrame(name):
+            raise ValueError(f"marker {name!r} has no frame in the model")
+        carriers.add(model.frames[model.getFrameId(name)].parentJoint)
+    return [model.names[j] for j in range(1, model.njoints)
+            if model.names[j] not in locked
+            and not carriers.intersection(model.subtrees[j])]
+
 
 def mks_registration(model, mks_dict, gender='m', subject_height=1.80):
     """
@@ -1084,9 +1031,6 @@ def mks_registration(model, mks_dict, gender='m', subject_height=1.80):
 
     mks_local_positions=get_local_mks_positions(construct_segments_frames(mks_dict, gender, subject_height), mks_dict, sgts_mks_dict)
     
-
-    # Hardcoded mapping: marker_name -> joint_name_in_model
-    # (hoisted to module scope: MKS_COSMIK_2_JOINTS)
 
     inertia = pin.Inertia.Zero()
 
@@ -1128,7 +1072,7 @@ def recalibrate_marker_frames_in_joint_space(model, q_ref: np.ndarray, mks_dict:
     model : pin.Model
     q_ref : np.ndarray
         Reference configuration (output of a first IK).
-    mks_world_dict : dict[str, np.ndarray]
+    mks_dict : dict[str, np.ndarray]
         Marker positions in world, same frame as forward kinematics.
     marker_names : list[str]
         Markers to recalibrate (typically settings.marker_names).

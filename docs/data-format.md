@@ -2,9 +2,8 @@
 
 RT-COSMIK reads recordings and calibrations in one layout, the one of the
 [COMFI dataset](https://doi.org/10.5281/zenodo.17223909). The
-[sample trial](getting-started.md) is a small example of it, and
-[cams_calibration](https://github.com/Gepetto/cams_calibration) writes
-calibrations in it directly.
+[sample trial](getting-started.md) is a small example of it, and the
+[calibration scripts](own-cameras.md#2-calibrate-them) write calibrations in it.
 
 ## Layout
 
@@ -29,12 +28,15 @@ gender: female    # or male
 ```
 
 Camera ids are free integers, the same in every file name: `camera_0`,
-`camera_2`, ... The videos of one trial must be synchronized frame by frame.
+`camera_2`, ... The videos of one trial must be synchronized frame by frame,
+unless each has its capture times beside it (`camera_<i>_times.txt`), as a live
+session records them: the images are then paired by time. `.mkv` videos are read
+too.
 
 COMFI also provides `robot/` (robot base pose and joint states), `mocap/` (the
 marker-based reference) and `forces/`. RT-COSMIK does not need them to run; the
 3D viewer draws the robot from them, and `compare_to_mocap.py` reads `mocap/` (see
-[offline.md](offline.md)).
+[Recorded data and evaluation](offline.md)).
 
 ## Camera pose convention
 
@@ -74,8 +76,11 @@ Read your own back with:
 
 ```python
 from rtcosmik.camera.cam_utils import describe_camera_placement
-describe_camera_placement("<dataset>/cam_params/<participant>")
+print(describe_camera_placement("<dataset>/cam_params/<participant>"))
 ```
+
+It gives the position of each camera that has a world pose. A rig calibrated
+with the checkerboard and the wand has one: its reference camera's.
 
 **Converting from OpenCV.** `cv2.solvePnP` and most aruco helpers give you the
 *opposite* transform — the world/marker expressed in camera coordinates
@@ -120,8 +125,8 @@ Pairs hold `R`, `T` in `cv2.stereoCalibrate`'s own convention (`p_b = R @ p_a + 
 so they are saved exactly as OpenCV writes them — no inversion. They are chained
 from the reference camera, in either direction, by the shortest path. Only the
 **reference** camera needs a world pose; every other camera is placed relative to
-it. Live runs make an anchored camera the reference when the first camera
-requested has no world pose.
+it. Runs make an anchored camera the reference when the first camera requested
+has no world pose.
 
 Without any anchor the reference camera's own frame becomes the world frame, with
 a warning. Joint angles are unaffected, since they depend only on relative
@@ -130,16 +135,16 @@ coordinates.
 
 ## Calibrating a rig
 
-[cams_calibration](https://github.com/Gepetto/cams_calibration) produces this
-layout directly, and installs it here:
+The calibration scripts write this layout into `config/cam_params/`
+(see [Your own cameras](own-cameras.md#2-calibrate-them)):
 
 ```bash
-python3 scripts/calibrate_cameras.py --cameras 0 2 4 6 --install
-python3 scripts/set_world_frame.py   --cameras 0 2 4 6 --install
+python3 scripts/python/calibration/calibrate_cameras.py --cameras 0 2 4 6
+python3 scripts/python/calibration/set_world_frame.py   --cameras 0 2 4 6
 ```
 
-It also records a `cameras.yaml` naming the USB port behind each camera id.
+`calibrate_cameras.py` also records a `cameras.yaml` naming the USB port behind each camera id.
 Live runs match on it instead of trusting the v4l2 index, so a recabled rig is
 remapped rather than silently paired with the wrong calibration. See
-[live.md](live.md#which-cameras-are-used).
+[Live capture](live.md#which-cameras-are-used).
 

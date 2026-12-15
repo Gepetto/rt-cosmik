@@ -10,7 +10,7 @@
     "workspaceMount": "source=${localWorkspaceFolder},target=/root/workspace/rt-cosmik,type=bind",
     "workspaceFolder": "/root/workspace/rt-cosmik",
     "remoteUser": "root",
-    // OpenCV windows (camera calibration, camera preview) draw on the host's X server.
+    // The camera calibration's OpenCV windows draw on the host's X server.
     "initializeCommand": "xhost +si:localuser:root || true",
     "containerEnv": {
         "DISPLAY": "${localEnv:DISPLAY}",

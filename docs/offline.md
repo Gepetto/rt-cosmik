@@ -16,14 +16,18 @@ python3 scripts/python/core/run_pipeline.py \
 
 Results land in `output/1012/Lifting/<variant>/`, mirroring the dataset layout.
 The variant names the settings that distinguish one run from another - the
-camera count and the IK method - so switching solver or cameras writes a new
-directory instead of overwriting the previous run:
+camera count and the IK method, then the pose estimator and the preset when
+they are not the defaults - so switching solver, cameras, estimator or preset
+writes a new directory instead of overwriting the previous run:
 
 ```
 output/1012/Lifting/4cam_mhe_acados/     # settings.ik_type = "mhe", mhe_backend = "acados" (default)
 output/1012/Lifting/4cam_mhe_fatrop/     # mhe_backend = "fatrop"
 output/1012/Lifting/4cam_sbs/            # settings.ik_type = "sbs"
 output/1012/Lifting/1cam_mhe_acados/     # --cameras 0
+output/1012/Lifting/4cam_mhe_acados_instanthmr/       # pose_estimator = "instanthmr"
+output/1012/Lifting/4cam_mhe_acados_budget/           # preset = "budget"
+output/1012/Lifting/4cam_mhe_acados_landmarks-sam3d/  # --landmarks DIR/sam3d, named by its folder
 ```
 
 Each directory holds:
@@ -32,35 +36,56 @@ Each directory holds:
 |---|---|
 | `joint_angles.csv` | pelvis position and orientation, then the 36 joint angles, per frame |
 | `markers.csv`      | the fused 3D landmarks per frame, in metres, world frame |
+| `reba.csv`         | the posture REBA score per frame |
 
 Alongside them, `run_info.json` records the full configuration (cameras,
-subject, IK type and solver settings, filter, frame counts, model root frame),
-which the evaluation tools read. Only the discriminating knobs go in the
+subject, front end, NLF backend, detection mode and trigger, IK type and solver
+settings, filter, frame counts, model root frame),
+which the evaluation tools read. Ctrl-C ends a run once the frame in hand is
+written: the files keep every frame processed, `run_info.json` has
+`"interrupted": true`, and the script exits with status 130. Only the discriminating knobs go in the
 directory name; everything else is recorded there. Columns, units and frames are
-detailed in [outputs.md](outputs.md).
+detailed in [Outputs and the human model](outputs.md).
 
 Useful flags:
 
 ```bash
---cameras 0 2          # use a subset; the first is the triangulation reference frame
+--cameras 0 2          # use a subset; the first with a world pose is the reference
                        # a single camera works too (NLF's monocular 3D is used)
 --out DIR              # write somewhere other than output/<participant>/<task>
 --no-save              # visualise only
+--landmarks DIR        # replay another pose estimator's landmarks instead of running NLF
+                       # (docs/howto/pose-estimator.md)
 ```
 
-Meshcat prints a viewer URL at startup for live 3D inspection. When the trial
-comes from a dataset (`--dataset/--participant/--task`), the estimated body is
-drawn in the room it was recorded in, as COMFI's own example viewer draws it:
-the floor, the cameras used, and for `RobotPolishing`/`RobotWelding` the table
-and the Franka Panda, which follows its recorded joint states frame by frame.
-It is on by default (`viewer_scene` in `settings.py`); whatever the dataset
-lacks is left out, and runs that are not a dataset trial (live cameras,
-`--trial-dir`, `--videos`) show the body alone. For example:
+A run prints the URL of its viewer at startup: the body and the landmarks in
+3D, the cameras with their images and the landmarks projected into them, and
+plots of the joint angles, the REBA score and each frame's status. The page
+follows the run; move the **frame** slider, or press **Play**, to look back
+through it, and take the slider to its end to follow again. Images are kept ten
+times a second of the recording. Run from a terminal, the viewer stays open at
+the end until Enter; from a script, it closes with the run. It is served on
+this computer only, on port 8080 or the next free one: from another computer,
+forward it over SSH (`ssh -L 8080:127.0.0.1:8080 <this computer>`).
+
+<video controls preload="metadata" width="100%" src="assets/viewer/offline.mp4"></video>
+
+([Download the video](assets/viewer/offline.mp4) if it does not play here. A recorded
+run that has ended, played back from its start with Play.)
+
+When the trial comes from a dataset (`--dataset/--participant/--task`), the
+estimated body is drawn in the room it was recorded in, as COMFI's own example
+viewer draws it: the floor, the force plates, and for
+`RobotPolishing`/`RobotWelding` the table and the Franka Panda, which follows
+its recorded joint states frame by frame. It is on by default (`viewer_scene`
+in `settings.py`); whatever the dataset lacks is left out, and runs that are
+not a dataset trial (`--trial-dir`, `--videos`) show the body, the landmarks
+and the cameras alone. For example:
 
 ```bash
 python3 scripts/python/core/run_pipeline.py --dataset /path/to/COMFI \
     --participant 1012 --task RobotWelding --no-save
-# open the printed http://127.0.0.1:7000/static/ URL
+# open the printed http://127.0.0.1:8080 URL
 COMFI_ROOT=/path/to/COMFI python3 -m pytest tests/unit/viewer/test_comfi_scene.py
 ```
 
@@ -90,7 +115,7 @@ python3 scripts/python/eval/compare_to_mocap.py \
     1cam=output/1012/Lifting/1cam_mhe_acados \
     2cam=output/1012/Lifting/2cam_mhe_acados \
     4cam=output/1012/Lifting/4cam_mhe_acados \
-    --plots output/1012/eval_Lifting --meshcat
+    --plots output/1012/eval_Lifting --viewer
 ```
 
 Any labels work, so the same command compares IK methods instead of camera
@@ -101,8 +126,17 @@ python3 scripts/python/eval/compare_to_mocap.py \
     --reference /path/to/COMFI/mocap/aligned/1012/Lifting \
     sbs=output/1012/Lifting/4cam_sbs \
     mhe=output/1012/Lifting/4cam_mhe_acados \
-    --plots output/1012/eval_ik --meshcat
+    --plots output/1012/eval_ik --viewer
 ```
+
+`--viewer` replays the runs and the motion capture together, each as a posed
+body with its markers, beside their REBA scores. Here the
+[sample trial](getting-started.md), the motion capture in black and RT-COSMIK in
+blue:
+
+<video controls preload="metadata" width="100%" src="assets/viewer/comparison.mp4"></video>
+
+([Download the video](assets/viewer/comparison.mp4) if it does not play here.)
 
 Before anything is compared, the runs are **time-aligned** to the mocap. The
 cameras are synchronised with each other but not with the mocap, so a single
@@ -122,27 +156,22 @@ numbers for a spreadsheet):
 | `marker_error.png`                | 3D error per marker, plus the mean over all markers |
 | `joint_angle_trajectories.png`    | every joint angle over time, each panel captioned with its own RMSE |
 | `marker_error_distribution.png`   | spread of marker error per modality |
+| `freeflyer_error.png`             | the pelvis: position error per axis, with their mean, and orientation error |
 
 The bar charts carry a bold `MEAN (all …)` row at the top, so a modality can be
 judged as a whole before reading the per-item breakdown.
 
-**3D replay** (`--meshcat`) shows every modality at once, each drawn as the
+**3D replay** (`--viewer`) shows every modality at once, each drawn as the
 human model it solved on, tinted with the colour it has in the tables and
-figures. Each run records its calibrated model in `run_info.json`, so the body
-shown is the one the IK used - no external model file is needed. The reference
-contributes its markers, the ground truth being compared against. Models are
-semi-transparent so overlapping bodies stay readable. Open the printed URL in a
-browser. Playback is stepped by hand from the terminal so you can stop on any
-instant:
-
-| key | action |
-|---|---|
-| `space` | play / pause |
-| `n` / `p` | one frame forward / back |
-| `f` / `b` | jump 25 frames forward / back |
-| `[` / `]` | slower / faster |
-| `r` | back to the first frame |
-| `q` | quit |
+figures, with its markers and its posture REBA score over time. Each run
+records its calibrated model in `run_info.json`, so the body shown is the one
+the IK used - no external model file is needed. The reference is drawn in
+near-black, on the first run's body, with its markers: the ground truth being
+compared against. Models are semi-transparent so overlapping bodies stay
+readable. Open the URL it prints: its slider goes to any instant of the trial,
+and **Play** plays it at its own speed. Run it from a terminal: the viewer
+stays open until Enter. From another computer, forward its port over SSH, as
+for a run.
 
 Every modality keeps the same colour and label across the tables, the figures
 and the 3D view, so a colour means the same thing everywhere.

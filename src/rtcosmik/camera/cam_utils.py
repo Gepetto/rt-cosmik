@@ -49,6 +49,29 @@ LOGGER = logging.getLogger(__name__)
 DEFAULT_CAMERA_IDS = (0, 2, 4, 6)
 
 
+def _video_nodes(listing):
+    """``[(device name, [its /dev/video numbers])]`` from ``v4l2-ctl --list-devices``."""
+    devices = []
+    for device in listing.split("\n\n"):
+        lines = [line.strip() for line in device.splitlines() if line.strip()]
+        numbers = [line[len("/dev/video"):] for line in lines[1:] if line.startswith("/dev/video")]
+        if numbers:
+            devices.append((lines[0], [int(number) for number in numbers if number.isdigit()]))
+    return devices
+
+
+def _unopened_cameras(opened):
+    """``{index: name}`` of the devices v4l2 lists of which no node is in
+    ``opened``: another program is using them."""
+    try:
+        listing = subprocess.run(["v4l2-ctl", "--list-devices"], stdout=subprocess.PIPE,
+                                 stderr=subprocess.PIPE, text=True, check=False).stdout
+    except OSError:         # no v4l2-ctl
+        return {}
+    return {nodes[0]: name for name, nodes in _video_nodes(listing)
+            if nodes and not set(nodes) & set(opened)}
+
+
 def list_cameras():
     """
     Use v4l2-ctl to list all connected cameras and their device paths.
@@ -74,27 +97,10 @@ def list_cameras():
             )
             return cameras
 
-        devices = output.split("\n\n")
-
-        for device in devices:
-            lines = [line.strip() for line in device.splitlines() if line.strip()]
-
-            if len(lines) < 2:
-                continue
-
-            device_name = lines[0]
-
+        for device_name, nodes in _video_nodes(output):
             # A physical camera can expose several /dev/video* nodes.
             # Test each one and keep the first node that OpenCV can actually open.
-            for line in lines[1:]:
-                if not line.startswith("/dev/video"):
-                    continue
-
-                try:
-                    index = int(line.rsplit("video", 1)[1])
-                except ValueError:
-                    continue
-
+            for index in nodes:
                 cap = cv.VideoCapture(index, cv.CAP_V4L2)
 
                 if cap.isOpened():
@@ -167,53 +173,6 @@ def camera_bus_info(index):
     return None
 
 
-def resolve_camera_ids(config_path, indices):
-    """Map the v4l2 indices present now onto the ids they were calibrated as.
-
-    Recabling a rig changes which index each camera answers to, but not where
-    each camera sits in the room, so the calibration remains valid and is merely
-    attached to the wrong ids. Matching on the recorded port path recovers the
-    pairing, turning a reshuffle into a remap instead of a silent error.
-
-    This recovers *cable* changes only. A camera physically moved to a new place
-    has stale extrinsics whatever its port says, and only recalibration fixes
-    that; no amount of USB metadata can detect it.
-
-    Args:
-        config_path (str): calibration root, possibly holding ``cameras.yaml``.
-        indices (Sequence[int]): v4l2 indices present now.
-
-    Returns:
-        dict: ``{index: calibrated_camera_id}``. Without a manifest, or for an
-        index whose port was never calibrated, the index maps to itself, which
-        is the behaviour of a calibration that predates the manifest.
-    """
-    manifest = load_camera_manifest(config_path)
-    if manifest is None:
-        return {index: index for index in indices}
-
-    by_bus = {entry["bus_info"]: camera_id
-              for camera_id, entry in manifest.items() if entry.get("bus_info")}
-    resolved = {}
-    for index in indices:
-        bus = camera_bus_info(index)
-        camera_id = by_bus.get(bus) if bus else None
-        if camera_id is None:
-            LOGGER.warning(
-                "Camera at index %d is on port %s, which is not in the calibration's "
-                "manifest. Using its index as its id; if the rig was recabled this "
-                "pairs it with the wrong calibration.", index, bus or "unknown")
-            resolved[index] = index
-        else:
-            if camera_id != index:
-                LOGGER.warning(
-                    "Camera at index %d is the one calibrated as camera_%d (port %s); "
-                    "using camera_%d's calibration for it.",
-                    index, camera_id, bus, camera_id)
-            resolved[index] = camera_id
-    return resolved
-
-
 def select_live_cameras(config_path, camera_ids):
     """Find the attached device behind each requested camera.
 
@@ -234,7 +193,8 @@ def select_live_cameras(config_path, camera_ids):
         order.
 
     Raises:
-        RuntimeError: when a requested camera is not attached. The message lists
+        RuntimeError: when a requested camera is not attached, or another
+            program is using it. The message lists
             what is attached and which camera each device was recognised as.
     """
     attached = list_cameras()
@@ -265,6 +225,14 @@ def select_live_cameras(config_path, camera_ids):
             f"/dev/video{index} ({attached[index]}) is "
             + (f"camera_{camera_id}" if camera_id is not None else "not a calibrated camera")
             for index, camera_id in recognised.items())
+        unopened = _unopened_cameras(attached)
+        if unopened:
+            names = ", ".join(f"/dev/video{index} ({name})" for index, name in unopened.items())
+            raise RuntimeError(
+                f"Camera(s) {missing} requested but not available. Attached but could not be "
+                f"opened, probably because another program is using it: {names}. Close that "
+                f"program (`fuser -v {' '.join(f'/dev/video{index}' for index in unopened)}` "
+                f"on this computer finds it). Opened: {found or 'nothing'}.")
         raise RuntimeError(
             f"Camera(s) {missing} requested but not attached. "
             f"Attached: {found or 'nothing (is v4l2-ctl installed?)'}. "
@@ -281,12 +249,29 @@ def select_live_cameras(config_path, camera_ids):
     return [devices[c] for c in camera_ids]
 
 
+def recorded_videos(folder, camera_ids):
+    """Each camera's recording in ``folder``: ``camera_<id>.mp4``, as datasets
+    have them, or else ``camera_<id>.mkv``, as a live session records them.
+
+    Raises:
+        FileNotFoundError: a camera has neither; they are all listed.
+    """
+    found = [next((path for path in (os.path.join(str(folder), f"camera_{camera}{suffix}")
+                                     for suffix in (".mp4", ".mkv")) if os.path.isfile(path)), None)
+             for camera in camera_ids]
+    missing = [camera for camera, path in zip(camera_ids, found) if path is None]
+    if missing:
+        raise FileNotFoundError(f"missing recordings in {folder}: " + ", ".join(
+            f"camera_{camera}.mp4 (or .mkv)" for camera in missing))
+    return found
+
+
 def anchor_first(config_path, camera_ids):
     """Order the cameras so that the reference one has a world pose.
 
     Only the reference camera's pose in the world is read; the others are placed
-    relative to it (see :func:`load_world_transformation`). A calibration from
-    cams_calibration anchors a single camera, so when the first camera requested
+    relative to it (see :func:`load_world_transformation`). A wand
+    calibration anchors a single camera, so when the first camera requested
     is not anchored, the anchor would be ignored and every position reported in
     that camera's frame. An anchored camera further down the list is moved to
     the front instead. The set of cameras is unchanged.
@@ -451,10 +436,23 @@ def intrinsics_path(config_path, camera_id):
     return os.path.join(config_path, "intrinsics", f"camera_{camera_id}_intrinsics.yaml")
 
 
+def stereo_pose_path(config_path, cam_a, cam_b):
+    """Path of the stereo result relating two cameras, where it is written
+    (:mod:`rtcosmik.calibration.files`) and read."""
+    return os.path.join(config_path, "extrinsics", "cam_to_cam",
+                        f"camera_{cam_a}_to_camera_{cam_b}.yaml")
+
+
+def world_pose_path(config_path, camera_id):
+    """Path of one camera's pose in the world, where it is written
+    (:mod:`rtcosmik.calibration.files`) and read first (:func:`cam_to_world_path`)."""
+    return os.path.join(config_path, "extrinsics", "cam_to_world",
+                        f"camera_{camera_id}", f"camera_{camera_id}_extrinsics.yaml")
+
+
 def cam_to_cam_path(config_path, cam_a, cam_b):
     """Path to the stereo result relating two cameras, or None if absent."""
-    candidate = os.path.join(
-        config_path, "extrinsics", "cam_to_cam", f"camera_{cam_a}_to_camera_{cam_b}.yaml")
+    candidate = stereo_pose_path(config_path, cam_a, cam_b)
     return candidate if os.path.isfile(candidate) else None
 
 
@@ -562,11 +560,8 @@ def cam_to_world_path(config_path, camera_id, calib_session=None):
     Returns:
         str | None: Path to a readable pose file, or None if there is none.
     """
-    camera_dir = os.path.join(
-        config_path, "extrinsics", "cam_to_world", f"camera_{camera_id}"
-    )
-
-    aggregated = os.path.join(camera_dir, f"camera_{camera_id}_extrinsics.yaml")
+    aggregated = world_pose_path(config_path, camera_id)
+    camera_dir = os.path.dirname(aggregated)
     if os.path.isfile(aggregated):
         return aggregated
 
@@ -595,8 +590,8 @@ def cam_to_world_path(config_path, camera_id, calib_session=None):
         chosen = sessions[0]
         if len(sessions) > 1:
             LOGGER.warning(
-                "Camera %d in %s has %d calibration sessions (%s); using %s. "
-                "Pass calib_session to choose explicitly.",
+                "Camera %d in %s has %d calibration sessions (%s); using %s, the "
+                "first by name. To use another, leave only it in that folder.",
                 camera_id, camera_dir, len(sessions), ", ".join(sessions), chosen,
             )
 

@@ -1,0 +1,262 @@
+"""compare_to_mocap scores a run the same whatever the columns around its values.
+
+Runs carry a frame counter and end with each frame's status (docs/outputs.md),
+and every processed frame has a row, a LOST frame's being NaN.
+"""
+import csv
+import importlib.util
+from collections import OrderedDict
+from pathlib import Path
+from types import SimpleNamespace
+
+import numpy as np
+import pytest
+
+from rtcosmik.pipeline.frame_pipeline import FrameResult, FrameStatus
+from rtcosmik.saver.csv_saver import CSVSaver, frame_rows, status_header
+from rtcosmik.saver.recorder import Recorder
+
+_SCRIPT = Path(__file__).resolve().parents[3] / "scripts/python/eval/compare_to_mocap.py"
+_SPEC = importlib.util.spec_from_file_location("compare_to_mocap", _SCRIPT)
+compare_to_mocap = importlib.util.module_from_spec(_SPEC)
+_SPEC.loader.exec_module(compare_to_mocap)
+
+JOINTS = ["Freeflyer_X[m]", "Freeflyer_Y[m]", "Freeflyer_Z[m]",
+          "Freeflyer_quaternion_X", "Freeflyer_quaternion_Y", "Freeflyer_quaternion_Z",
+          "Freeflyer_quaternion_W",
+          "Left_Knee_Flexion_Extension[rad]", "Right_Knee_Flexion_Extension[rad]"]
+MARKERS = ["RASI", "LASI"]
+FRAMES, LOST = 20, 7
+
+
+def _write(path, header, rows):
+    with open(path, "w", newline="") as handle:
+        writer = csv.writer(handle)
+        writer.writerow(header)
+        writer.writerows(rows)
+
+
+def _motion(seed):
+    """(q, markers) over the trial: a walking knee, an upright pelvis."""
+    rng = np.random.default_rng(seed)
+    t = np.arange(FRAMES) / 40.0
+    q = np.zeros((FRAMES, len(JOINTS)))
+    q[:, :3] = [0.1, 0.2, 0.9] + 0.01 * rng.normal(size=(FRAMES, 3))
+    q[:, 6] = 1.0
+    q[:, 7] = 0.6 * np.sin(2 * np.pi * t) + 0.02 * rng.normal(size=FRAMES)
+    q[:, 8] = 0.6 * np.cos(2 * np.pi * t) + 0.02 * rng.normal(size=FRAMES)
+    markers = 0.9 + 0.01 * rng.normal(size=(FRAMES, len(MARKERS), 3))
+    return q, markers
+
+
+def _result(frame, q, markers):
+    if frame == LOST:
+        return FrameResult(FrameStatus.LOST, consecutive_lost=1, held_views=(1,))
+    return FrameResult(FrameStatus.TRACKING, markers=markers[frame], q=q[frame],
+                       valid_views=2, fused_views=(0, 1),
+                       missing=np.zeros(len(MARKERS), bool), timings_ms={"pose": 20.0})
+
+
+@pytest.fixture
+def trial(tmp_path):
+    """A reference, and one estimate written in each layout."""
+    reference = tmp_path / "reference"
+    reference.mkdir()
+    q, markers = _motion(0)
+    _write(reference / "joint_angles.csv", JOINTS, q)
+    _write(reference / "markers_trajectories.csv",
+           [f"{name}_{axis}[mm]" for name in MARKERS for axis in "XYZ"],
+           1000 * markers.reshape(FRAMES, -1))
+
+    q, markers = _motion(1)
+    q[LOST], markers[LOST] = np.nan, np.nan
+    runs = {}
+
+    # Without status columns: a Frame counter, then the values.
+    runs["plain"] = tmp_path / "plain"
+    runs["plain"].mkdir()
+    _write(runs["plain"] / "joint_angles.csv", JOINTS, q)
+    _write(runs["plain"] / "markers.csv",
+           ["Frame"] + [f"{name}_{axis}" for name in MARKERS for axis in "xyz"],
+           [[frame + 1, *markers[frame].ravel()] for frame in range(FRAMES)])
+
+    # Offline, as run_pipeline.py writes it.
+    runs["offline"] = tmp_path / "offline"
+    with CSVSaver(str(runs["offline"]), ["Frame"] + MARKERS, JOINTS,
+                  status_header=status_header(2)) as saver:
+        for frame in range(FRAMES):
+            marker_row, angle_row, status_row = frame_rows(
+                _result(frame, q, markers), MARKERS, JOINTS, 2)
+            saver.save_markers(OrderedDict(
+                [("Frame", frame + 1), *marker_row.items(), *status_row.items()]))
+            saver.save_joint_angles(OrderedDict([*angle_row.items(), *status_row.items()]))
+
+    # Live, as the Recorder writes it: per-camera counters and capture times.
+    runs["live"] = tmp_path / "live"
+    settings = SimpleNamespace(SAVE_CSV=True, SAVE_VID=False, SAVE_DIR=str(runs["live"]),
+                               record_hotkeys=False, record_on_start=True,
+                               marker_names=MARKERS, joint_angles_names=JOINTS)
+    with Recorder(settings, num_cameras=2) as recorder:
+        for frame in range(FRAMES):
+            recorder.record([frame, frame], [frame / 40.0] * 2, _result(frame, q, markers))
+    return reference, runs
+
+
+def _score(run_dir, reference):
+    run = compare_to_mocap.load_run(run_dir, joints=reference["joint_header"])
+    joints, freeflyer = compare_to_mocap.compare_joint_angles(run, reference)
+    return joints, freeflyer, compare_to_mocap.compare_markers(run, reference)
+
+
+def test_every_layout_scores_the_same(trial):
+    reference_dir, runs = trial
+    reference = compare_to_mocap.load_run(reference_dir)
+
+    plain = _score(runs["plain"], reference)
+    joints, _, markers = plain
+    assert [row["name"] for row in joints] == [
+        name for name in JOINTS if "quaternion" not in name]
+    assert [row["name"] for row in markers] == sorted(MARKERS)
+    assert all(np.isfinite(row["rmse"]) for row in joints)   # the LOST row is left out
+    for layout in ("offline", "live"):
+        assert _score(runs[layout], reference) == plain, layout
+
+
+def test_a_run_without_a_reference_joint_is_refused(trial):
+    reference_dir, runs = trial
+    reference = compare_to_mocap.load_run(reference_dir)
+    with pytest.raises(ValueError, match="Head_Nod"):
+        compare_to_mocap.load_run(runs["live"], joints=reference["joint_header"] + ["Head_Nod"])
+
+
+# ---- Posture REBA ----
+
+from rtcosmik.ergonomics.reba import ANGLES  # noqa: E402
+
+STANDING = {"RASI": (0.05, -0.12, 1.0), "LASI": (0.05, 0.12, 1.0), "RPSI": (-0.08, -0.05, 1.02),
+            "LPSI": (-0.08, 0.05, 1.02), "C7": (-0.05, 0.0, 1.5), "RSHO": (0.0, -0.18, 1.45),
+            "LSHO": (0.0, 0.18, 1.45)}
+
+
+def _posture_trial(still, moving, seed=0):
+    """A trial as load_run gives it: ``still`` frames standing, then ``moving``
+    frames of random joint angles."""
+    angles = np.random.default_rng(seed).uniform(-1.5, 2.0, (moving, len(ANGLES)))
+    values = np.vstack([np.zeros((still, len(ANGLES))), angles])
+    markers = {name: np.tile(point, (still + moving, 1)) for name, point in STANDING.items()}
+    return {"joint_header": list(ANGLES.values()), "joint_values": values,
+            "markers": markers, "info": {}}
+
+
+def test_a_run_and_its_reference_are_scored_each_from_its_own_neutral_posture():
+    """The run started 3 frames after the reference: once aligned, it agrees
+    with it frame for frame."""
+    reference, run = _posture_trial(25, 200), _posture_trial(28, 200)
+    for entry in (reference, run):
+        entry["reba"] = compare_to_mocap.posture_reba(entry, 40)
+    lag, _ = compare_to_mocap.estimate_lag(run, reference)
+    assert lag == 3
+
+    agreement = compare_to_mocap.compare_reba(*compare_to_mocap.apply_lag(run, reference, lag))
+
+    assert agreement["frames"] == 25 + 200 - 20 and agreement["mae"] == 0.0   # 20 neutral frames
+    assert agreement["same_risk_pct"] == 100.0 and agreement["kappa"] == pytest.approx(1.0)
+
+
+def test_disagreement_is_measured():
+    reference, run = _posture_trial(25, 200, seed=0), _posture_trial(25, 200, seed=1)
+    for entry in (reference, run):
+        entry["reba"] = compare_to_mocap.posture_reba(entry, 40)
+    agreement = compare_to_mocap.compare_reba(run, reference)
+    assert agreement["mae"] > 1 and agreement["same_risk_pct"] < 100 and agreement["kappa"] < 0.5
+
+
+def test_no_reba_without_the_angles_it_reads(trial):
+    reference_dir, _ = trial
+    reference = compare_to_mocap.load_run(reference_dir)
+    assert compare_to_mocap.posture_reba(reference, 40) is None
+    assert compare_to_mocap.compare_reba({"reba": None}, reference) is None
+
+
+def test_weighted_kappa():
+    assert compare_to_mocap.weighted_kappa(np.diag([5, 3, 2])) == pytest.approx(1.0)
+    assert np.isnan(compare_to_mocap.weighted_kappa(np.zeros((3, 3))))
+    # Independent ratings agree only by chance.
+    assert compare_to_mocap.weighted_kappa(np.outer([1, 2, 3], [3, 2, 1])) == pytest.approx(0.0)
+
+
+# ---- The replay in the viewer ----
+
+def test_the_replay_draws_every_source_in_its_colour_on_a_timeline():
+    """Each source a body and markers in its colour, the reference near-black on
+    the first run's body, one step of the timeline per frame, and REBA plotted."""
+    import example_robot_data as robex
+    from rtcosmik.config_loader import settings
+    from rtcosmik.viewer.page import Page
+
+    human = robex.human.HumanLoader(height=1.80, weight=75.0, gender="m").robot
+    frames, names = 6, ["RASI", "LASI", "C7"]
+
+    def source(knee):
+        q = np.tile(np.array(human.q0, dtype=float), (frames, 1))
+        q[:, 7 + 3] = knee                              # a knee, bent
+        markers = {name: np.full((frames, 3), 0.1 * i) for i, name in enumerate(names)}
+        reba = np.column_stack([np.arange(frames, dtype=float), np.zeros(frames)])
+        reba[0] = np.nan                                # not scored: the neutral posture
+        return {"joint_values": q, "markers": markers, "reba": reba, "info": {}, "lag": 0}
+
+    reference = source(0.0)
+    results = [("1cam", source(0.3)), ("4cam", source(0.5))]
+    colours = [compare_to_mocap.modality_colour(i) for i in range(len(results))]
+    page = Page()
+    try:
+        timeline = compare_to_mocap.replay(page, results, reference, colours)
+        assert timeline.slider.max == frames - 1 and timeline.slider.value == 0
+
+        for label, colour in (("mocap", compare_to_mocap.REFERENCE_COLOUR),
+                              ("1cam", colours[0]), ("4cam", colours[1])):
+            expected = [round(255 * c) for c in colour]
+            meshes = [handle for name, handle in page.server.scene._handle_from_node_name.items()
+                      if name.startswith(f"/bodies/{label}/")]
+            assert len(meshes) == len(human.visual_model.geometryObjects)
+            assert np.allclose(meshes[0].color, expected, atol=1)
+            assert meshes[0].opacity == compare_to_mocap.MODEL_OPACITY
+            points, shown = page._points[label]
+            assert len(points.points) == len(names) and np.allclose(shown[0], expected, atol=1)
+        (chart,) = [handle for handle in page.server.gui._container_handle_from_uuid["root"]
+                    ._children.values() if hasattr(handle, "series")]
+        assert [line["label"] for line in chart.series[1:]] == ["mocap", "1cam", "4cam"]
+        for line in chart.data[1:]:
+            np.testing.assert_array_equal(line, reference["reba"][:, 0])
+    finally:
+        page.close()
+    assert len(settings.joint_angles_names) == human.model.nq
+
+
+def test_the_script_finds_the_package_by_itself(tmp_path):
+    # As the other scripts do: from a checkout, without PYTHONPATH.
+    import os
+    import subprocess
+    import sys
+    env = {key: value for key, value in os.environ.items() if key != "PYTHONPATH"}
+    run = subprocess.run([sys.executable, str(_SCRIPT), "--help"], cwd=tmp_path, env=env,
+                         capture_output=True, text=True, timeout=120)
+    assert run.returncode == 0, run.stderr[-2000:]
+
+
+def test_errors_csv_names_what_each_number_is(trial, tmp_path, monkeypatch):
+    """Joint rows give RMSE and MAE, marker rows their mean and median error."""
+    import sys
+    reference, runs = trial
+    plots = tmp_path / "plots"
+    monkeypatch.setattr(sys, "argv", ["compare_to_mocap.py", "--reference", str(reference),
+                                      f"offline={runs['offline']}", "--plots", str(plots)])
+    assert compare_to_mocap.main() == 0
+    with open(plots / "errors.csv", newline="") as handle:
+        rows = list(csv.DictReader(handle))
+
+    assert list(rows[0]) == ["run", "name", "unit", "rmse", "mae", "mean", "median"]
+    knee = next(row for row in rows if row["name"].startswith("Left_Knee"))
+    assert knee["rmse"] and knee["mae"] and not knee["mean"] and not knee["median"]
+    marker = next(row for row in rows if row["name"] == "RASI")
+    assert marker["mean"] and marker["median"] and not marker["rmse"] and not marker["mae"]

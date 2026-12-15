@@ -1,37 +1,36 @@
-"""Recording control and CSV output, owned by the process that produces the data.
+"""Recording control and CSV output, in the process that produces the data.
 
-This used to live in ``ViewerProcess``: the viewer held the keyboard listener,
-the recording flag and the CSV writer, and received markers and joint angles over
-a queue. That coupled three unrelated jobs to the display, and forced the viewer
-process to rebuild the human model for itself -- which it did from ``settings``
-defaults, so it drew a differently sized person than the one being estimated.
+The pipeline process has the calibrated model and the results already, so it
+writes them directly, and the display stays a pure consumer that can be
+dropped when it falls behind.
 
-Recording belongs with the data, not with the drawing. The pipeline process has
-the calibrated model and the results already, so it writes them directly and the
-display becomes a pure consumer that can be dropped when it falls behind.
-
-The recording flag stays a shared ``Value`` because the video writers run as
-separate processes and read it.
+The recording flag is a shared ``Value``: the session's parent toggles it from
+the keyboard, and the pipeline process reads it. It gates the CSV files only:
+each camera process copies its stream to a video file for the whole session
+when ``SAVE_VID`` is on.
 """
 
 import logging
 from collections import OrderedDict
 
-from rtcosmik.saver.csv_saver import CSVSaver
+from rtcosmik.saver.csv_saver import REBA_COLUMNS, CSVSaver, frame_rows, reba_row, status_header
 
 LOGGER = logging.getLogger(__name__)
 
 
 class Recorder:
-    """Start/stop recording, and write markers and joint angles while on.
+    """Start/stop recording, and write every processed frame while on.
+
+    Each row starts with the cameras' frame counters and ends with the frame's
+    status and each camera's capture time (``csv_saver.status_header``).
 
     Args:
         settings: the RT-COSMIK settings object. ``SAVE_CSV`` enables the CSV
             output, ``record_hotkeys`` the keyboard toggle, and
             ``record_on_start`` whether recording begins immediately.
         num_cameras: how many per-camera frame counters to record.
-        saving_flag: optional shared ``Value`` read by the video writers, so a
-            single toggle drives every recorder in the run.
+        saving_flag: optional shared ``Value`` the session's parent toggles
+            from the keyboard; None keeps the recorder's own state.
         logger: optional logger. Messages are pre-formatted rather than passed
             printf-style, because the ROS bridge injects an rclpy logger whose
             ``info(message, **kwargs)`` takes no positional format arguments.
@@ -63,6 +62,8 @@ class Recorder:
                 markers_header=self._counter_names + list(self.settings.marker_names),
                 joint_angles_header=self._counter_names
                 + list(self.settings.joint_angles_names),
+                status_header=status_header(self.num_cameras, timestamps=True),
+                reba_header=self._counter_names + list(REBA_COLUMNS),
             )
             self.logger.info(f"[REC] writing CSV to {self.settings.SAVE_DIR}")
 
@@ -151,28 +152,24 @@ class Recorder:
                 f"[REC] recording {'started' if wanted else 'stopped'}")
         return self.enabled
 
-    def record(self, frame_counters, mks_dict, q):
-        """Write one frame, if recording is on and CSV output is configured."""
+    def record(self, frame_counters, timestamps, result):
+        """Write one processed frame, if recording is on and CSV output is configured.
+
+        Args:
+            frame_counters: each camera's frame counter.
+            timestamps: each camera's capture time, in seconds since the epoch.
+            result: the frame's ``FrameResult``, LOST frames included.
+        """
         self.poll()
         if not (self.enabled and self._csv is not None):
             return False
 
-        counters = OrderedDict(zip(self._counter_names, frame_counters))
-        markers = OrderedDict(counters)
-        for name in self.settings.marker_names:
-            p = mks_dict.get(name)
-            try:
-                markers[f"{name}_x"] = float(p[0]) if p is not None else None
-                markers[f"{name}_y"] = float(p[1]) if p is not None else None
-                markers[f"{name}_z"] = float(p[2]) if p is not None else None
-            except Exception:
-                markers[f"{name}_x"] = None
-                markers[f"{name}_y"] = None
-                markers[f"{name}_z"] = None
-        angles = OrderedDict(counters)
-        angles.update(zip(self.settings.joint_angles_names,
-                          (float(v) for v in q)))
-        self._csv.save_markers(markers)
-        self._csv.save_joint_angles(angles)
+        markers, angles, status = frame_rows(
+            result, self.settings.marker_names, self.settings.joint_angles_names,
+            self.num_cameras, timestamps)
+        counters = list(zip(self._counter_names, frame_counters))
+        self._csv.save_markers(OrderedDict([*counters, *markers.items(), *status.items()]))
+        self._csv.save_joint_angles(OrderedDict([*counters, *angles.items(), *status.items()]))
+        self._csv.save_reba(OrderedDict([*counters, *reba_row(result).items(), *status.items()]))
         self.rows += 1
         return True

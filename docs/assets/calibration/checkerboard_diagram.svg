@@ -1,0 +1,88 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="930" height="500" viewBox="0 0 930 500" font-family="Helvetica, Arial, sans-serif">
+<rect width="930" height="500" fill="#fff"/>
+<rect x="88" y="48" width="484" height="394" fill="#fff" stroke="#999" stroke-width="2" rx="6"/>
+<rect x="180" y="70" width="50" height="50" fill="#000" />
+<rect x="280" y="70" width="50" height="50" fill="#000" />
+<rect x="380" y="70" width="50" height="50" fill="#000" />
+<rect x="480" y="70" width="50" height="50" fill="#000" />
+<rect x="130" y="120" width="50" height="50" fill="#000" />
+<rect x="230" y="120" width="50" height="50" fill="#000" />
+<rect x="330" y="120" width="50" height="50" fill="#000" />
+<rect x="430" y="120" width="50" height="50" fill="#000" />
+<rect x="180" y="170" width="50" height="50" fill="#000" />
+<rect x="280" y="170" width="50" height="50" fill="#000" />
+<rect x="380" y="170" width="50" height="50" fill="#000" />
+<rect x="480" y="170" width="50" height="50" fill="#000" />
+<rect x="130" y="220" width="50" height="50" fill="#000" />
+<rect x="230" y="220" width="50" height="50" fill="#000" />
+<rect x="330" y="220" width="50" height="50" fill="#000" />
+<rect x="430" y="220" width="50" height="50" fill="#000" />
+<rect x="180" y="270" width="50" height="50" fill="#000" />
+<rect x="280" y="270" width="50" height="50" fill="#000" />
+<rect x="380" y="270" width="50" height="50" fill="#000" />
+<rect x="480" y="270" width="50" height="50" fill="#000" />
+<rect x="130" y="320" width="50" height="50" fill="#000" />
+<rect x="230" y="320" width="50" height="50" fill="#000" />
+<rect x="330" y="320" width="50" height="50" fill="#000" />
+<rect x="430" y="320" width="50" height="50" fill="#000" />
+<rect x="180" y="370" width="50" height="50" fill="#000" />
+<rect x="280" y="370" width="50" height="50" fill="#000" />
+<rect x="380" y="370" width="50" height="50" fill="#000" />
+<rect x="480" y="370" width="50" height="50" fill="#000" />
+<circle cx="180" cy="120" r="5" fill="#c2361d" stroke="#fff" stroke-width="1.5"/>
+<circle cx="230" cy="120" r="5" fill="#c2361d" stroke="#fff" stroke-width="1.5"/>
+<circle cx="280" cy="120" r="5" fill="#c2361d" stroke="#fff" stroke-width="1.5"/>
+<circle cx="330" cy="120" r="5" fill="#c2361d" stroke="#fff" stroke-width="1.5"/>
+<circle cx="380" cy="120" r="5" fill="#c2361d" stroke="#fff" stroke-width="1.5"/>
+<circle cx="430" cy="120" r="5" fill="#c2361d" stroke="#fff" stroke-width="1.5"/>
+<circle cx="480" cy="120" r="5" fill="#c2361d" stroke="#fff" stroke-width="1.5"/>
+<circle cx="180" cy="170" r="5" fill="#c2361d" stroke="#fff" stroke-width="1.5"/>
+<circle cx="230" cy="170" r="5" fill="#c2361d" stroke="#fff" stroke-width="1.5"/>
+<circle cx="280" cy="170" r="5" fill="#c2361d" stroke="#fff" stroke-width="1.5"/>
+<circle cx="330" cy="170" r="5" fill="#c2361d" stroke="#fff" stroke-width="1.5"/>
+<circle cx="380" cy="170" r="5" fill="#c2361d" stroke="#fff" stroke-width="1.5"/>
+<circle cx="430" cy="170" r="5" fill="#c2361d" stroke="#fff" stroke-width="1.5"/>
+<circle cx="480" cy="170" r="5" fill="#c2361d" stroke="#fff" stroke-width="1.5"/>
+<circle cx="180" cy="220" r="5" fill="#c2361d" stroke="#fff" stroke-width="1.5"/>
+<circle cx="230" cy="220" r="5" fill="#c2361d" stroke="#fff" stroke-width="1.5"/>
+<circle cx="280" cy="220" r="5" fill="#c2361d" stroke="#fff" stroke-width="1.5"/>
+<circle cx="330" cy="220" r="5" fill="#c2361d" stroke="#fff" stroke-width="1.5"/>
+<circle cx="380" cy="220" r="5" fill="#c2361d" stroke="#fff" stroke-width="1.5"/>
+<circle cx="430" cy="220" r="5" fill="#c2361d" stroke="#fff" stroke-width="1.5"/>
+<circle cx="480" cy="220" r="5" fill="#c2361d" stroke="#fff" stroke-width="1.5"/>
+<circle cx="180" cy="270" r="5" fill="#c2361d" stroke="#fff" stroke-width="1.5"/>
+<circle cx="230" cy="270" r="5" fill="#c2361d" stroke="#fff" stroke-width="1.5"/>
+<circle cx="280" cy="270" r="5" fill="#c2361d" stroke="#fff" stroke-width="1.5"/>
+<circle cx="330" cy="270" r="5" fill="#c2361d" stroke="#fff" stroke-width="1.5"/>
+<circle cx="380" cy="270" r="5" fill="#c2361d" stroke="#fff" stroke-width="1.5"/>
+<circle cx="430" cy="270" r="5" fill="#c2361d" stroke="#fff" stroke-width="1.5"/>
+<circle cx="480" cy="270" r="5" fill="#c2361d" stroke="#fff" stroke-width="1.5"/>
+<circle cx="180" cy="320" r="5" fill="#c2361d" stroke="#fff" stroke-width="1.5"/>
+<circle cx="230" cy="320" r="5" fill="#c2361d" stroke="#fff" stroke-width="1.5"/>
+<circle cx="280" cy="320" r="5" fill="#c2361d" stroke="#fff" stroke-width="1.5"/>
+<circle cx="330" cy="320" r="5" fill="#c2361d" stroke="#fff" stroke-width="1.5"/>
+<circle cx="380" cy="320" r="5" fill="#c2361d" stroke="#fff" stroke-width="1.5"/>
+<circle cx="430" cy="320" r="5" fill="#c2361d" stroke="#fff" stroke-width="1.5"/>
+<circle cx="480" cy="320" r="5" fill="#c2361d" stroke="#fff" stroke-width="1.5"/>
+<circle cx="180" cy="370" r="5" fill="#c2361d" stroke="#fff" stroke-width="1.5"/>
+<circle cx="230" cy="370" r="5" fill="#c2361d" stroke="#fff" stroke-width="1.5"/>
+<circle cx="280" cy="370" r="5" fill="#c2361d" stroke="#fff" stroke-width="1.5"/>
+<circle cx="330" cy="370" r="5" fill="#c2361d" stroke="#fff" stroke-width="1.5"/>
+<circle cx="380" cy="370" r="5" fill="#c2361d" stroke="#fff" stroke-width="1.5"/>
+<circle cx="430" cy="370" r="5" fill="#c2361d" stroke="#fff" stroke-width="1.5"/>
+<circle cx="480" cy="370" r="5" fill="#c2361d" stroke="#fff" stroke-width="1.5"/>
+<line x1="137.2" y1="30" x2="522.8" y2="30" stroke="#c2361d" stroke-width="2" /><polygon points="530.0,30.0 521.0,34.0 521.0,25.9" fill="#c2361d"/><polygon points="130.0,30.0 139.0,25.9 139.0,34.0" fill="#c2361d"/>
+<text x="330" y="22" font-size="16" fill="#c2361d" text-anchor="middle" >8 squares, 864 mm</text>
+<line x1="62" y1="77.2" x2="62" y2="412.8" stroke="#c2361d" stroke-width="2" /><polygon points="62.0,420.0 58.0,411.0 66.0,411.0" fill="#c2361d"/><polygon points="62.0,70.0 66.0,79.0 58.0,79.0" fill="#c2361d"/>
+<text x="50" y="245" font-size="16" fill="#c2361d" text-anchor="middle" transform="rotate(-90 50 245.0)">7 squares, 756 mm</text>
+<line x1="487.2" y1="460" x2="522.8" y2="460" stroke="#c2361d" stroke-width="2" /><polygon points="530.0,460.0 521.0,464.1 521.0,455.9" fill="#c2361d"/><polygon points="480.0,460.0 489.0,455.9 489.0,464.1" fill="#c2361d"/>
+<text x="505" y="482" font-size="16" fill="#c2361d" text-anchor="middle" >108 mm</text>
+<circle cx="611" cy="165" r="6" fill="#c2361d"/>
+<text x="627" y="171" font-size="17" fill="#222" text-anchor="start" >inner corners, 6 x 7:</text>
+<text x="627" y="195" font-size="15" fill="#222" text-anchor="start" font-family="monospace">checkerboard_rows = 6</text>
+<text x="627" y="217" font-size="15" fill="#222" text-anchor="start" font-family="monospace">checkerboard_columns = 7</text>
+<text x="627" y="265" font-size="17" fill="#222" text-anchor="start" >side of a square:</text>
+<text x="627" y="289" font-size="15" fill="#222" text-anchor="start" font-family="monospace">checkerboard_square_size = 0.108</text>
+<text x="627" y="337" font-size="17" fill="#222" text-anchor="start" >a white border all around,</text>
+<text x="627" y="359" font-size="17" fill="#222" text-anchor="start" >on a stiff, flat, matt panel</text>
+</svg>

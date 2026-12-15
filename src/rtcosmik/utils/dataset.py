@@ -11,8 +11,11 @@ so anything in this layout works, not one dataset in particular.
 
 import logging
 from pathlib import Path
+from typing import NamedTuple, Optional
 
-from rtcosmik.config_loader import settings
+from rtcosmik.calibration import Calibration
+from rtcosmik.camera.cam_utils import recorded_videos
+from rtcosmik.config_loader import DefaultSettings, settings
 from rtcosmik.utils.read_write_utils import read_subject_yaml
 
 LOGGER = logging.getLogger(__name__)
@@ -29,22 +32,71 @@ LOGGER = logging.getLogger(__name__)
 # --dataset/--participant/--task is shorthand for the three explicit paths;
 # any dataset in this layout works, and the explicit flags take precedence.
 
-def run_variant(cameras):
+def run_variant(cameras, landmarks=None):
     """Short tag naming the settings that distinguish one run from another.
 
-    Offline results are indexed by it, so changing the IK method or the camera
-    count writes to a new directory instead of overwriting the previous run and
-    the variants stay directly comparable. The full configuration is recorded in
-    each run's run_info.json; only the discriminating knobs go in the name.
+    Offline results are indexed by it, so changing the IK method, the camera
+    count, the pose estimator or the preset writes to a new directory instead
+    of overwriting the previous run, and the variants stay directly comparable.
+    The camera count and the IK are always named; the pose estimator and the
+    preset only when they are not the defaults, so a default run keeps its
+    name. A run replaying ``landmarks`` (a folder of landmark files, as
+    ``run_pipeline.py --landmarks`` takes) is named by that folder instead of
+    the estimator. The full configuration is recorded in each run's
+    run_info.json; only the discriminating knobs go in the name.
     """
     parts = [f"{len(cameras)}cam", settings.ik_type]
     if settings.ik_type == "mhe":
         parts.append(settings.mhe_backend)
+    if landmarks:
+        parts.append(f"landmarks-{Path(landmarks).name}")
+    elif settings.pose_estimator != DefaultSettings.pose_estimator:
+        parts.append(settings.pose_estimator)
+    if settings.preset != DefaultSettings.preset:
+        parts.append(settings.preset)
     return "_".join(parts)
 
 
-def resolve_trial(args):
-    """Work out calibration, video and subject paths for one offline trial."""
+class Trial(NamedTuple):
+    """One offline trial, ready to run."""
+
+    #: The rig's calibration; ``calibration.cameras`` is the order the cameras run in.
+    calibration: Calibration
+    #: One video per camera, in the order of ``calibration.cameras``.
+    videos: list
+    #: The subject's YAML (height, weight, gender), or None.
+    subject: Optional[Path]
+    #: Where the run's results go.
+    out_dir: Path
+
+
+def load_trial(args):
+    """The trial the arguments of :func:`add_trial_arguments` select.
+
+    Its calibration is loaded with :meth:`Calibration.load`, which moves the
+    first camera with a world pose to the front: the videos, given in the order
+    of ``args.cameras``, come back in the calibration's order, each with its own
+    camera.
+
+    Raises:
+        ValueError: the videos and ``args.cameras`` differ in number, or the
+            arguments name no trial.
+        FileNotFoundError: the trial directory or one of its videos is missing,
+            or a calibration file is.
+    """
+    cam_params, videos, subject, out_dir = _trial_paths(args)
+    if len(videos) != len(args.cameras):
+        raise ValueError(
+            f"{len(videos)} videos but {len(args.cameras)} cameras requested; "
+            "pass --cameras matching the videos, in the same order"
+        )
+    calibration = Calibration.load(cam_params, args.cameras)
+    by_camera = dict(zip(args.cameras, videos))
+    return Trial(calibration, [by_camera[c] for c in calibration.cameras], subject, out_dir)
+
+
+def _trial_paths(args):
+    """Calibration folder, videos (in ``args.cameras`` order), subject and output folder."""
     cam_params = args.cam_params
     trial_dir = args.trial_dir
     subject = args.subject
@@ -58,25 +110,22 @@ def resolve_trial(args):
         trial_dir = trial_dir or root / "videos" / args.participant / args.task
         subject = subject or root / "metadata" / f"{args.participant}.yaml"
         out_dir = out_dir or (Path(settings.output_dir) / args.participant
-                              / args.task / run_variant(args.cameras))
+                              / args.task / run_variant(args.cameras, getattr(args, "landmarks", None)))
     elif not args.videos:
         if not trial_dir:
             raise ValueError("Offline mode needs --dataset, --trial-dir or --videos")
         out_dir = out_dir or (Path(settings.output_dir) / Path(trial_dir).name
-                              / run_variant(args.cameras))
+                              / run_variant(args.cameras, getattr(args, "landmarks", None)))
 
     if args.videos:
         video_paths = [Path(v) for v in args.videos]
         out_dir = out_dir or (Path(settings.output_dir) / settings.no_trial
-                              / run_variant(args.cameras))
+                              / run_variant(args.cameras, getattr(args, "landmarks", None)))
     else:
         trial_dir = Path(trial_dir)
         if not trial_dir.is_dir():
             raise FileNotFoundError(f"Trial directory does not exist: {trial_dir}")
-        video_paths = [trial_dir / f"camera_{cam}.mp4" for cam in args.cameras]
-        missing = [str(p) for p in video_paths if not p.is_file()]
-        if missing:
-            raise FileNotFoundError(f"Missing videos in {trial_dir}: {', '.join(missing)}")
+        video_paths = [Path(path) for path in recorded_videos(trial_dir, args.cameras)]
 
     if cam_params is None:
         raise ValueError("Offline mode needs --cam-params (or --dataset)")
@@ -121,7 +170,7 @@ def add_trial_arguments(parser, cameras_default=None):
     parser.add_argument("--cam-params", type=str, default=None,
                         help="Calibration directory (intrinsics/ and extrinsics/)")
     parser.add_argument("--trial-dir", type=str, default=None,
-                        help="Directory holding camera_<i>.mp4 for one trial")
+                        help="Directory holding camera_<i>.mp4 (or .mkv) for one trial")
     parser.add_argument("--subject", type=str, default=None,
                         help="Subject YAML with height, weight and gender")
     parser.add_argument("--videos", nargs="*", default=None,
@@ -130,7 +179,7 @@ def add_trial_arguments(parser, cameras_default=None):
     if cameras_default is None:
         cameras_default = list(settings.cameras)
     parser.add_argument("--cameras", type=int, nargs="+", default=cameras_default,
-                        help="Camera ids to use; the first is the triangulation reference frame")
+                        help="Camera ids to use; the first with a world pose is the reference")
     parser.add_argument("--out", type=str, default=None,
                         help="Output directory for the CSV files")
     return parser

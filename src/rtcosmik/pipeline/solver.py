@@ -17,11 +17,17 @@ import pinocchio as pin
 import example_robot_data as robex
 
 from rtcosmik.human_model.model_utils import (
-    scale_human_model, mks_registration, recalibrate_marker_frames_in_joint_space)
+    scale_human_model, mks_registration, recalibrate_marker_frames_in_joint_space,
+    apply_joint_locks, unobserved_joints)
 from rtcosmik.ik.ik import RT_IK, RT_SWIKA_FATROP, RT_SWIKA_ACADOS
 from rtcosmik.ik import ocp_model
+from rtcosmik.ik.shoulder_branch import BranchReseed, HOLD_SECONDS
 
 LOGGER = logging.getLogger(__name__)
+
+#: Solves of a trial's first frame, each anchored on the last: the anchor's pull
+#: on the weakly observed DoF halves at each.
+START_PASSES = 5
 
 
 class HumanSolver:
@@ -36,7 +42,9 @@ class HumanSolver:
     ``solve`` calibrates on the first frame and tracks on every one after, so a
     caller does not have to carry a ``first_sample`` flag. The model, its data
     and the visual/collision models are exposed for callers that draw or export
-    them; they only exist once the first frame has been seen.
+    them; they only exist once the first frame has been seen. After a gap in
+    the tracking, :meth:`start_trial` restarts it on a frame without
+    recalibrating.
 
     Args:
         settings: the RT-COSMIK settings object.
@@ -64,9 +72,17 @@ class HumanSolver:
         self.calibrated = False
 
         self._ik = None
+        self._reseed = None
         self._x = None
         self._u = None
         self._window = None
+        # The first-frame fit's solver, posture and markers, to start a trial.
+        self._seed_ik = None
+        self._seed_q = None
+        self._seed_markers = None
+        # For fit_residual: its own data, so callers' self.data is left alone.
+        self._fit_data = None
+        self._tracked_frames = None
 
     # -- properties -------------------------------------------------------
 
@@ -87,32 +103,116 @@ class HumanSolver:
         return self.step(mks_dict)
 
     def calibrate(self, mks_dict):
-        """Build and calibrate the model against one frame, returning its ``q``."""
+        """Build and calibrate the model against one frame, returning its ``q``.
+
+        Both IK types start from the same first-frame fit
+        (:meth:`_fit_first_frame`), so they differ only in how later frames are
+        tracked. With ``settings.shoulder_reseed``, every later frame then moves
+        a shoulder pinned on a joint limit to its other angle triple
+        (:class:`~rtcosmik.ik.shoulder_branch.BranchReseed`).
+        """
+        ik_type = self.settings.ik_type
+        if ik_type not in ("sbs", "mhe"):
+            raise ValueError(
+                "Invalid ik type, should be sbs (sample by sample) or mhe "
+                "(moving horizon estimation)")
         human = robex.human.HumanLoader(
             height=self.height, weight=self.weight, gender=self.gender).robot
         self.model = human.model
         self.collision_model = human.collision_model
         self.visual_model = human.visual_model
 
+        # Before the scaling and the fit. The moving-horizon solvers take the
+        # limits from this model at calibration, so a lock regenerates nothing.
+        locked = self.settings.locked_joints
+        if locked:
+            apply_joint_locks(self.model, locked)
+            self.logger.info(f"[MODEL] locked {len(locked)} DoF: {', '.join(locked)}")
+
         self.model = scale_human_model(
             self.model, mks_dict, gender=self.gender, subject_height=self.height)
         self.model = mks_registration(
             self.model, mks_dict, gender=self.gender, subject_height=self.height)
+        unobserved = unobserved_joints(self.model, self.settings.keys_to_track_list, locked)
+        if unobserved:
+            self.logger.warning(
+                "[MODEL] no tracked marker on the segment of these joints or further "
+                "down the chain, so the marker cost does not move them: "
+                f"{', '.join(unobserved)}. Lock them (settings.locked_joints) or "
+                "track a marker beyond them; see docs/inverse-kinematics.md, "
+                "\"Tracking fewer landmarks\".")
 
-        ik_type = self.settings.ik_type
+        q = self._fit_first_frame(mks_dict)
         if ik_type == "sbs":
-            q = self._calibrate_sbs(mks_dict)
-        elif ik_type == "mhe":
-            q = self._calibrate_mhe(mks_dict)
+            self._init_sbs(q, mks_dict)
         else:
-            raise ValueError(
-                "Invalid ik type, should be sbs (sample by sample) or mhe "
-                "(moving horizon estimation)")
+            self._ik = self._build_mhe_solver()
+        self._reseed = self._branch_reseed()
 
         self.data = self.model.createData()
+        self._fit_data = self.model.createData()
+        self._tracked_frames = [self.model.getFrameId(marker)
+                                for marker in self.settings.keys_to_track_list]
         self.calibrated = True
         self.logger.info("[INFO] Model calibration finished, ready to process...")
         return q
+
+    def start_trial(self, mks_dict):
+        """Restart the tracking on a trial's first frame, keeping the calibration.
+
+        For the calibrated subject after a gap in the tracking, or in a new
+        recording: the scaled model, its marker frames, the joint locks and the
+        tracking solver are kept. The calibration posture is moved onto this
+        frame's markers, then the horizon is filled with this frame and settled
+        over ``START_PASSES`` solves of the first-frame fit, so the trial need
+        not start in the calibration posture. The next frames are tracked from
+        there. Another subject needs :meth:`calibrate`.
+
+        Returns:
+            np.ndarray: the frame's configuration ``q``.
+        """
+        if not self.calibrated:
+            raise RuntimeError("HumanSolver.start_trial called before calibrate")
+        settings = self.settings
+        markers = self._seed_ik.markers
+        centre = lambda frame: np.mean([frame[marker] for marker in markers], axis=0)
+        self._x = np.zeros((self.model.nq + self.model.nv, settings.N))
+        self._x[:self.model.nq] = self._seed_q[:, None]
+        self._x[:3] += (centre(mks_dict) - centre(self._seed_markers))[:, None]
+        self._u = np.zeros((self.model.nv, settings.N))
+        self._window = deque([mks_dict] * settings.N, maxlen=settings.N)
+        measurements = np.array(
+            [np.hstack([mks_dict[marker] for marker in markers])] * settings.N).T
+        # The fit ran before the marker frames were recalibrated.
+        self._seed_ik.set_model_params(self.model)
+        for _ in range(START_PASSES):
+            x, u = self._seed_ik.solve(self._x, self._u, measurements, self._x[:, -1],
+                                       settings.cost_weights, settings.dt)
+            self._x, self._u = np.array(x), np.array(u)
+        # A shoulder held before the gap is not held after it.
+        self._reseed = self._branch_reseed()
+        if self._reseed is not None:
+            self._reseed(self._x, self._u)
+        q = np.array(self._x[:self.model.nq, -1]).flatten()
+        if settings.ik_type == "sbs":
+            self._init_sbs(q, mks_dict)
+        return q
+
+    def fit_residual(self, q, mks_dict):
+        """How far the model in posture ``q`` is from this frame's tracked markers.
+
+        Returns:
+            float: the root mean square, over ``settings.keys_to_track_list``, of
+            the distance in metres between each marker of the model and its
+            measurement in ``mks_dict``.
+        """
+        if not self.calibrated:
+            raise RuntimeError("HumanSolver.fit_residual called before calibrate")
+        pin.framesForwardKinematics(self.model, self._fit_data, np.asarray(q, dtype=float))
+        model = np.array([self._fit_data.oMf[frame].translation
+                          for frame in self._tracked_frames])
+        measured = np.array([mks_dict[marker] for marker in self.settings.keys_to_track_list])
+        return float(np.sqrt(np.mean(np.sum((model - measured) ** 2, axis=1))))
 
     def step(self, mks_dict):
         """Solve one frame against the calibrated model."""
@@ -121,29 +221,19 @@ class HumanSolver:
         if self.settings.ik_type == "sbs":
             self._ik._dict_m = mks_dict
             q = self._ik.solve_ik_sample_quadprog()
+            if self._reseed is not None:
+                q = self._reseed.posture(q)
             self._ik._q0 = q
             return q
         return self._solve_mhe(mks_dict)
 
     # -- calibration internals -------------------------------------------
 
-    def _calibrate_sbs(self, mks_dict):
-        omega = {key: 1 for key in self.settings.keys_to_track_list}
-        q = pin.neutral(self.model)
-        self._ik = RT_IK(self.model, mks_dict, q, self.settings.keys_to_track_list,
-                         self.settings.dt, omega)
-        q = self._ik.solve_ik_sample_casadi()
-        self._ik._q0 = q
-
-        # Recalibrate briefly the markers translation in joint frames
-        self.model = recalibrate_marker_frames_in_joint_space(
-            self.model, q, mks_dict, self.settings.marker_names)
-        self._ik = RT_IK(self.model, mks_dict, q, self.settings.keys_to_track_list,
-                         self.settings.dt, omega)
-        return q
-
-    def _calibrate_mhe(self, mks_dict):
+    def _fit_first_frame(self, mks_dict):
+        """Fit the posture of the first frame by the MHE, pulled toward the zero
+        posture, then move each marker onto its measurement in that posture."""
         settings = self.settings
+        self._reseed = None                       # the fit itself is never re-seeded
         self._ik = RT_SWIKA_FATROP(self.model, settings.keys_to_track_list,
                                    settings.N)
         self._x = np.zeros((self.model.nq + self.model.nv, settings.N))
@@ -155,11 +245,22 @@ class HumanSolver:
 
         q = self._solve_mhe(mks_dict, append=False)
 
-        # Recalibrate briefly the markers translation in joint frames
         self.model = recalibrate_marker_frames_in_joint_space(
             self.model, q, mks_dict, settings.marker_names)
-        self._ik = self._build_mhe_solver()
+        self._seed_ik, self._seed_q, self._seed_markers = self._ik, np.array(q), mks_dict
         return q
+
+    def _branch_reseed(self):
+        """A new shoulder branch re-seed, or None when settings.shoulder_reseed is off."""
+        if not self.settings.shoulder_reseed:
+            return None
+        return BranchReseed(self.model, round(HOLD_SECONDS * self.settings.fs))
+
+    def _init_sbs(self, q, mks_dict):
+        omega = {key: 1 for key in self.settings.keys_to_track_list}
+        self._ik = RT_IK(self.model, mks_dict, q, self.settings.keys_to_track_list,
+                         self.settings.dt, omega)
+        self._ik._q0 = q
 
     def _build_mhe_solver(self):
         """The steady-state MHE solver, on whichever backend is configured.
@@ -177,13 +278,19 @@ class HumanSolver:
         settings = self.settings
         directory = ocp_model.backend_dir(settings.mhe_backend, settings)
         solver, source = self._resolve_mhe_solver(directory)
+        # Built for every estimated marker; the others are weighted out.
+        solver.set_tracked_markers(settings.keys_to_track_list)
         self._log_mhe_configuration(solver, source)
         return solver
 
     def _resolve_mhe_solver(self, directory):
-        """Build the solver and say, in words, where its OCP came from."""
+        """Build the solver and say, in words, where its OCP came from.
+
+        The OCP is built for every estimated marker (``marker_names``), so the
+        generated one serves any ``keys_to_track_list``.
+        """
         settings = self.settings
-        keys = settings.keys_to_track_list
+        keys = list(settings.marker_names)
         options = ocp_model.profile_options(settings.mhe_backend,
                                             settings.mhe_profile)
 
@@ -223,6 +330,7 @@ class HumanSolver:
                 solver = RT_SWIKA_FATROP(
                     self.model, keys, settings.N, code="c",
                     export_dir=directory, solver_options=options)
+                solver.load_compiled()
                 solver.set_model_params(self.model)
                 return solver, f"pre-compiled, {solver.library_path()}"
             except (RuntimeError, FileNotFoundError, OSError) as exc:
@@ -276,7 +384,7 @@ class HumanSolver:
             + ("   [dt baked in]" if backend == "acados" else "   [dt is a runtime input]"),
             f"iterations: {self._describe_iterations(solver)}",
             f"model     : nq={self.model.nq} nv={self.model.nv}, "
-            f"{len(settings.keys_to_track_list)} tracked markers, "
+            f"{len(settings.keys_to_track_list)} of {len(solver.markers)} markers tracked, "
             f"{getattr(solver, 'n_params', '?')} geometry parameters",
             f"cost      : markers={weights[0]:g} state={weights[1]:g} "
             f"control={weights[2]:g}",
@@ -290,13 +398,19 @@ class HumanSolver:
         settings = self.settings
         if append:
             self._window.append(mks_dict)
+        # The markers of the OCP in use: the tracked ones for the first-frame
+        # fit, every estimated one for the steady solver, which weights them.
         measurements = np.array([
-            np.hstack([frame[marker] for marker in settings.keys_to_track_list])
+            np.hstack([frame[marker] for marker in self._ik.markers])
             for frame in self._window]).T
 
         self._x, self._u = self._ik.solve(
             self._x, self._u, measurements, self._x[:, -1],
             settings.cost_weights, settings.dt)
+        if self._reseed is not None:
+            # The re-seed rewrites the window in place; fatrop returns CasADi matrices.
+            self._x, self._u = np.array(self._x), np.array(self._u)
+            self._reseed(self._x, self._u)
 
         q = pin.neutral(self.model)
         q[:] = np.array(self._x[:self.model.nq, -1]).flatten()

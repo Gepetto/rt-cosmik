@@ -6,12 +6,14 @@
 
 - [Quick start](getting-started.md)
 - [Your own cameras](own-cameras.md)
+- [Calibration](calibration.md)
 - [Installation](installation.md)
 
 # Guide
 
 - [Overview](overview.md)
 - [Configuration](configuration.md)
+- [Throughput](throughput.md)
 - [Outputs and the human model](outputs.md)
 - [Data format and camera conventions](data-format.md)
 - [Recorded data and evaluation](offline.md)
@@ -29,8 +31,9 @@
 
 - [API reference](api/README.md)
     - [Cameras and calibration](api/camera.md)
-    - [Pose estimation](api/nlf.md)
-    - [Multi-view fusion](api/triangulation.md)
+    - [Calibration](api/calibration.md)
+    - [Pose estimation](api/front_end.md)
+    - [Multi-view fusion](api/fusion.md)
     - [Filtering](api/filtering.md)
     - [Pipeline and solver](api/pipeline.md)
     - [Inverse kinematics](api/ik.md)

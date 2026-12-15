@@ -11,8 +11,8 @@ the reference for a native install.
 - An NVIDIA GPU and its driver. The image uses CUDA 12.1.
 - For Docker: [Docker Engine](https://docs.docker.com/engine/install/) and, for
   GPU runs, the [NVIDIA Container Toolkit](https://docs.nvidia.com/datacenter/cloud-native/container-toolkit/latest/install-guide.html).
-- For live capture: USB webcams that stream MJPEG (see the
-  [README](own-cameras.md)).
+- For live capture: USB webcams that stream MJPEG (see
+  [Your own cameras](own-cameras.md)).
 
 ## Docker
 
@@ -32,8 +32,8 @@ Each call then starts a container with:
 
 - the GPU;
 - every device under `/dev`, so the cameras;
-- the host network, so the 3D viewer's URL opens in the host's browser;
-- the host's display, for the OpenCV windows of camera calibration and preview;
+- the host network, so the viewer's URL opens in the host's browser;
+- the host's display, for the OpenCV windows of camera calibration;
 - your checkout mounted at `/root/workspace/rt-cosmik`.
 
 The container is removed when you exit it. Everything worth keeping lives in
@@ -50,37 +50,22 @@ docker/run.sh --build                        # rebuild the image, e.g. after a D
 docker/run.sh --cpu python3 -m pytest tests/unit  # without NVIDIA devices or drivers
 ```
 
-**Companion repositories.** Clone them next to `rt-cosmik`, and `docker/run.sh`
-mounts them as well:
-
-```
-<your folder>/
-├── rt-cosmik/
-├── cams_calibration/     ->  /root/workspace/cams_calibration
-└── rtcosmik_ros/         ->  /root/workspace/ros_ws/src/rtcosmik_ros
-```
-
-The same image supports the standalone toolbox and the
-[ROS overlay](https://github.com/Gepetto/rtcosmik_ros), including RViz,
-`robot_state_publisher`, TF and the required messages. From the host:
-
-```bash
-git clone https://github.com/Gepetto/rtcosmik_ros.git ../rtcosmik_ros
-docker/run.sh
-```
-
-Then, in the container:
+The same image supports the standalone toolbox and the ROS 2 bridge, which
+comes with this repository in `ros2/rtcosmik_ros` ([Publish to ROS 2](howto/ros2.md)),
+including RViz, `robot_state_publisher`, TF and the required messages. In the
+container:
 
 ```bash
 cd /root/workspace/ros_ws
-colcon build --packages-select rtcosmik_ros
+colcon build --base-paths /root/workspace/rt-cosmik/ros2
 source install/setup.bash
 ros2 launch rtcosmik_ros start.launch.py
 ```
 
-Set `RTCOSMIK_ROS_DIR=/absolute/path/to/rtcosmik_ros` when the overlay is
-elsewhere. The overlay remains optional for standalone use. Its build and
-install directories are local to the container; rebuild it in each new session.
+`--base-paths` points colcon at `ros2/` alone: over the whole checkout it would
+stop at RT-COSMIK's own `setup.py` and never find the bridge. The bridge remains
+optional for standalone use. Its build and install directories are local to the
+container; rebuild it in each new session.
 
 ### What the image contains
 
@@ -129,7 +114,7 @@ utility updates reuse their large layers. NumPy is installed before compilation
 because its ABI matters to the bindings. The CUDA runtime base omits the CUDA
 compiler, profiler and development
 archives; C/C++ compilers and acados headers remain available for solver generation.
-ONNX Runtime and torchaudio are retained for development.
+ONNX Runtime runs InstantHMR; torchaudio is retained for development.
 
 Source downloads use Docker
 `ADD`, with release tarballs or pinned commit archives and the required
@@ -149,9 +134,8 @@ With the [Dev Containers](https://code.visualstudio.com/docs/devcontainers/conta
 extension, open the checkout and run **Dev Containers: Reopen in Container**. It
 builds the same image and opens the checkout inside it, with the same access to
 the GPU, the cameras, the network and the display
-([`.devcontainer/devcontainer.json`](https://github.com/Gepetto/rt-cosmik/blob/main/.devcontainer/devcontainer.json)). The
-companion repositories are not mounted automatically; add them to `runArgs` if
-you need them. Files written from the dev container stay root's on the host
+([`.devcontainer/devcontainer.json`](https://github.com/Gepetto/rt-cosmik/blob/main/.devcontainer/devcontainer.json)).
+Files written from the dev container stay root's on the host
 until `docker/run.sh true`, run from the host, hands them back.
 
 ## Native install
@@ -160,20 +144,27 @@ Without Docker, follow [`docker/Dockerfile`](https://github.com/Gepetto/rt-cosmi
 22.04: it is the tested recipe, step by step. The points that matter:
 
 1. **numpy below 2**, which the compiled dependencies are built against.
-2. **PyTorch with CUDA**, then `ultralytics`, `opencv-python`, `meshcat`,
-   `pandas`, `quadprog`, `pynput`, `onnx` and `tensorrt`.
+2. **PyTorch with CUDA**, then `ultralytics`, `opencv-python`,
+   `viser` (the viewer), `pandas`, `quadprog`, `pynput`, `onnx` and `tensorrt`.
 3. **Pinocchio with CasADi support** (`-DBUILD_WITH_CASADI_SUPPORT=ON`), and
    **example-robot-data**, which provides the human model.
-4. **acados**, for the default solver backend. `scripts/bash/setup_env.sh --acados`
-   builds it next to the repository and exports `ACADOS_SOURCE_DIR`. Install its
+4. **acados**, for the default solver backend. `scripts/bash/setup_env.sh --acados`,
+   run as root, builds it next to the repository, at the revisions the Docker
+   image builds, and exports `ACADOS_SOURCE_DIR` (from `/etc/profile.d`). Install its
    Python interface with `--no-deps`: otherwise pip installs a CasADi wheel over
    the one Pinocchio was built with, and `pinocchio.casadi` breaks.
 5. **ffmpeg** and **v4l-utils** (`sudo apt install ffmpeg v4l-utils`), which open
    and list the cameras.
-6. **RT-COSMIK itself**: `pip install -e .` from the checkout, or
-   `scripts/bash/setup_env.sh`, which makes `rtcosmik` importable for every
-   interpreter, including ROS 2's, where the system setuptools is too old for
-   editable installs.
+6. **RT-COSMIK itself**, which runs from its checkout: `settings.py`, `weights/`,
+   `config/` and `output/` are read beside it, and the scripts are run from
+   `scripts/python/`. `pip install -e .` from the checkout makes `rtcosmik`
+   importable and installs what pip can install safely: points 1 and 2 without
+   `onnx` and `tensorrt`, with `scipy`, `PyYAML` and `matplotlib`. Install
+   PyTorch first, otherwise pip takes its default build. Points 3 and 4 and
+   TensorRT stay manual. Or `scripts/bash/setup_env.sh`, which installs no
+   package: it writes a `.pth` into the system site-packages (needs root), which
+   makes `rtcosmik` importable for every interpreter, including ROS 2's, where
+   the system setuptools is too old for editable installs.
 
 ## Models
 
@@ -181,16 +172,65 @@ Without Docker, follow [`docker/Dockerfile`](https://github.com/Gepetto/rt-cosmi
 scripts/bash/fetch_models.sh
 ```
 
-This downloads the NLF and YOLO weights into `weights/`, and exports a TensorRT
+This downloads the NLF and YOLO weights into `weights/`: NLF's and yolov10n's
+are checked against their checksums, yolo11n and yolo26n come from ultralytics.
+A file already there is kept (if intact, for the checked ones), so running the
+script again downloads nothing new. It then exports a TensorRT
 engine of the detector chosen by `yolo_model` in `settings.py` for each camera
-count from 1 to 6. Engines are built non-dynamic, so the batch size is fixed at
-export time and the pipeline picks the engine matching the cameras in use. Build
-a subset with `BATCHES="2 4"`, and engines of other detectors with
-`YOLO_EXPORT_MODELS="yolo11n yolo26n"`.
+count from 1 to 6, at `yolo_imgsz`, and one more for tiled detection (`detection_mode`), at
+`yolo_tiled_imgsz`, whatever the settings select, so either detection mode can
+be chosen later without building anything. Engines are built non-dynamic, so the
+batch size is fixed at export time and the pipeline picks the engine matching
+the cameras in use. Build a subset with `BATCHES="2 4"`, and engines of other
+detectors with `YOLO_EXPORT_MODELS="yolo11n yolo26n"`. Last, it builds the NLF
+engine (below).
 
 An engine only works on the GPU model and with the TensorRT version that built
 it. After changing either, delete `weights/yolo/*.engine` and run the script
 again.
+
+### NLF engine
+
+NLF runs as a TensorRT engine of its crop network (`nlf_backend = "tensorrt"`,
+the default); `nlf_backend = "torchscript"` runs the released model instead,
+without an engine. `fetch_models.sh` builds the engine last, with:
+
+```bash
+python3 scripts/python/core/export_nlf_engine.py --if-needed
+```
+
+This writes `weights/nlf/nlf_s_multi_0.2.2.engine` (`nlf_engine_path`), for the
+landmarks of `nlf_indices`, and next to it a `.json` naming what it was built
+from. It takes about a minute on an idle workstation GPU and needs the `onnx` package.
+With `--if-needed` an engine that still matches is kept; without it, the engine
+is always rebuilt.
+
+The engine is refused at startup, naming this command, when it is missing or no
+longer matches: rebuild it after changing `nlf_indices` or the NLF weights,
+after upgrading TensorRT, and on another GPU model (running `fetch_models.sh`
+again does it).
+
+### InstantHMR
+
+`pose_estimator = "instanthmr"` estimates the landmarks with
+[InstantHMR](https://github.com/Naturalpad-studio/InstantHMR) instead of NLF.
+Its files are downloaded on request only:
+
+```bash
+scripts/bash/fetch_instanthmr.sh     # or: scripts/bash/fetch_models.sh --instanthmr
+```
+
+This writes into `weights/instanthmr/` (`instanthmr_dir`) its two models, its
+body model and MHR's SMPL-X mapping (which places RT-COSMIK's landmarks on its
+mesh), from pinned revisions, each checked against its sha256. The InstantHMR
+weights come under the [SAM License](https://github.com/Naturalpad-studio/InstantHMR/blob/main/LICENSE-SAM):
+`instanthmr_model = "medium"` is for non-commercial use only,
+`"medium-commercial"`, the default, has no such restriction. InstantHMR runs on
+ONNX Runtime (`onnxruntime-gpu`, in the Docker image; natively,
+`pip install -e '.[instanthmr]'`), on its TensorRT provider when TensorRT is
+installed, else on CUDA, slower, as the log says. The first run builds its
+TensorRT engine for the GPU, about 2.5 minutes, and keeps it in
+`weights/instanthmr/trt_cache/`.
 
 ## Inverse kinematics solver
 
@@ -198,9 +238,11 @@ again.
 python3 scripts/python/core/run_ocp_codegen.py --backend acados --profile realtime
 ```
 
-Only needed for the default moving-horizon inverse kinematics. One generated
-solver serves every person; regenerate it after changing what it is built from.
-See [inverse-kinematics.md](inverse-kinematics.md).
+Only needed for the default moving-horizon inverse kinematics. It generates the
+solver of every preset (their horizons differ), so switching presets needs
+nothing more. One generated solver serves every person; regenerate it after
+changing what it is built from.
+See [Inverse kinematics](inverse-kinematics.md).
 
 ## Checking the installation
 
@@ -217,7 +259,8 @@ it does not fall back to CPU. Use `--no-build` to check an existing image, and
 `RTCOSMIK_IMAGE` to select a tag other than `rt-cosmik:latest`.
 
 Both modes check Python/native bindings, unit tests, solver generation and
-manifests, and export a small synthetic Meshcat animation. When the overlay is
+manifests, and check the viewer: its page, with a posed human, is served on this
+computer only. When the overlay is
 mounted, both also build it, import the bridge and inspect its launch arguments.
 GPU mode additionally checks PyTorch, TensorRT and ONNX Runtime CUDA inference,
 processes the sample videos, compares the results with motion capture, and
@@ -230,7 +273,7 @@ hands generated files back to the calling user, and the check verifies ownership
 GPU-dependent checks are explicitly marked `SKIP` in CPU mode; a missing overlay is also
 reported as `SKIP`. Any failed check returns a nonzero exit status. A CPU pass
 therefore validates the CPU checks and does not claim an end-to-end inference pass.
-Viewing a Meshcat replay of saved results does not require CUDA.
+Viewing a replay of saved results (`compare_to_mocap.py --viewer`) does not require CUDA.
 
 Then run the [sample trial](getting-started.md).
 
@@ -238,9 +281,10 @@ Then run the [sample trial](getting-started.md).
 
 | Message or symptom | What to do |
 |---|---|
-| `No '<model>' detector engine for <N> camera(s)` | Build it, as the message says: `YOLO_MODELS=<model> BATCHES=<N> bash scripts/bash/fetch_models.sh`. |
+| `No '<model>' detector engine for <N> camera(s)` | Build it, as the message says: `YOLO_EXPORT_MODELS=<model> BATCHES=<N> bash scripts/bash/fetch_models.sh`. |
 | `The generated acados OCP in ... does not match the current configuration` | A setting the solver is built from changed (it lists which). Regenerate with `run_ocp_codegen.py`. |
-| `Camera(s) [...] requested but not attached` | Check the cables and `v4l2-ctl --list-devices`, or request the cameras you have with `--cameras`. See [live.md](live.md#which-cameras-are-used). |
-| The viewer page does not load | Use the URL the run prints: the port moves to 7001 and up when 7000 is taken. |
+| `Camera(s) [...] requested but not attached` | Check the cables and `v4l2-ctl --list-devices`, or request the cameras you have with `--cameras`. See [Live capture](live.md#which-cameras-are-used). |
+| `Camera(s) [...] requested but not available` | Another program is using the camera: close it. `fuser -v /dev/video<n>`, on the computer rather than in the container, finds it. |
+| The viewer page does not load | Use the URL the run prints: its port moves up from 8080 when taken. From another computer, forward it over SSH (`ssh -L 8080:127.0.0.1:8080 <this computer>`): the viewer is served on this computer only. |
 | OpenCV windows do not open from Docker | On the host, `echo $DISPLAY` must be set, and `xhost +si:localuser:root` lets the container draw. |
 | `ImportError` on `pinocchio.casadi` | Pinocchio was built without CasADi support, or a pip CasADi wheel shadows the one it was built with. |

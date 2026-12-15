@@ -44,7 +44,6 @@ from rtcosmik.ik.ik import RT_IK, RT_SWIKA_FATROP, RT_SWIKA_ACADOS
 from rtcosmik.ik import ocp_model
 from benchmark_mhe_ik_backends import MARKER_NAME_MAP
 
-DEFAULT_ROOT = "/home/msabbah/Desktop/comfi-examples/downloads"
 
 
 def load_frames(root, participant, task, count):
@@ -130,7 +129,7 @@ def make_solver(backend, model, keys, build, export_dir=None):
 def main():
     ap = argparse.ArgumentParser(description=__doc__,
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--root", default=DEFAULT_ROOT, help="COMFI dataset root")
+    ap.add_argument("--root", required=True, help="COMFI dataset root")
     ap.add_argument("--participants", nargs="+",
                     default=["1012", "1118", "1508", "4279"])
     ap.add_argument("--task", default="Lifting")

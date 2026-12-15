@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
-# Build and check the image. CPU checks cover bindings, solvers, Meshcat and
+# Build and check the image. CPU checks cover bindings, solvers, the viewer and
 # the optional ROS overlay; GPU checks also process videos and replay ROS.
 #   docker/check.sh [--cpu | --gpu] [--no-build] [COPY_LOGS_TO]
 # Without a mode, use GPU checks when nvidia-smi detects a GPU, otherwise CPU.
-# RTCOSMIK_IMAGE selects the image; RTCOSMIK_ROS_DIR selects the ROS checkout.
+# RTCOSMIK_IMAGE selects the image.
 set -euo pipefail
 
 MODE=auto
@@ -38,7 +38,7 @@ RUN_ARGS=()
 printf 'Check mode: %s\nLogs: %s\n' "${MODE}" "${LOGS}"
 {
   echo "RT-COSMIK Docker check ${RUN_ID}; mode=${MODE}"
-  echo "commit: $(git -C "${REPO_ROOT}" log -1 --format='%h %s')"
+  echo "commit: $(git -C "${REPO_ROOT}" log -1 --format='%h %s' 2>/dev/null || echo '(not a Git checkout)')"
   echo "host: $(uname -srm)"
   docker --version
   nvidia-smi --query-gpu=name,driver_version --format=csv,noheader 2>/dev/null || true
@@ -72,31 +72,29 @@ skip() { printf 'SKIP  %-12s %s\n' "$1" "$2" | tee -a "${LOGS}/summary.txt"; }
 environment() {
   ffmpeg -version > /dev/null && v4l2-ctl --version && python3 -m pip check || return
   /usr/bin/python3 -c 'import rclpy, rtcosmik, pinocchio.casadi, acados_template' || return
-  python3 - "${MODE}" "${LOGS}/meshcat.html" <<'PY_ENV'
+  python3 - "${MODE}" <<'PY_ENV'
 """Exercise the image's native, Python and viewer stack, with optional CUDA."""
 
 import sys
-from pathlib import Path
-from unittest.mock import patch
+import urllib.request
 
 import casadi
 import example_robot_data as erd
-import meshcat
-from meshcat.animation import Animation
-from meshcat.visualizer import Visualizer
 import numpy as np
 import onnx
 import onnxruntime as ort
 import pinocchio as pin
 import pinocchio.casadi as cpin
-from pinocchio.visualize import MeshcatVisualizer
+import psutil
 import scipy.signal
 import tensorrt as trt
 import torch
 import torchaudio
+import viser
 
 import acados_template  # noqa: F401
 import rtcosmik  # noqa: F401
+from rtcosmik.viewer.page import Body, Page
 
 
 def check_native():
@@ -117,30 +115,23 @@ def check_native():
     return human
 
 
-def check_meshcat(human, destination):
-    """A synthetic animation checks visualization independently of inference."""
-    viewer = meshcat.Visualizer()
-    viz = MeshcatVisualizer(human.model, human.collision_model, human.visual_model)
-    viz.initViewer(viewer)
-    viz.loadViewerModel("installation_check")
-    q = pin.neutral(human.model)
-    viz.display(q)
-    animation = Animation(default_framerate=1)
-    current_frame = 0
-
-    def record(node, matrix=np.eye(4)):
-        animation.at_frame(node, current_frame).set_transform(matrix)
-
-    with patch.object(Visualizer, "set_transform", record):
-        for current_frame in range(3):
-            q[0] = 0.05 * current_frame
-            viz.display(q)
-    assert animation.clips
-    viewer.set_animation(animation)
-    html = viewer.static_html()
-    assert len(html) > 10000 and "set_animation" in html
-    destination.write_text(html)
-    print(f"CPU Meshcat animation exported to {destination}")
+def check_viewer(human):
+    """The viewer, independently of inference: its page is served on this
+    computer only, with the human posed on it."""
+    page = Page()
+    try:
+        listening = {tuple(connection.laddr)
+                     for connection in psutil.Process().connections("inet")
+                     if connection.status == psutil.CONN_LISTEN}
+        assert listening == {("127.0.0.1", page.port)}, listening
+        with urllib.request.urlopen(page.web_url, timeout=10) as answer:
+            assert b"viser" in answer.read().lower()
+        body = Body(page.server.scene, "/installation_check", human.model, human.visual_model)
+        body.pose(pin.neutral(human.model))
+        assert len(body.meshes) == len(human.visual_model.geometryObjects)
+    finally:
+        page.close()
+    print(f"viser {viser.__version__}: the human, served on 127.0.0.1 only")
 
 
 def check_cuda():
@@ -189,7 +180,7 @@ if __name__ == "__main__":
     else:
         assert not torch.cuda.is_available(), "CPU mode must hide CUDA devices"
         print("GPU inference skipped: CPU-only check")
-    check_meshcat(human, Path(sys.argv[2]))
+    check_viewer(human)
 
 PY_ENV
 }
@@ -206,11 +197,7 @@ step tests python3 -m pytest tests/unit -q -p no:cacheprovider || true
 step solver solver || true
 
 ROS_READY=0
-if [[ -d /root/workspace/ros_ws/src/rtcosmik_ros ]]; then
-  if step ros_build bash "${LOGS}/ros.sh" build "${LOGS}"; then ROS_READY=1; fi
-else
-  skip ros_build 'rtcosmik_ros is not mounted; clone it beside rt-cosmik or set RTCOSMIK_ROS_DIR'
-fi
+if step ros_build bash "${LOGS}/ros.sh" build "${LOGS}"; then ROS_READY=1; fi
 
 if [[ "${MODE}" == gpu && "${ENV_READY}" == 1 ]]; then
   if step models env BATCHES=4 scripts/bash/fetch_models.sh && step sample scripts/bash/fetch_sample.sh; then
@@ -225,7 +212,7 @@ if [[ "${MODE}" == gpu && "${ENV_READY}" == 1 ]]; then
     if [[ "${ROS_READY}" == 1 ]]; then
       step ros_replay bash "${LOGS}/ros.sh" replay "${LOGS}" || true
     else
-      skip ros_replay 'overlay is missing or its build failed'
+      skip ros_replay 'the ROS bridge build failed'
     fi
   else
     skip pipeline 'models or sample unavailable'
@@ -246,11 +233,10 @@ source /opt/ros/humble/setup.bash
 LOGS="$2"
 ROS_WS=/tmp/rt-cosmik-ros-check
 if [[ "$1" == build ]]; then
-  mkdir -p "${ROS_WS}/src"
-  # The node writes a scaled URDF into its source tree. Check a private copy.
-  cp -r /root/workspace/ros_ws/src/rtcosmik_ros "${ROS_WS}/src/rtcosmik_ros"
+  mkdir -p "${ROS_WS}"
   cd "${ROS_WS}"
-  colcon build --packages-select rtcosmik_ros
+  # Only ros2/: over the whole checkout colcon stops at its root setup.py.
+  colcon build --base-paths /root/workspace/rt-cosmik/ros2
   source install/setup.bash
   /usr/bin/python3 -c 'import rtcosmik_ros.ros2_bridge_node'
   ros2 pkg prefix rviz2
@@ -258,65 +244,11 @@ if [[ "$1" == build ]]; then
   ros2 launch rtcosmik_ros start.launch.py --show-args
   exit
 fi
-source "${ROS_WS}/install/setup.bash"
-# Isolate this replay from other ROS applications on the host.
-export ROS_DOMAIN_ID=$((20 + $$ % 180))
-# Use a temporary settings module so the test cannot alter the user's subject
-# or recording preferences. The sample participant is 1.77 m, 62 kg, female.
-python3 - "${LOGS}" <<'PY_SETTINGS'
-import pathlib, sys
-root=pathlib.Path.cwd()
-path=pathlib.Path(sys.argv[1])/'ros_settings.py'
-path.write_text(
-    'from runpy import run_path\n'
-    'BaseSettings=run_path(' + repr(str(root/'settings.py')) + ')["Settings"]\n'
-    'class Settings(BaseSettings):\n'
-    '    def __post_init__(self):\n'
-    '        super().__post_init__()\n'
-    '        self.human_height=1.77\n'
-    '        self.human_weight=62.0\n'
-    '        self.human_gender="f"\n'
-    '        self.SAVE_CSV=False\n'
-    '        self.SAVE_VID=False\n'
-    '        self.record_hotkeys=False\n')
-PY_SETTINGS
-export RTCOSMIK_SETTINGS_PATH="$(realpath "${LOGS}/ros_settings.py")"
-sample="${PWD}/data/comfi_sample"
-ros2 launch rtcosmik_ros start.launch.py use_rviz:=false \
-  replay_dir:="${sample}/videos/2112/RobotWelding" cam_calib_path:="${sample}/cam_params/2112" \
-  > "${LOGS}/ros_launch.log" 2>&1 &
-launch_pid=$!
-cleanup_ros() {
-  kill -INT "${launch_pid}" 2>/dev/null || true
-  for _ in $(seq 30); do kill -0 "${launch_pid}" 2>/dev/null || break; sleep 1; done
-  kill -TERM "${launch_pid}" 2>/dev/null || true
-  wait "${launch_pid}" 2>/dev/null || true
-}
-trap cleanup_ros EXIT
-for _ in $(seq 90); do
-  grep -q RTCOSMIK_INIT_DONE "${LOGS}/ros_launch.log" && break
-  kill -0 "${launch_pid}" 2>/dev/null || { cat "${LOGS}/ros_launch.log"; exit 1; }
-  sleep 1
-done
-grep -q RTCOSMIK_INIT_DONE "${LOGS}/ros_launch.log"
-python3 - <<'PY_ROS'
-import math, time
-import rclpy
-from sensor_msgs.msg import JointState
-rclpy.init()
-node=rclpy.create_node('rtcosmik_installation_check')
-messages=[]
-node.create_subscription(JointState, '/rtcosmik/joint_states', messages.append, 10)
-end=time.monotonic()+8
-while time.monotonic()<end:
-    rclpy.spin_once(node, timeout_sec=0.1)
-assert len(messages)>1, f'only {len(messages)} joint states received'
-assert all(m.position and len(m.name)==len(m.position) and all(map(math.isfinite,m.position)) for m in messages)
-assert len({(m.header.stamp.sec,m.header.stamp.nanosec) for m in messages})>1
-print(f'{len(messages)} valid joint states received with advancing timestamps')
-node.destroy_node()
-rclpy.shutdown()
-PY_ROS
+# The replay of the sample, against the bridge's pinned publication contract
+# (topics, types, QoS, frames, TF, joint and capsule order, launch arguments).
+cd /root/workspace/rt-cosmik
+RTCOSMIK_ROS_TESTS=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 PYTHONPATH="${PWD}/src:${PYTHONPATH}" \
+  python3 -m pytest -q -s -rs -p no:cacheprovider ros2/rtcosmik_ros/test 2>&1 | tee "${LOGS}/ros_contract.log"
 ROS
 
 STATUS=0
@@ -348,11 +280,7 @@ if [[ "${STATUS}" == 0 ]]; then
 fi
 
 # The launcher hands checkout files back to the calling user on container exit.
-PARENT="$(dirname "${REPO_ROOT}")"
 CHECKED=("${REPO_ROOT}")
-[[ -d "${PARENT}/cams_calibration" ]] && CHECKED+=("${PARENT}/cams_calibration")
-ROS_SOURCE="${RTCOSMIK_ROS_DIR:-${PARENT}/rtcosmik_ros}"
-[[ -d "${ROS_SOURCE}" ]] && CHECKED+=("${ROS_SOURCE}")
 if find "${CHECKED[@]}" -xdev ! -user "$(id -u)" > "${LOGS}/ownership.log" 2>&1 \
   && [[ ! -s "${LOGS}/ownership.log" ]]; then
   printf 'PASS  %-12s %5ss\n' ownership 0 | tee -a "${LOGS}/summary.txt"

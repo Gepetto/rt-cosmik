@@ -21,27 +21,33 @@ For each camera and each frame:
 The landmarks are anatomical points, listed in
 [Outputs](../outputs.md#markerscsv). An estimator built on a body model gives
 them as vertices of its mesh: NLF is queried at the SMPL-X vertices of
-`settings.nlf_indices`. For another model, the paper picked the vertex nearest
-to each marker by a small optimization against motion capture.
+`settings.nlf_indices`. Another body model needs those vertices on its own
+mesh. For MHR, the mesh of InstantHMR and SAM 3D Body, MHR's own SMPL-X
+mapping gives them (`rtcosmik.front_end.mhr`), with the thumb, middle-finger
+and little-finger landmarks taken at the knuckles: they are fingertips, and the
+model's rigid hand would read curled fingers as a flexed wrist. InstantHMR is
+built in this way: `pose_estimator = "instanthmr"` in `settings.py`
+([Configuration](../configuration.md#pose-estimation)).
 
 ## The loop
 
 A complete loop, from your estimator's output to joint angles, using
 RT-COSMIK's own fusion, filter and solver. `synchronized_images` and
-`my_estimator` stand for your acquisition and your estimator.
+`my_estimator` stand for your acquisition and your estimator. The
+[pipeline](#using-it-in-the-pipeline) runs the same chain and also recovers
+after a gap and flags held views: prefer it when you can.
 
 ```python
-from rtcosmik.camera.cam_utils import load_camera_parameters, load_world_transformation
+from rtcosmik.calibration import Calibration
 from rtcosmik.config_loader import settings
 from rtcosmik.filtering.iir import MarkerFilter
-from rtcosmik.nlf.nlf import Views
+from rtcosmik.front_end import Views
+from rtcosmik.fusion import Fusion
 from rtcosmik.pipeline.solver import HumanSolver
-from rtcosmik.triangulation.triangulation import reconstruct_3d
 
-cameras = [0, 2, 4, 6]
-calibration = "data/comfi_sample/cam_params/2112"
-mtxs, dists, projections, _, _ = load_camera_parameters(calibration, cameras)
-world_R, world_T = load_world_transformation(calibration, cameras[0])
+rig = Calibration.load("data/comfi_sample/cam_params/2112", [0, 2, 4, 6])
+cameras = rig.cameras                          # the order the images must come in
+fusion = Fusion(rig, len(settings.marker_names), settings.fusion)
 
 marker_filter = MarkerFilter(len(settings.marker_names), settings)
 solver = HumanSolver(settings, height=1.77, weight=62.0, gender="f")
@@ -51,10 +57,10 @@ for images in synchronized_images():           # one image per camera
     views = Views(keypoints=[None] * len(cameras), poses3d=poses3d,
                   uncertainties=sigma,
                   valid_cam_ids=[c for c, p in enumerate(poses3d) if p is not None])
-    points = reconstruct_3d(views, projections)       # (43, 3), reference camera frame
-    if len(points) == 0:
-        continue                                      # nobody seen in this frame
-    landmarks = marker_filter(points @ world_R.T + world_T)   # world frame, filtered
+    fused = fusion(views)                       # (43, 3), world frame, NaN where unseen
+    if fused.missing.any():
+        continue                                # nobody, or a landmark no view saw
+    landmarks = marker_filter(fused.points)     # filtered
     q = solver.solve(dict(zip(settings.marker_names, landmarks)))
 ```
 
@@ -62,36 +68,90 @@ for images in synchronized_images():           # one image per camera
 `joint_angles.csv` (see [Outputs](../outputs.md)). The first frame calibrates
 the model to the person, who should stand still. The solver must have been
 generated for the frame rate of your images (`fs`, see
-[Inverse kinematics](../inverse-kinematics.md)).
+[Inverse kinematics](../inverse-kinematics.md)). The filter takes complete
+frames only, and refuses a missing landmark.
 
 ## Estimators that only give 2D points
 
 Keypoint detectors give pixel positions rather than metric 3D points. Pass them
-to `triangulate_points` instead of `reconstruct_3d`: it triangulates each
-landmark from every camera that saw it, weighted by the uncertainties when they
-are given, and returns the same `(43, 3)` array in the reference camera frame.
+to `triangulate_points` instead of `fusion`: it triangulates each landmark from
+every camera that saw it, weighted by the uncertainties when they are given,
+and returns the same kind of result, in the world frame. A landmark fewer than
+two cameras saw is missing.
 
 ```python
-from rtcosmik.triangulation.triangulation import triangulate_points
+from rtcosmik.fusion import triangulate_points
 
-points = triangulate_points(keypoints, mtxs, dists, projections, uncertainties=sigma)
+fused = triangulate_points(keypoints, rig, rig.distortions, len(settings.marker_names),
+                           uncertainties=sigma)
 ```
 
-`keypoints` holds one `(43, 2)` array of pixels per camera, or `None`. It needs
-at least two cameras, and degrades when cameras face each other, where 3D
-fusion does not.
+`keypoints` holds one `(43, 2)` array of pixels per camera, in the order of
+`rig.cameras`, or `None`; `rig` is the `Calibration` above. It needs at least
+two cameras, and degrades when cameras face each other, where 3D fusion does
+not.
 
 ## Using it in the pipeline
 
-There is no plug-in mechanism yet: `run_pipeline.py` (offline) and
-`PipelineProcess` (live) build an `NLFEstimator` and turn its output into
-`Views` with `extract_views`. To run the full pipeline with your estimator,
-replace those two calls with yours; everything after them stays as it is.
+The pipeline takes its landmarks from a *front end*: anything that turns one
+set of synchronized frames into `Views`, NLF by default. There are two ways to
+put yours there.
+
+**Offline, from files.** Run your estimator once over a recorded trial, in
+whatever environment it needs, and write each camera's landmarks with
+`write_landmarks`; then replay them through the full pipeline:
+
+```python
+from rtcosmik.front_end.precomputed import write_landmarks
+
+# landmarks: (frames, 43, 3) in metres in that camera's frame, one row per video frame
+# valid: (frames,) whether the camera saw the person in that frame
+write_landmarks("landmarks/1012_Lifting", camera, landmarks, valid,
+                settings.marker_names, estimator="my estimator v1.2",
+                uncertainties=sigma)    # optional, (frames, 43)
+```
+
+```bash
+python3 scripts/python/core/run_pipeline.py --dataset /path/to/COMFI \
+    --participant 1012 --task Lifting --cameras 0 2 4 6 --landmarks landmarks/1012_Lifting
+```
+
+There is one file per camera, `camera_<id>.npz`, named after the `--cameras`
+ids; the format is described in `rtcosmik.front_end.precomputed`. The run
+refuses files holding other landmarks than `settings.marker_names`, a camera
+without a file, or files shorter than the videos. It records the estimator in
+`run_info.json`, and the outputs and the comparison with motion capture are
+those of an NLF run. Without uncertainties, the views are averaged (the startup
+log says so when `fusion` is `"invvar"`).
+
+**In Python, as a front end.** A callable `frames -> (Views, timings_ms)`,
+given to `FramePipeline`, replaces NLF in the per-frame chain, with nothing
+else to change:
+
+```python
+from rtcosmik.front_end import Views, check_views
+from rtcosmik.pipeline.frame_pipeline import FramePipeline
+
+class MyFrontEnd:
+    def __call__(self, frames):                # one image per camera
+        poses3d, sigma = my_estimator(frames)
+        views = Views(keypoints=[None] * len(poses3d), poses3d=poses3d, uncertainties=sigma,
+                      valid_cam_ids=[c for c, p in enumerate(poses3d) if p is not None])
+        return views, {}
+
+pipeline = FramePipeline(settings, rig, subject=(1.77, 62.0, "f"), front_end=MyFrontEnd())
+result = pipeline.process(frames)              # result.markers, result.q, result.status
+```
+
+`check_views(views, cameras, 43)` raises on output that breaks the contract
+above, such as millimetres instead of metres or a camera listed as valid
+without landmarks: worth calling in your estimator's tests. The live pipeline
+and the ROS 2 node run the estimator `pose_estimator` names (NLF or
+InstantHMR).
 
 ## A different set of landmarks
 
 The 43 landmarks are tied to the model: each is registered on a segment
 (`SGTS_MKS_MAPPING` in `rtcosmik.human_model.model_utils`), and the solver is
-generated for the landmarks it tracks (`keys_to_track_list`). An estimator with
-other landmarks needs both updated, `marker_names` to match, and the solver
-regenerated.
+generated for the estimated landmarks (`marker_names`). An estimator with other
+landmarks needs both updated, and the solver regenerated.

@@ -1,0 +1,60 @@
+#!/usr/bin/env python3
+"""Run the pose estimator of the settings (settings.pose_estimator) live on the
+rig, or offline over one recorded trial, and show each view's landmarks and
+tracked box over its image: a check of the rig before a session.
+"""
+import sys
+from pathlib import Path
+
+SRC_ROOT = Path(__file__).resolve().parents[3] / "src"
+if str(SRC_ROOT) not in sys.path:
+    sys.path.insert(0, str(SRC_ROOT))
+
+import argparse
+import logging
+from multiprocessing import set_start_method
+
+from rtcosmik.config_loader import settings
+from rtcosmik.calibration import Calibration
+from rtcosmik.camera.cam_utils import select_live_cameras
+from rtcosmik.front_end.preview import preview_live, preview_offline
+from rtcosmik.utils.dataset import TRIAL_CLI_EPILOG, add_trial_arguments, load_trial
+
+logging.basicConfig(
+    level=logging.INFO,
+    format="%(asctime)s | %(levelname)s | %(name)s | %(message)s",
+    force=True
+)
+
+LOGGER = logging.getLogger(__name__)
+
+
+def main(args):
+    # The cameras run in the order of the rig's calibration (Calibration.load).
+    if args.online:
+        calibration = Calibration.load(settings.cam_calib_path, args.cameras)
+        camera_ids = list(calibration.cameras)
+        # The ids name calibrated cameras, not devices: open the device behind
+        # each of them, and nothing else that happens to be plugged in.
+        devices = select_live_cameras(settings.cam_calib_path, camera_ids)
+        sys.exit(preview_live(settings, "landmarks", camera_ids, devices, calibration, LOGGER))
+    trial = load_trial(args)
+    sys.exit(preview_offline(settings, "landmarks", list(trial.calibration.cameras), trial.videos,
+                             trial.calibration, LOGGER))
+
+
+if __name__ == "__main__":
+    p = argparse.ArgumentParser(
+        description="Run the pose estimator live, or offline over one recorded trial.",
+        epilog=TRIAL_CLI_EPILOG,
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+    )
+    p.add_argument("--online", action="store_true",
+                   help="Capture from live cameras instead of video files")
+    add_trial_arguments(p)
+    args = p.parse_args()
+
+    if args.online:
+        set_start_method('spawn')
+
+    main(args)

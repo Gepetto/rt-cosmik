@@ -76,5 +76,119 @@ class TestCSVSaver(unittest.TestCase):
         self.assertTrue(saver.markers_file.closed)
         self.assertTrue(saver.joint_angles_file.closed)
 
+
+# ---- The status columns that end every row of both files (docs/outputs.md) ----
+
+import numpy as np  # noqa: E402
+import pytest  # noqa: E402
+
+from rtcosmik.pipeline.frame_pipeline import FrameResult, FrameStatus  # noqa: E402
+from rtcosmik.saver.csv_saver import REBA_COLUMNS, frame_rows, reba_row, status_header  # noqa: E402
+
+MARKERS = ["RASI", "LASI", "LWRI"]
+JOINTS = ["j0", "j1"]
+
+
+def test_status_header_names_every_column():
+    assert status_header(2) == [
+        "status", "valid_views", "consecutive_lost", "restarted", "missing",
+        "view_0", "view_1", "pose_ms", "yolo_ms", "nlf_ms", "reconstruct_ms", "ik_ms",
+        "person_changed"]
+    # Appended last, after the capture times too: existing columns keep their place.
+    assert status_header(2, timestamps=True)[-3:] == ["time_0", "time_1", "person_changed"]
+
+
+def test_person_changed_is_recorded_while_it_holds():
+    nobody = FrameResult(FrameStatus.LOST)
+    warned = FrameResult(FrameStatus.LOST, person_changed="nobody tracked for 3.0 s")
+    assert frame_rows(nobody, MARKERS, JOINTS, 1)[2]["person_changed"] == ""
+    assert frame_rows(warned, MARKERS, JOINTS, 1)[2]["person_changed"] == "nobody tracked for 3.0 s"
+
+
+def test_a_tracked_frame_gives_its_values_and_status():
+    result = FrameResult(
+        FrameStatus.DEGRADED, markers=np.arange(9.0).reshape(3, 3), q=np.array([0.5, -0.5]),
+        valid_views=2, fused_views=(0, 2), held_views=(2,), restarted=True,
+        missing=np.zeros(3, bool),
+        timings_ms={"pose": 20.0, "yolo_ms": 5.0, "nlf_ms": 14.0, "reconstruct": 0.3, "ik": 2.0})
+
+    markers, angles, status = frame_rows(result, MARKERS, JOINTS, 3, timestamps=[1.5, 1.25, 1.75])
+
+    assert list(markers.items())[:3] == [("RASI_x", 0.0), ("RASI_y", 1.0), ("RASI_z", 2.0)]
+    assert list(angles.items()) == [("j0", 0.5), ("j1", -0.5)]
+    assert list(status) == status_header(3, timestamps=True)
+    assert [status[k] for k in ("status", "valid_views", "consecutive_lost", "restarted", "missing")] == [
+        "degraded", 2, 0, 1, ""]
+    assert [status[f"view_{i}"] for i in range(3)] == ["fresh", "none", "held"]
+    assert [status[k] for k in ("pose_ms", "yolo_ms", "nlf_ms", "reconstruct_ms", "ik_ms")] == [
+        20.0, 5.0, 14.0, 0.3, 2.0]
+    assert [status[f"time_{i}"] for i in range(3)] == [1.5, 1.25, 1.75]
+
+
+def test_a_lost_frame_keeps_its_row_as_nan():
+    result = FrameResult(FrameStatus.LOST, consecutive_lost=3, held_views=(1,),
+                         timings_ms={"pose": 20.0, "reconstruct": 0.1})
+
+    markers, angles, status = frame_rows(result, MARKERS, JOINTS, 2)
+
+    assert len(markers) == 9 and np.isnan(list(markers.values())).all()
+    assert len(angles) == 2 and np.isnan(list(angles.values())).all()
+    assert (status["status"], status["valid_views"], status["consecutive_lost"]) == ("lost", 0, 3)
+    assert status["missing"] == "RASI LASI LWRI"          # nothing was fused
+    assert (status["view_0"], status["view_1"]) == ("none", "held")
+    assert np.isnan(status["ik_ms"]) and np.isnan(status["yolo_ms"])
+
+
+def test_missing_landmarks_are_named():
+    fused = np.zeros((3, 3))
+    result = FrameResult(FrameStatus.LOST, fused=fused, valid_views=1, fused_views=(0,),
+                         consecutive_lost=1, missing=np.array([False, True, True]))
+
+    assert frame_rows(result, MARKERS, JOINTS, 1)[2]["missing"] == "LASI LWRI"
+
+
+def test_a_camera_without_a_frame_is_recorded_as_offline():
+    result = FrameResult(FrameStatus.DEGRADED, markers=np.zeros((3, 3)), q=np.zeros(2),
+                         valid_views=1, fused_views=(0,), offline_views=(1,),
+                         missing=np.zeros(3, bool))
+
+    status = frame_rows(result, MARKERS, JOINTS, 3, timestamps=[1.5, float("nan"), 1.75])[2]
+
+    assert [status[f"view_{i}"] for i in range(3)] == ["fresh", "offline", "none"]
+    assert status["time_0"] == 1.5 and np.isnan(status["time_1"])
+
+
+def test_a_configuration_that_does_not_match_the_joint_names_is_refused():
+    result = FrameResult(FrameStatus.TRACKING, markers=np.zeros((3, 3)), q=np.zeros(3),
+                         missing=np.zeros(3, bool))
+    with pytest.raises(ValueError, match="3 configuration variables but 2 joint angle names"):
+        frame_rows(result, MARKERS, JOINTS, 1)
+
+
+def test_the_status_header_ends_every_file_unexpanded(tmp_path):
+    with CSVSaver(str(tmp_path), ["Frame", "RASI"], ["j0"],
+                  status_header=["status", "view_0"], reba_header=["Frame", "reba"]) as saver:
+        pass
+    assert open(saver.markers_path).readline().strip() == "Frame,RASI_x,RASI_y,RASI_z,status,view_0"
+    assert open(saver.joint_angles_path).readline().strip() == "j0,status,view_0"
+    assert open(saver.reba_path).readline().strip() == "Frame,reba,status,view_0"
+
+
+def test_no_reba_file_without_its_header(tmp_path):
+    with CSVSaver(str(tmp_path), ["Frame", "RASI"], ["j0"]) as saver:
+        with pytest.raises(RuntimeError, match="REBA header"):
+            saver.save_reba(OrderedDict([("reba", 1)]))
+    assert not os.path.exists(saver.reba_path)
+
+
+def test_a_frame_without_a_posture_reba_gives_nan_and_no_risk_level():
+    row = reba_row(FrameResult(FrameStatus.LOST))
+    assert list(row) == list(REBA_COLUMNS)
+    assert row["risk"] == "" and all(np.isnan(v) for k, v in row.items() if k != "risk")
+    scored = {column: 1 for column in REBA_COLUMNS}
+    scored["risk"] = "negligible"
+    assert reba_row(FrameResult(FrameStatus.TRACKING, reba=scored)) == OrderedDict(scored)
+
+
 if __name__ == "__main__":
     unittest.main()

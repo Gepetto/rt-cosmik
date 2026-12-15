@@ -6,40 +6,38 @@ SRC_ROOT = Path(__file__).resolve().parents[3] / "src"
 if str(SRC_ROOT) not in sys.path:
     sys.path.insert(0, str(SRC_ROOT))
 import argparse
+import contextlib
 import json
 import os
+import signal
 
 import time
-from pathlib import Path
-import meshcat
-import meshcat.geometry as g
+from dataclasses import replace
 
 import numpy as np
-import torch
-import pinocchio as pin 
-from pinocchio.visualize import MeshcatVisualizer
 
 from rtcosmik.config_loader import settings
-from rtcosmik.nlf.nlf import NLFEstimator, extract_views
-from rtcosmik.triangulation.triangulation import reconstruct_3d
-from rtcosmik.filtering.iir import MarkerFilter
-from rtcosmik.pipeline.solver import HumanSolver
-from rtcosmik.camera.cam_utils import (
-    anchor_first, load_camera_parameters, load_world_transformation, select_live_cameras)
+from rtcosmik.model_weights import detection_for
+from rtcosmik.calibration import Calibration
+from rtcosmik.pipeline.frame_pipeline import FramePipeline, FrameStatus
+from rtcosmik.camera.cam_utils import recorded_videos, select_live_cameras
 from rtcosmik.camera.camera import Camera
-from rtcosmik.utils.mp_utils import create_camera_shared_ressources
+from rtcosmik.camera.recordings import paired_images
+from rtcosmik.utils.mp_utils import create_camera_shared_ressources, run_session
 from rtcosmik.utils.VideoReader import OfflineVideoSource
-from rtcosmik.saver.csv_saver import CSVSaver
+from rtcosmik.saver.csv_saver import REBA_COLUMNS, CSVSaver, frame_rows, reba_row, status_header
 from rtcosmik.saver.hotkeys import TerminalHotkeys
 from rtcosmik.viewer.async_display import AsyncDisplay
-from rtcosmik.viewer.comfi_scene import ComfiScene, TrialAssets
+from rtcosmik.viewer.comfi_scene import TrialAssets
+from rtcosmik.viewer.page import keep_open, start_page
+from rtcosmik.viewer.run_view import RunView
 from rtcosmik.utils.dataset import (
-    TRIAL_CLI_EPILOG, add_trial_arguments, load_subject, resolve_trial, run_variant)
-from rtcosmik.model_weights import resolve_detector_engine
+    TRIAL_CLI_EPILOG, add_trial_arguments, load_subject, load_trial, run_variant)
 from rtcosmik.pipeline.pipeline import PipelineProcess
+from rtcosmik.front_end.precomputed import PrecomputedFrontEnd
 
 from multiprocessing import set_start_method, Value, Event as MPEvent
-from collections import deque, OrderedDict
+from collections import OrderedDict
 
 import logging
 
@@ -52,16 +50,42 @@ logging.basicConfig(
 LOGGER = logging.getLogger(__name__)
 
 
+def _calibrated_kinematics(calibrated):
+    """run_info.json's model fields: the root placement's rotation, then each
+    joint's name and placement, of the last calibration's model; None when no
+    frame was calibrated, said in the log."""
+    if calibrated is None:
+        LOGGER.warning("no frame was calibrated (nobody was seen in full): "
+                       "run_info.json records no model")
+        return {"root_placement_rotation": None, "joint_names": None, "joint_placements": None}
+    model = calibrated.model
+    return {"root_placement_rotation": np.asarray(model.jointPlacements[1].rotation).tolist(),
+            "joint_names": [model.names[i] for i in range(model.njoints)],
+            "joint_placements": [np.asarray(model.jointPlacements[i].translation).tolist()
+                                 for i in range(model.njoints)]}
+
+
+
+def _run_view(calibration, args):
+    """The viewer's page for this run. A dataset trial is drawn in the room it
+    was recorded in (settings.viewer_scene); anything else, or a room that
+    cannot be resolved, is the bare scene."""
+    assets = None
+    if settings.viewer_scene and args.dataset:
+        try:
+            assets = TrialAssets.resolve(args.dataset, args.participant, args.task)
+        except Exception as exc:
+            LOGGER.warning("[VIZ] room not drawn (%s: %s)", type(exc).__name__, exc)
+    return RunView(settings.joint_angles_names, settings.fs, calibration, assets)
+
 
 def main(args):
-    torch.backends.cudnn.benchmark = False
-    torch.backends.cuda.matmul.allow_tf32 = True
-    torch.backends.cudnn.allow_tf32 = True
-
     # Determine size
     W = settings.width
     H = settings.height
 
+    # The reference camera, which every position is relative to, is the first
+    # with a world pose (Calibration.load); the cameras run in its order.
     if args.online:
         # --cam-params still applies online: a replay uses the recordings' own
         # calibration, not whatever happens to sit in config/cam_params.
@@ -69,25 +93,11 @@ def main(args):
         # --subject too: replaying a recorded subject with default anthropometry
         # would calibrate a different body than the one in the video.
         subject_path = args.subject
+        calibration = Calibration.load(cam_params_path, args.cameras)
         video_paths = out_dir = None
-        # Only the reference camera's world pose is read, and a rig calibration
-        # anchors a single camera, so the reference must be that one.
-        camera_ids = anchor_first(cam_params_path, args.cameras)
     else:
-        cam_params_path, video_paths, subject_path, out_dir = resolve_trial(args)
-        camera_ids = list(args.cameras)
-        if len(video_paths) != len(camera_ids):
-            raise ValueError(
-                f"{len(video_paths)} videos but {len(camera_ids)} cameras requested; "
-                "pass --cameras matching the videos, in the same order"
-            )
-
-    # Cameras are loaded in the requested order and the first is the reference
-    # frame triangulation outputs into, so the world transform uses that one.
-    mtxs, dists, projections, rotations, translations = load_camera_parameters(
-        cam_params_path, camera_ids
-    )
-    world_R1_cam, world_T1_cam = load_world_transformation(cam_params_path, camera_ids[0])
+        calibration, video_paths, subject_path, out_dir = load_trial(args)
+    camera_ids = list(calibration.cameras)
 
     if args.online:
         # --replay feeds recordings through the *online* path: the same camera
@@ -97,14 +107,12 @@ def main(args):
         # through a file. It exercises the software path, not the capture
         # hardware: every file source is always ready, so the barrier never
         # actually waits and real inter-camera skew stays invisible.
+        images = [None] * len(camera_ids)     # a replay's, when they need pairing
         if args.replay:
-            replay_dir = Path(args.replay)
-            sources = [str(replay_dir / f"camera_{c}.mp4") for c in camera_ids]
-            missing = [s for s in sources if not Path(s).is_file()]
-            if missing:
-                raise FileNotFoundError(f"missing recordings for replay: {missing}")
+            sources = recorded_videos(args.replay, camera_ids)
+            images = paired_images(sources, LOGGER) or images
             LOGGER.info("[CAP] replaying %d recordings from %s as live cameras",
-                        len(sources), replay_dir)
+                        len(sources), args.replay)
         else:
             # The ids name calibrated cameras, not devices: open the device behind
             # each of them, and nothing else that happens to be plugged in.
@@ -114,14 +122,15 @@ def main(args):
         NUM_CAMERAS = len(camera_ids)
         FRAME_SHAPE = (H, W, 3)
         camera_buffers, camera_timestamps, camera_locks, frame_counters, camera_barrier, stop_event = create_camera_shared_ressources(NUM_CAMERAS, FRAME_SHAPE)
-        # Shared with the video writers so one toggle drives every recorder.
+        # The keys toggle it here; the pipeline's CSV recorder reads it.
         saving_flag = Value('b', settings.record_on_start)
         # Replay sources hold their first frame until this is set.
         calibrated_event = MPEvent()
+        # Set by the 'c' key: the pipeline calibrates anew, for a new person.
+        recalibrate_event = MPEvent()
 
         # Recording is a stream copy alongside capture, so it costs no decode
-        # and no re-encode -- which is why the online path can now save video at
-        # all.
+        # and no re-encode.
         record_paths = [None] * NUM_CAMERAS
         if settings.SAVE_VID:
             os.makedirs(settings.SAVE_DIR, exist_ok=True)
@@ -143,6 +152,7 @@ def main(args):
                 source=sources[i],
                 record_path=record_paths[i],
                 realtime=bool(args.replay),
+                images=images[i],
                 calibrated_event=calibrated_event if args.replay else None)
             for i in range(NUM_CAMERAS)
         ]
@@ -158,22 +168,15 @@ def main(args):
             stop_event=stop_event,
             saving_flag=saving_flag,
             calibrated_event=calibrated_event,
-            mtxs=mtxs,
-            dists=dists,
-            projections=projections,
-            world_R1_cam=world_R1_cam,
-            world_T1_cam=world_T1_cam,
+            recalibrate_event=recalibrate_event,
+            calibration=calibration,
             frame_shape=FRAME_SHAPE,
             num_cameras=NUM_CAMERAS,
         )
 
-        # Display and recording now live inside the pipeline process, where the
+        # Display and recording live inside the pipeline process, where the
         # calibrated model and the results already are.
         processes = camera_processes + [pipeline]
-
-        # Start processes
-        for p in processes:
-            p.start()
 
         # The hotkey listener lives here, in the parent: children are started
         # with 'spawn' and get /dev/null for stdin, and reading the terminal is
@@ -184,28 +187,29 @@ def main(args):
 
         hotkeys = TerminalHotkeys(
             {"s": lambda: _set_recording(True),
-             "q": lambda: _set_recording(False)}, logger=LOGGER)
-        with hotkeys:
-            if hotkeys.active:
-                LOGGER.info("[KEY] press 's' to start recording, 'q' to stop, "
-                            "Ctrl-C to quit")
-            try:
-                while True:
-                    time.sleep(0.1)
-            except KeyboardInterrupt:
-                stop_event.set()
-                # Stop processes
-                for process in processes:
-                    process.stop() if hasattr(process, 'stop') else None
-                    process.join(timeout=2)
+             "q": lambda: _set_recording(False),
+             "c": recalibrate_event.set}, logger=LOGGER)
+
+        @contextlib.contextmanager
+        def hotkeys_on():
+            with hotkeys:
+                if hotkeys.active:
+                    LOGGER.info("[KEY] press 's' to start recording, 'q' to stop, "
+                                "'c' to recalibrate for a new person, Ctrl-C to quit")
+                yield
+
+        status = run_session(processes, stop_event, camera_barrier,
+                             while_running=hotkeys_on(), logger=LOGGER)
+        if status:
+            sys.exit(status)
     
     else: # offline mode
 
-        # --- 1. INITIALISATION MESHCAT ---
-        vis = meshcat.Visualizer()
-        LOGGER.info(f"[INFO] Meshcat visualizer available here: {vis.url()}")
-
-        vis_markers = vis["markers"]
+        # --- 1. THE VIEWER ---
+        # Every call that draws a frame runs on the display thread
+        # (AsyncDisplay): a viewer that fails or stops answering is left
+        # behind, and the run goes on.
+        view = start_page(lambda: _run_view(calibration, args), LOGGER)
 
         paths = video_paths
         NUM_CAMERAS = len(paths)
@@ -215,58 +219,63 @@ def main(args):
 
         subject_height, subject_weight, subject_gender = load_subject(subject_path)
 
-        # loop=False so the run ends at the end of the videos instead of
-        # restarting them, which is what makes sweeping over trials possible.
-        src = OfflineVideoSource(paths=paths, size_wh=(W, H), loop=False)
+        src = OfflineVideoSource(paths=paths, size_wh=(W, H))
+        # Set before the setup, which a Ctrl-C may interrupt: the summary and
+        # run_info.json below read them.
+        saver = front_end = calibrated = calibration_ms = None
+        frames_read = frames_written = 0
+        interrupted = False
+        display = AsyncDisplay(enabled=view is not None, logger=LOGGER)
+        display.__enter__()
+        stage_ms = {"read": [], "pose": [], "reconstruct": [], "ik": [],
+                    "display": [], "save": [], "frame": []}
+        # The pose estimator's own split of its time (NLF reports it).
+        pose_parts = {"yolo": [], "h2d+pre": [], "nlf": []}
         try:
 
+            # Front end, fusion, world transform, filter and IK (docs/adr/0005).
+            # The front end is the pose estimator of the settings, or landmarks
+            # an offline estimator computed.
+            front_end = (PrecomputedFrontEnd(settings, calibration, args.landmarks, camera_ids)
+                         if args.landmarks else None)
+            try:
+                pipeline = FramePipeline(
+                    settings, calibration,
+                    subject=(subject_height, subject_weight, subject_gender),
+                    front_end=front_end,
+                    logger=LOGGER,
+                )
+            except RuntimeError as exc:
+                # A setup the run cannot start with (an engine to rebuild...):
+                # the message says what to do.
+                LOGGER.error("[ERR] %s", exc)
+                sys.exit(1)
+
+            # Only once the run can start, so that a failed one leaves no files.
             # joint_angles.csv uses the reference mocap's column names so a trial's
             # estimate lines up with its ground truth without renaming anything.
-            saver = None
             if not args.no_save:
                 saver = CSVSaver(
                     str(out_dir),
                     markers_header=['Frame'] + list(settings.marker_names),
                     joint_angles_header=list(settings.joint_angles_names),
+                    status_header=status_header(NUM_CAMERAS),
+                    reba_header=['Frame'] + list(REBA_COLUMNS),
                 )
-                LOGGER.info("Writing markers.csv and joint_angles.csv to %s", out_dir)
-            frames_read = 0
-            frames_written = 0
-
-            est = NLFEstimator(
-                yolo_path=resolve_detector_engine(settings.yolo_path, NUM_CAMERAS),
-                nlf_path=settings.nlf_path,
-                cano_path=settings.cano_path,
-                image_size=(W, H),
-                cam_Ks=mtxs,
-                indices=settings.nlf_indices,
-                conf=settings.yolo_conf,
-                imgsz=settings.yolo_imgsz,
-                device=settings.device,
-            )
-
-            # Init for the rest
-            solver = HumanSolver(settings, gender=subject_gender, height=subject_height,
-                                 weight=subject_weight, logger=LOGGER)
-            first_sample = True
-
-            # Filter
-            num_channel = 3*len(settings.marker_names)
-            marker_filter = MarkerFilter(len(settings.marker_names), settings)
-
-            display = AsyncDisplay(logger=LOGGER)
-            display.__enter__()
-
-            stage_ms = {"read": [], "pose": [], "reconstruct": [], "ik": [],
-                        "display": [], "save": [], "frame": []}
-            # NLFEstimator already reports its own split; it was being discarded.
-            pose_parts = {"yolo": [], "h2d+pre": [], "nlf": []}
-            calibration_ms = None
-            viewer_setup_ms = 0.0   # subtracted from the frame it occurs in
-            viewer_total_ms = 0.0   # kept for the summary
+                LOGGER.info("Writing markers.csv, joint_angles.csv and reba.csv to %s", out_dir)
             first_frame_calibration_ms = 0.0  # subtracted from frame 0
 
-            while True:
+            # From the first frame on, Ctrl-C ends the run once the frame in
+            # hand is written, so that every file ends on the same frame; a
+            # second one is ignored. Before it, it interrupts the setup.
+            stop = []
+
+            def _interrupt(signum, frame):
+                signal.signal(signal.SIGINT, signal.SIG_IGN)
+                stop.append(signum)
+            signal.signal(signal.SIGINT, _interrupt)
+
+            while not stop:
                 t0=time.perf_counter()
                 frames = src.read()
                 t_read=time.perf_counter()
@@ -274,150 +283,89 @@ def main(args):
                     break
                 frames_read += 1
 
-                nlf_out, infer_ms, yres, boxes = est.estimate_from_frames(frames)
-                t_pose=time.perf_counter()
-                pose_parts["yolo"].append(infer_ms.get("yolo_ms", float("nan")))
-                pose_parts["h2d+pre"].append(infer_ms.get("h2d+pre_ms", float("nan")))
-                pose_parts["nlf"].append(infer_ms.get("nlf_ms", float("nan")))
+                result = pipeline.process(frames)
+                frame_ms = result.timings_ms
+                pose_parts["yolo"].append(frame_ms.get("yolo_ms", float("nan")))
+                pose_parts["h2d+pre"].append(frame_ms.get("h2d+pre_ms", float("nan")))
+                pose_parts["nlf"].append(frame_ms.get("nlf_ms", float("nan")))
 
-                views = extract_views(nlf_out, NUM_CAMERAS)
-                p3d = reconstruct_3d(views, projections)
-                t_rec=time.perf_counter()
-                if len(p3d) == 0:
+                # Every frame is written, LOST ones too: their row places the gap
+                # in time (docs/outputs.md).
+                t_save0 = time.perf_counter()
+                if saver is not None:
+                    marker_row, angle_row, status_row = frame_rows(
+                        result, settings.marker_names, settings.joint_angles_names,
+                        NUM_CAMERAS)
+                    saver.save_markers(OrderedDict(
+                        [("Frame", frames_read), *marker_row.items(), *status_row.items()]))
+                    saver.save_joint_angles(OrderedDict(
+                        [*angle_row.items(), *status_row.items()]))
+                    saver.save_reba(OrderedDict(
+                        [("Frame", frames_read), *reba_row(result).items(), *status_row.items()]))
+                    frames_written += 1
+                save_ms = (time.perf_counter() - t_save0) * 1e3
+
+                # Every frame is drawn too, LOST ones as such, with its images,
+                # on the display thread: out of this loop and of the frame
+                # statistics. The calibration frame, which loads the person's
+                # meshes, is never dropped.
+                t_disp0 = time.perf_counter()
+                shown = replace(
+                    result, markers=None if result.markers is None else result.markers.copy(),
+                    q=None if result.q is None else np.array(result.q, copy=True))
+                display.submit(lambda frame=frames_read - 1, shown=shown, images=frames:
+                               view.show(frame, shown, images),
+                               keep=result.calibrated_model is not None)
+                display_ms = (time.perf_counter() - t_disp0) * 1e3
+                if result.status is FrameStatus.LOST:
                     continue
 
-                p3d_in_world=np.array([np.dot(world_R1_cam,point) + world_T1_cam for point in p3d])
-
-                # One frame in, one filtered frame out. IIR.filter is stateful,
-                # so it must see each sample exactly once.
-                augmented_markers = marker_filter(p3d_in_world)
-
-                # VISUALISATION OF AUGMENTED MARKERS in RED
-                colors = np.zeros_like(augmented_markers.T)
-                colors[0, :] = 1.0  # R
-                colors[1, :] = 0.0  # G
-                colors[2, :] = 0.0  # B
-
-                t_disp0=time.perf_counter()
-                display.submit(
-                    lambda pts=augmented_markers.T.copy(), col=colors.copy():
-                    vis_markers.set_object(g.PointCloud(position=pts, color=col,
-                                                        size=0.02)))
-                display_ms = (time.perf_counter()-t_disp0)*1e3
-
-                mks_dict = dict(zip(settings.marker_names, augmented_markers))
-
-                if first_sample:
+                if result.status is FrameStatus.CALIBRATING:
                     # Kept OUT of the per-frame IK statistics: this call builds
                     # and scales the model, registers the markers, runs an IPOPT
                     # solve and loads the OCP. It is seconds, happens once, and
                     # would otherwise sit in the same distribution as the
                     # millisecond steady-state solves.
-                    t_ik0=time.perf_counter()
-                    q = solver.calibrate(mks_dict)
-                    calibration_ms = (time.perf_counter()-t_ik0)*1e3
+                    calibration_ms = frame_ms["ik"]
                     first_frame_calibration_ms = calibration_ms
-                    human_model, human_data = solver.model, solver.data
-
-                    # Also one-off, and also excluded: loadViewerModel uploads
-                    # the whole human mesh to the meshcat server over a
-                    # websocket, which is ~1 s. Left in, it lands in the frame
-                    # statistics as a single ~1000 ms outlier that looks like a
-                    # solver stall.
-                    t_viz0=time.perf_counter()
-                    # A dataset trial is drawn in the room it was recorded in
-                    # (settings.viewer_scene); anything else, or a scene that
-                    # cannot be built, falls back to the body alone.
-                    scene = None
-                    if settings.viewer_scene and args.dataset:
-                        try:
-                            scene = ComfiScene(vis, TrialAssets.resolve(
-                                args.dataset, args.participant, args.task, args.cameras))
-                            scene.add_body("estimate", human_model, solver.visual_model)
-                        except Exception as exc:
-                            LOGGER.warning("[VIZ] scene not drawn (%s: %s); body only",
-                                           type(exc).__name__, exc)
-                            scene = None
-                    if scene is None:
-                        # Init meshcat viewer for human
-                        viz_human = MeshcatVisualizer(
-                            human_model, solver.collision_model, solver.visual_model)
-                        viz_human.initViewer(vis, open=True)
-
-                        # Don't delete the whole Meshcat tree: keep '/markers' etc.
-                        try:
-                            vis["ref"].delete()
-                        except Exception:
-                            pass
-                        viz_human.loadViewerModel("ref")
-
-                        viz_human.viewer["/Background"].set_property("top_color", [1, 1, 1])
-                        viz_human.viewer["/Background"].set_property("bottom_color", [0.65, 0.65, 0.65])
-                    viewer_setup_ms = (time.perf_counter()-t_viz0)*1e3
-                    viewer_total_ms = viewer_setup_ms
-
-                    first_sample = False
+                    calibrated = result.calibrated_model
                 else:
-                    t_ik0=time.perf_counter()
-                    q = solver.step(mks_dict)
-                    stage_ms["ik"].append((time.perf_counter()-t_ik0)*1e3)
+                    stage_ms["ik"].append(frame_ms["ik"])
 
-                t_disp1=time.perf_counter()
-                if scene is not None:
-                    # The robot follows the recording: its state at this video frame.
-                    display.submit(lambda qq=np.array(q, copy=True), frame=frames_read - 1:
-                                   scene.show(frame, {"estimate": qq}))
-                else:
-                    display.submit(lambda qq=np.array(q, copy=True): viz_human.display(qq))
-                display_ms += (time.perf_counter()-t_disp1)*1e3
                 stage_ms["display"].append(display_ms)
-                t_save0=time.perf_counter()
-
-                if saver is not None:
-                    marker_row = OrderedDict(Frame=frames_read)
-                    for name, position in mks_dict.items():
-                        marker_row[name + '_x'] = float(position[0])
-                        marker_row[name + '_y'] = float(position[1])
-                        marker_row[name + '_z'] = float(position[2])
-                    saver.save_markers(marker_row)
-
-                    if len(q) != len(settings.joint_angles_names):
-                        raise ValueError(
-                            f"Model has {len(q)} configuration variables but "
-                            f"{len(settings.joint_angles_names)} joint angle names are defined"
-                        )
-                    saver.save_joint_angles(
-                        OrderedDict(zip(settings.joint_angles_names, (float(v) for v in q)))
-                    )
-                    frames_written += 1
-                stage_ms["save"].append((time.perf_counter()-t_save0)*1e3)
+                stage_ms["save"].append(save_ms)
                 t1=time.perf_counter()
-                # perf_counter is in SECONDS; this used to be printed as "ms",
-                # understating every timing by a factor of 1000.
+                # perf_counter is in seconds.
                 stage_ms["read"].append((t_read-t0)*1e3)
-                stage_ms["pose"].append((t_pose-t_read)*1e3)
-                stage_ms["reconstruct"].append((t_rec-t_pose)*1e3)
-                # One-off setup is charged to its own line, not to this frame. Both
-                # of them: the model build and the viewer upload happen on frame 0
-                # and together were showing up as a ~1000 ms "frame" outlier.
-                one_off = viewer_setup_ms + first_frame_calibration_ms
-                stage_ms["frame"].append((t1-t0)*1e3 - one_off)
-                viewer_setup_ms = 0.0
+                stage_ms["pose"].append(frame_ms["pose"])
+                stage_ms["reconstruct"].append(frame_ms["reconstruct"])
+                # The model's calibration is charged to its own line, not to
+                # this frame, where it showed as a ~1000 ms "frame" outlier.
+                stage_ms["frame"].append((t1-t0)*1e3 - first_frame_calibration_ms)
                 first_frame_calibration_ms = 0.0
                 if frames_read % 100 == 0:
                     print(f"  {frames_read} frames, last {(t1-t0)*1e3:.1f} ms", flush=True)
+            interrupted = bool(stop)
+        except KeyboardInterrupt:
+            signal.signal(signal.SIGINT, signal.SIG_IGN)
+            interrupted = True
         finally:
             # Explicit teardown: an unreleased decoder never exits on
             # its own, it blocks on a full pipe holding GPU memory.
             src.release()
+        if interrupted:
+            # What was processed is kept, summed up and recorded as interrupted.
+            LOGGER.warning("[STOP] interrupted after %d frames", frames_read)
         display.close()
+        if display.enabled:
+            view.draw_plots()       # of the whole run
 
         # Timing summary. Medians, because the first frames include model
         # calibration and solver warm-up and would drag a mean.
         if stage_ms["frame"]:
             if calibration_ms is not None:
                 print(f"\nOne-off setup, excluded below: model calibration "
-                      f"{calibration_ms/1000:.1f} s, viewer {viewer_total_ms/1000:.1f} s")
+                      f"{calibration_ms/1000:.1f} s")
             print(f"Timing over {len(stage_ms['frame'])} frames "
                   f"(median / p95 / max, ms; @ = frame of the max):")
             for name in ("read", "pose", "reconstruct", "ik", "display",
@@ -444,8 +392,12 @@ def main(args):
                 headless = np.median(stage_ms["frame"]) - np.median(stage_ms["display"])
                 print(f"  -> {1000.0/max(headless,1e-9):.1f} fps without display "
                       f"({headless:.1f} ms/frame)")
-            print("  ('ik' is the solver alone; 'pose' is YOLO + preprocess + NLF)")
+            print("  ('ik' is the solver alone; 'pose' is the detector and the pose estimator)")
 
+        if front_end is not None and frames_read != front_end.frames and not interrupted:
+            LOGGER.warning("[WARN] The landmark files hold %d frames, the videos %d: "
+                           "were they exported from these videos?",
+                           front_end.frames, frames_read)
         if saver is not None:
             saver.close()
             # Provenance so an evaluation can tell runs apart and align frames.
@@ -454,48 +406,74 @@ def main(args):
             run_info = {
                 "participant": args.participant,
                 "task": args.task,
-                "cameras": list(args.cameras),
+                "cameras": camera_ids,
                 "num_cameras": NUM_CAMERAS,
                 "videos": [str(v) for v in paths],
                 "fps": settings.fs,
+                "preset": settings.preset,
+                # The NLF fields describe the run only when NLF ran it; the
+                # detection fields whenever the detector did.
+                "front_end": ({"name": "precomputed", "estimator": front_end.estimator,
+                               "landmarks": str(front_end.directory)}
+                              if front_end is not None else
+                              {"name": settings.pose_estimator,
+                               **({"model": settings.instanthmr_model}
+                                  if settings.pose_estimator == "instanthmr" else {})}),
+                "nlf_backend": (settings.nlf_backend
+                                if front_end is None and settings.pose_estimator == "nlf" else None),
+                "detection_mode": (detection_for(settings, NUM_CAMERAS)
+                                   if front_end is None else None),
+                "yolo_tiled_imgsz": (list(settings.yolo_tiled_imgsz)
+                                     if front_end is None
+                                     and detection_for(settings, NUM_CAMERAS) == "tiled" else None),
+                "detection_trigger": settings.detection_trigger if front_end is None else None,
                 "ik": {
                     "type": settings.ik_type,
                     "mhe_backend": settings.mhe_backend if settings.ik_type == "mhe" else None,
                     "horizon_N": settings.N if settings.ik_type == "mhe" else None,
                     "cost_weights": list(settings.cost_weights) if settings.ik_type == "mhe" else None,
                     "mhe_profile": settings.mhe_profile if settings.ik_type == "mhe" else None,
+                    "keys_to_track_list": list(settings.keys_to_track_list),
+                    "locked_joints": list(settings.locked_joints),
                 },
                 "filter": {
-                    "order": settings.order,
-                    "cutoff_hz": settings.cutoff_freq,
+                    "order": settings.order if settings.filter_type == "lowpass" else None,
+                    "cutoff_hz": settings.cutoff_freq if settings.filter_type == "lowpass" else None,
                     "type": settings.filter_type,
+                    "one_euro_min_cutoff": (settings.one_euro_min_cutoff
+                                            if settings.filter_type == "one_euro" else None),
+                    "one_euro_beta": (settings.one_euro_beta
+                                      if settings.filter_type == "one_euro" else None),
                 },
-                "variant": run_variant(args.cameras),
+                "variant": run_variant(args.cameras, args.landmarks),
                 "subject": {"height": subject_height,
                             "weight": subject_weight,
                             "gender": subject_gender},
                 "frames_read": frames_read,
                 "frames_written": frames_written,
+                "interrupted": interrupted,
                 "joint_angles_names": list(settings.joint_angles_names),
                 "marker_names": list(settings.marker_names),
-                "root_placement_rotation":
-                    np.asarray(human_model.jointPlacements[1].rotation).tolist(),
                 # The model is rescaled from the measured markers during
                 # calibration, so record the resulting kinematics: that lets a
                 # viewer rebuild exactly the model the IK ran on rather than a
-                # nominal one built from height and weight alone.
-                "joint_names": [human_model.names[i] for i in range(human_model.njoints)],
-                "joint_placements": [
-                    np.asarray(human_model.jointPlacements[i].translation).tolist()
-                    for i in range(human_model.njoints)
-                ],
+                # nominal one built from height and weight alone. None when no
+                # frame was calibrated.
+                **_calibrated_kinematics(calibrated),
             }
             with open(Path(out_dir) / "run_info.json", "w") as handle:
                 json.dump(run_info, handle, indent=2)
         LOGGER.info(
-            "Finished: %d frames read, %d rows written to %s",
-            frames_read, frames_written, out_dir,
+            "%s: %d frames read, %d rows written to %s",
+            "Interrupted" if interrupted else "Finished", frames_read, frames_written, out_dir,
         )
+        if view is not None:
+            # After a complete run, from a terminal, the viewer stays open until Enter.
+            if not interrupted:
+                keep_open(view)
+            view.close()
+        if interrupted:
+            sys.exit(130)
 
 
 if __name__ == "__main__":
@@ -510,8 +488,16 @@ if __name__ == "__main__":
     p.add_argument("--online", action="store_true",
                    help="Capture from live cameras instead of video files")
     add_trial_arguments(p)
+    p.add_argument("--landmarks", default=None, metavar="DIR",
+                   help="offline only: replay the landmarks another pose estimator "
+                        "computed for this trial (camera_<id>.npz in DIR, one per "
+                        "--cameras id; docs/howto/pose-estimator.md) instead of running the "
+                        "pose estimator of the settings")
     p.add_argument("--no-save", action="store_true", help="Visualise only, write no CSV files")
     args = p.parse_args()
+    if args.landmarks and (args.online or args.replay):
+        p.error("--landmarks replays an offline run's landmarks; it does not apply with "
+                "--online or --replay")
 
     if args.online:
         set_start_method('spawn')

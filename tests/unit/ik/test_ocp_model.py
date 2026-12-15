@@ -119,13 +119,22 @@ def test_two_different_people_share_a_fingerprint(keys):
     (lambda d: d.update(N=d["N"] + 1), "N"),
     (lambda d: d.update(keys_to_track=d["keys_to_track"][:-1]), "tracked markers"),
     (lambda d: d.update(with_freeflyer=False), "freeflyer"),
-    (lambda d: d.update(lower_limit=[v - 1 for v in d["lower_limit"]]), "limits"),
 ])
 def test_fingerprint_catches_a_changed_formulation(structural_model, keys, mutate, label):
     base = _describe(structural_model, keys)
     changed = json.loads(json.dumps(base))
     mutate(changed)
     assert ocp_model.fingerprint(base) != ocp_model.fingerprint(changed), label
+
+
+def test_joint_limits_are_not_in_the_fingerprint(structural_model, keys):
+    """The limits reach the solver at calibration (set_model_params), like the
+    geometry, so locking a joint reuses the generated OCP instead of regenerating it."""
+    from rtcosmik.human_model.model_utils import apply_joint_locks
+    locked = ocp_model.build_structural_model(settings)
+    apply_joint_locks(locked, ["left_wrist_Z", "left_wrist_X"])
+    assert ocp_model.fingerprint(_describe(locked, keys)) == \
+        ocp_model.fingerprint(_describe(structural_model, keys))
 
 
 def test_dt_is_recorded_for_acados_and_not_for_fatrop(structural_model, keys):
@@ -178,11 +187,19 @@ def test_artifact_root_is_absolute_and_overridable(monkeypatch):
     assert os.path.isabs(ocp_model.artifact_root(settings))
     monkeypatch.setenv("RTCOSMIK_OCP_DIR", "/tmp/some_ocp_dir")
     assert ocp_model.artifact_root(settings) == "/tmp/some_ocp_dir"
-    # The profile is part of the path: each is a separate generated artefact.
+    # The profile and the horizon are part of the path: each is a separate
+    # generated artefact, so the presets' horizons coexist.
     assert ocp_model.backend_dir("acados", settings, "realtime") == \
-        "/tmp/some_ocp_dir/acados/realtime"
+        f"/tmp/some_ocp_dir/acados/realtime/N{settings.N}"
     assert ocp_model.backend_dir("acados", settings, "accurate") == \
-        "/tmp/some_ocp_dir/acados/accurate"
+        f"/tmp/some_ocp_dir/acados/accurate/N{settings.N}"
+    assert ocp_model.backend_dir("acados", settings, "realtime", horizon=2) == \
+        "/tmp/some_ocp_dir/acados/realtime/N2"
+
+
+def test_artifact_dir_needs_the_horizon():
+    with pytest.raises(ValueError, match="horizon"):
+        ocp_model.backend_dir("acados")
 
 
 def test_profiles_are_defined_for_both_backends():
