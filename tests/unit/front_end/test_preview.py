@@ -3,14 +3,14 @@
 Each set of frames is drawn as its mode says: the images, the estimator's
 landmarks over them, or the views fused in 3D. Live, the sets are read as the
 pipeline reads them, so a camera that stops does not freeze the preview. The
-recording is read back from a file; the estimator is a stub, so no GPU.
+estimator is a stub, so no GPU.
 """
 import logging
 import os
 import sys
 
-import cv2
 import numpy as np
+import pytest
 
 sys.path.insert(0, os.path.abspath(
     os.path.join(os.path.dirname(__file__), "..", "..", "..", "src")))
@@ -21,8 +21,6 @@ from rtcosmik.config_loader import settings      # noqa: E402
 from rtcosmik.front_end import Views      # noqa: E402
 from rtcosmik.front_end.preview import Preview, show_newest      # noqa: E402
 from rtcosmik.utils.mp_utils import create_camera_shared_ressources      # noqa: E402
-
-from ..viewer.recording import Recorded      # noqa: E402
 
 SHAPE = (72, 128, 3)
 K = np.array([[100.0, 0.0, 64.0], [0.0, 100.0, 36.0], [0.0, 0.0, 1.0]])
@@ -46,46 +44,48 @@ class Rig:
             self.counters[i].value += 1
 
 
-def images(rows, camera_id):
-    """The frames at which camera ``camera_id``'s image was drawn, and the images."""
-    path = f"/world/cameras/camera_{camera_id}/image"
-    drawn = [(frame, values["EncodedImage:blob"]) for frame, values in rows.get(path, [])
-             if frame is not None and "EncodedImage:blob" in values]
-    return ([frame for frame, _ in drawn],
-            [cv2.imdecode(np.asarray(blob[0], np.uint8), cv2.IMREAD_COLOR) for _, blob in drawn])
+@pytest.fixture
+def previews():
+    """Makes previews, and closes their pages."""
+    made = []
+
+    def make(*args, **kwargs):
+        made.append(Preview(*args, **kwargs))
+        return made[-1]
+    yield make
+    for preview in made:
+        preview.close()
 
 
-def test_a_stopped_camera_does_not_freeze_the_preview(tmp_path):
+def halves(preview):
+    """The mean of each of the two cameras' images, as shown."""
+    return tuple(preview.page._images[index].image.mean() for index in (0, 1))
+
+
+def test_a_stopped_camera_does_not_freeze_the_preview(previews):
     # The previews used to wait for a new frame from every camera.
     rig = Rig(2)
-    recorded = Recorded(tmp_path / "preview.rrd")
-    preview = Preview(recorded.stream, "images", camera_ids=[0, 2])
+    preview = previews("images", camera_ids=[0, 2])
+    preview.page._image_period = 0.0
     rig.grab(0, 10)
     rig.grab(1, 20)
-    assert show_newest(rig.reader, preview, 0)
+    assert show_newest(rig.reader, preview)
+    assert halves(preview) == (10, 20)
 
     # Camera 2 stops; camera 0 goes on.
     rig.now = 0.1
     rig.grab(0, 11)
-    assert not show_newest(rig.reader, preview, 1)       # not yet offline: waited for
+    assert not show_newest(rig.reader, preview)       # not yet offline: waited for
     rig.now = 0.7
     rig.grab(0, 12)
-    assert show_newest(rig.reader, preview, 1)           # offline: left out
-    rows = recorded.read()
-
-    assert images(rows, 0)[0] == [0, 1]
-    assert images(rows, 2)[0] == [0]
+    assert show_newest(rig.reader, preview)           # offline: left out
+    assert halves(preview) == (12, 20)                # its last image stays
 
 
-def test_the_images_need_no_calibration(tmp_path):
-    recorded = Recorded(tmp_path / "preview.rrd")
-    preview = Preview(recorded.stream, "images", camera_ids=[0, 2])
-    preview.show(0, [np.full(SHAPE, 60, np.uint8), np.full(SHAPE, 180, np.uint8)])
-    rows = recorded.read()
-
-    for camera_id, value in ((0, 60), (2, 180)):
-        frames, shown = images(rows, camera_id)
-        assert frames == [0] and abs(float(shown[0].mean()) - value) < 2
+def test_the_images_need_no_calibration(previews):
+    preview = previews("images", camera_ids=[0, 2])
+    preview.show([np.full(SHAPE, 60, np.uint8), np.full(SHAPE, 180, np.uint8)], 0.0)
+    assert halves(preview) == (60, 180)
 
 
 class StubFrontEnd:
@@ -102,35 +102,27 @@ class StubFrontEnd:
         return [np.full_like(frame, 255) for frame in frames]
 
 
-def test_the_landmarks_are_drawn_over_each_view(tmp_path):
-    recorded = Recorded(tmp_path / "preview.rrd")
+def test_the_landmarks_are_drawn_over_each_view(previews):
     front_end = StubFrontEnd(np.ones((J, 3)))
-    preview = Preview(recorded.stream, "landmarks", camera_ids=[0, 2], front_end=front_end)
-    preview.show(0, [np.zeros(SHAPE, np.uint8)] * 2)
-    rows = recorded.read()
-
-    for camera_id in (0, 2):
-        assert images(rows, camera_id)[1][0].mean() > 250       # the estimator's drawing
+    preview = previews("landmarks", camera_ids=[0, 2], front_end=front_end)
+    preview.show([np.zeros(SHAPE, np.uint8)] * 2, 0.0)
+    assert halves(preview) == (255, 255)              # the estimator's drawing
 
 
-def test_the_fused_points_are_drawn_in_3d_by_side(tmp_path):
+def test_the_fused_points_are_drawn_in_3d_by_side(previews):
     # Two cameras at the same place see the person 2 m ahead: the fused points
     # are theirs, in the world, which is the reference camera's frame here.
     calibration = Calibration(intrinsics=[K, K], projections=np.stack([np.eye(3, 4)] * 2),
                               world_R=np.eye(3), world_T=np.zeros(3), cameras=(0, 2))
     poses = np.random.default_rng(0).normal(0.0, 0.3, (J, 3)) + [0.0, 0.0, 2.0]
-    recorded = Recorded(tmp_path / "preview.rrd")
-    preview = Preview(recorded.stream, "fused", camera_ids=[0, 2], calibration=calibration,
-                      front_end=StubFrontEnd(poses), settings=settings)
-    preview.show(0, [np.zeros(SHAPE, np.uint8)] * 2)
-    rows = recorded.read()
+    preview = previews("fused", camera_ids=[0, 2], calibration=calibration,
+                       front_end=StubFrontEnd(poses), settings=settings)
+    preview.show([np.zeros(SHAPE, np.uint8)] * 2, 0.0)
 
-    np.testing.assert_allclose(Recorded.at(rows, "/world/markers/fused", "Points3D:positions", 0),
-                               poses, atol=1e-6)
-    colours = Recorded.at(rows, "/world/markers/fused", "Points3D:colors", 0)
+    points, colours = preview.page._points["fused"]
+    np.testing.assert_allclose(points.points, poses, atol=1e-6)
     right, left = settings.marker_names.index("RKNE"), settings.marker_names.index("LKNE")
-    assert colours[right] != colours[left]
+    assert colours[right].tolist() != colours[left].tolist()
     # The reference camera's own landmarks, beside the fused ones.
-    np.testing.assert_allclose(Recorded.at(rows, "/world/markers/camera_0", "Points3D:positions", 0),
-                               poses, atol=1e-6)
-    assert images(rows, 0)[0] == [0]                     # with the images
+    np.testing.assert_allclose(preview.page._points["camera_0"][0].points, poses, atol=1e-6)
+    assert preview.page._images[0].image.max() > 0    # with the images, the points on them

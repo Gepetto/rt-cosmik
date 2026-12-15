@@ -622,8 +622,6 @@ class PoseEstimator:
         boxes=None,
         draw_boxes=False,
         draw=True,
-        put_text=False,
-        text_prefix="cam",
     ):
         """Return a list of frames with the projected keypoints drawn.
 
@@ -648,18 +646,6 @@ class PoseEstimator:
                 img = self.draw_points(img, nlf_out)
                 if draw_boxes and boxes is not None:
                     img = self.draw_bbox_xywh(img, boxes[i])
-
-            if put_text:
-                cv2.putText(
-                    img,
-                    f"{text_prefix}{i}",
-                    (20, 40),
-                    cv2.FONT_HERSHEY_SIMPLEX,
-                    1.0,
-                    (0, 255, 0),
-                    2,
-                    lineType=cv2.LINE_AA,
-                )
 
             out_frames.append(img)
         return out_frames
@@ -710,7 +696,7 @@ class EstimatorFrontEnd:
 
     def draw(self, frames):
         """``frames`` with the last call's landmarks and tracked box drawn over
-        each view, and its camera number: the frames that call took.
+        each view: the frames that call took.
 
         Raises:
             RuntimeError: no frame was estimated yet.
@@ -718,5 +704,4 @@ class EstimatorFrontEnd:
         if self._last is None:
             raise RuntimeError("draw() needs a frame estimated first")
         out, boxes = self._last
-        return self.estimator.visualize_frames(frames, out, boxes=boxes, draw_boxes=True,
-                                               put_text=True, text_prefix="cam")
+        return self.estimator.visualize_frames(frames, out, boxes=boxes, draw_boxes=True)

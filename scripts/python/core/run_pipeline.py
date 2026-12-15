@@ -21,7 +21,7 @@ from rtcosmik.config_loader import settings
 from rtcosmik.model_weights import detection_for
 from rtcosmik.calibration import Calibration
 from rtcosmik.pipeline.frame_pipeline import FramePipeline, FrameStatus
-from rtcosmik.camera.cam_utils import select_live_cameras
+from rtcosmik.camera.cam_utils import recorded_videos, select_live_cameras
 from rtcosmik.camera.camera import Camera
 from rtcosmik.utils.mp_utils import create_camera_shared_ressources, run_session
 from rtcosmik.utils.VideoReader import OfflineVideoSource
@@ -130,13 +130,9 @@ def main(args):
         # hardware: every file source is always ready, so the barrier never
         # actually waits and real inter-camera skew stays invisible.
         if args.replay:
-            replay_dir = Path(args.replay)
-            sources = [str(replay_dir / f"camera_{c}.mp4") for c in camera_ids]
-            missing = [s for s in sources if not Path(s).is_file()]
-            if missing:
-                raise FileNotFoundError(f"missing recordings for replay: {missing}")
+            sources = recorded_videos(args.replay, camera_ids)
             LOGGER.info("[CAP] replaying %d recordings from %s as live cameras",
-                        len(sources), replay_dir)
+                        len(sources), args.replay)
         else:
             # The ids name calibrated cameras, not devices: open the device behind
             # each of them, and nothing else that happens to be plugged in.
@@ -181,10 +177,6 @@ def main(args):
         ]
 
         online_height, online_weight, online_gender = load_subject(subject_path)
-        # The viewer's server is this process's, not the pipeline's: it then
-        # outlives a pipeline that crashes, and closes with the session. The
-        # pipeline draws in it, the person once calibrated.
-        server = start_viewer(LOGGER)
         pipeline = PipelineProcess(
             settings=settings,
             subject=(online_height, online_weight, online_gender),
@@ -199,7 +191,6 @@ def main(args):
             calibration=calibration,
             frame_shape=FRAME_SHAPE,
             num_cameras=NUM_CAMERAS,
-            viewer_url=None if server is None else server.grpc_url,
         )
 
         # Display and recording live inside the pipeline process, where the
@@ -226,14 +217,8 @@ def main(args):
                                 "'c' to recalibrate for a new person, Ctrl-C to quit")
                 yield
 
-        try:
-            status = run_session(processes, stop_event, camera_barrier,
-                                 while_running=hotkeys_on(), logger=LOGGER)
-            if server is not None:
-                keep_open(server)
-        finally:
-            if server is not None:
-                server.close()
+        status = run_session(processes, stop_event, camera_barrier,
+                             while_running=hotkeys_on(), logger=LOGGER)
         if status:
             sys.exit(status)
     

@@ -97,14 +97,20 @@ class FakeEstimator:
         return {"poses2d": poses2d, "poses3d": poses3d, "uncertainties": sigmas}, {}, None, None
 
 
-def test_landmarks_are_each_views_in_metres_from_the_settings_front_end(monkeypatch):
+def recordings(folder):
+    for camera_id in (0, 2):
+        (folder / f"camera_{camera_id}.mp4").touch()
+    return folder
+
+
+def test_landmarks_are_each_views_in_metres_from_the_settings_front_end(monkeypatch, tmp_path):
     FakeSource.opened, FakeEstimator.built = [], []
     monkeypatch.setattr(VideoReader, "OfflineVideoSource", FakeSource)
     monkeypatch.setattr(nlf_estimator, "NLFEstimator", FakeEstimator)
     monkeypatch.setattr(model_weights, "detector_engine", lambda *_: "detector.engine")
     intrinsics = [K.astype(np.float32), (K + 1.0).astype(np.float32)]
 
-    poses = load_script().landmarks(Path("walk"), [0, 2], intrinsics)
+    poses = load_script().landmarks(recordings(tmp_path), [0, 2], intrinsics)
 
     count = len(settings.marker_names)
     assert poses.shape == (3, 2, count, 3)
@@ -112,7 +118,7 @@ def test_landmarks_are_each_views_in_metres_from_the_settings_front_end(monkeypa
     assert np.allclose(poses[2, 0], millimetres(2, 0) / 1000.0)
     assert np.isnan(poses[1, 1]).all() and np.isfinite(poses[1, 0]).all()
     (source,) = FakeSource.opened
-    assert source.paths == [Path("walk/camera_0.mp4"), Path("walk/camera_2.mp4")]
+    assert source.paths == [str(tmp_path / f"camera_{camera_id}.mp4") for camera_id in (0, 2)]
     assert source.size_wh == (settings.width, settings.height)
     assert source.released
     (estimator,) = FakeEstimator.built
@@ -124,7 +130,7 @@ def test_landmarks_are_each_views_in_metres_from_the_settings_front_end(monkeypa
                else estimator.arguments[k] == v for k, v in expected.items())
 
 
-def test_the_landmarks_come_from_nlf_whatever_the_pose_estimator(monkeypatch):
+def test_the_landmarks_come_from_nlf_whatever_the_pose_estimator(monkeypatch, tmp_path):
     """Placing the cameras uses NLF; with InstantHMR chosen, NLF got InstantHMR's
     arguments too, and stopped on the first of them."""
     FakeSource.opened, FakeEstimator.built = [], []
@@ -133,7 +139,7 @@ def test_the_landmarks_come_from_nlf_whatever_the_pose_estimator(monkeypatch):
     monkeypatch.setattr(model_weights, "detector_engine", lambda *_: "detector.engine")
     monkeypatch.setattr(settings, "pose_estimator", "instanthmr")
 
-    load_script().landmarks(Path("walk"), [0, 2], [K.astype(np.float32)] * 2)
+    load_script().landmarks(recordings(tmp_path), [0, 2], [K.astype(np.float32)] * 2)
 
     (estimator,) = FakeEstimator.built
     assert "nlf_path" in estimator.arguments

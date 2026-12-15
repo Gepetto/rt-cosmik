@@ -49,7 +49,7 @@ Visualization Manager:
       Enabled: true
       Topic:
         Value: /rtcosmik/markers
-        Depth: 5
+        Depth: 1
         Durability Policy: Volatile
         History Policy: Keep Last
         Reliability Policy: Reliable
@@ -60,7 +60,7 @@ Visualization Manager:
       Enabled: true
       Topic:
         Value: /rtcosmik/collision_markers
-        Depth: 5
+        Depth: 1
         Durability Policy: Volatile
         History Policy: Keep Last
         Reliability Policy: Reliable

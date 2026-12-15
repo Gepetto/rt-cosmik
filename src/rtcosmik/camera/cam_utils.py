@@ -234,6 +234,23 @@ def select_live_cameras(config_path, camera_ids):
     return [devices[c] for c in camera_ids]
 
 
+def recorded_videos(folder, camera_ids):
+    """Each camera's recording in ``folder``: ``camera_<id>.mp4``, as datasets
+    have them, or else ``camera_<id>.mkv``, as a live session records them.
+
+    Raises:
+        FileNotFoundError: a camera has neither; they are all listed.
+    """
+    found = [next((path for path in (os.path.join(str(folder), f"camera_{camera}{suffix}")
+                                     for suffix in (".mp4", ".mkv")) if os.path.isfile(path)), None)
+             for camera in camera_ids]
+    missing = [camera for camera, path in zip(camera_ids, found) if path is None]
+    if missing:
+        raise FileNotFoundError(f"missing recordings in {folder}: " + ", ".join(
+            f"camera_{camera}.mp4 (or .mkv)" for camera in missing))
+    return found
+
+
 def anchor_first(config_path, camera_ids):
     """Order the cameras so that the reference one has a world pose.
 

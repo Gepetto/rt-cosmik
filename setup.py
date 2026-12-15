@@ -40,6 +40,7 @@ setup(
         # viewer always match. Pinned exactly: Rerun's API changes between
         # releases.
         "rerun-sdk==0.46.1",
+        "viser==1.1.1",  # the live viewer
         "quadprog",
         "pynput",
         "torch",

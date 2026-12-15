@@ -34,7 +34,7 @@ from rtcosmik.calibration import human
 from rtcosmik.calibration.files import (
     foreign_world_poses, foreign_world_poses_message, save_relative_poses, save_world_pose)
 from rtcosmik.calibration.walk import load_walk, save_walk, view_landmarks
-from rtcosmik.camera.cam_utils import intrinsics_path, load_cam_params
+from rtcosmik.camera.cam_utils import intrinsics_path, load_cam_params, recorded_videos
 from rtcosmik.config_loader import settings
 
 if __name__ in ("__main__", "__mp_main__"):
@@ -53,7 +53,7 @@ def landmarks(videos, cameras, intrinsics):
 
     # The cameras are placed with NLF, whatever settings.pose_estimator.
     front_end = EstimatorFrontEnd(settings, intrinsics, pose_estimator="nlf")
-    source = OfflineVideoSource(paths=[videos / f"camera_{c}.mp4" for c in cameras],
+    source = OfflineVideoSource(paths=recorded_videos(videos, cameras),
                                 size_wh=(settings.width, settings.height))
     poses = []
     try:
@@ -81,7 +81,7 @@ def capture_live(cameras, root, intrinsics, replay, path):
         # each of them, and nothing else that happens to be plugged in.
         sources = [f"/dev/video{index}" for index in select_live_cameras(root, cameras)]
     else:
-        sources = [str(replay / f"camera_{c}.mp4") for c in cameras]
+        sources = recorded_videos(replay, cameras)
     shape = (settings.height, settings.width, 3)
     buffers, stamps, locks, counters, barrier, stop_event = \
         create_camera_shared_ressources(len(cameras), shape)
@@ -136,10 +136,10 @@ def main():
             f"then give it to --cam-params")
     recording = args.videos or args.replay
     if recording is not None:
-        missing = [str(recording / f"camera_{c}.mp4") for c in cameras
-                   if not (recording / f"camera_{c}.mp4").is_file()]
-        if missing:
-            raise SystemExit(f"missing recordings: {', '.join(missing)}")
+        try:
+            recorded_videos(recording, cameras)
+        except FileNotFoundError as exc:
+            raise SystemExit(str(exc))
     intrinsics = [load_cam_params(intrinsics_path(root, camera)) for camera in cameras]
     matrices = [np.asarray(K, np.float32) for K, _ in intrinsics]
 

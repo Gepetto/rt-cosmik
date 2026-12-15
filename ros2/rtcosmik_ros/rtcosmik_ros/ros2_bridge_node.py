@@ -33,6 +33,7 @@ from ament_index_python.packages import get_package_share_directory
 
 from rtcosmik.camera.camera import Camera, NewestFrames
 from rtcosmik.camera.cam_utils import (
+    recorded_videos,
     select_live_cameras,
 )
 from rtcosmik.config_loader import settings
@@ -253,11 +254,7 @@ class RTCosmikMarkerBridge(Node):
         self._calibration = Calibration.load(cam_calib_path, settings.cameras)
         cam_ids = list(self._calibration.cameras)
         if replay_dir:
-            sources = [os.path.join(replay_dir, f'camera_{c}.mp4') for c in cam_ids]
-            missing = [s for s in sources if not os.path.isfile(s)]
-            if missing:
-                raise FileNotFoundError(
-                    f'missing recordings for replay: {missing}')
+            sources = recorded_videos(replay_dir, cam_ids)
             self.get_logger().info(
                 f'Replaying {len(sources)} recordings from {replay_dir} as live cameras')
         else:

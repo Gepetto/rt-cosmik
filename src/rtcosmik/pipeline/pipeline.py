@@ -8,7 +8,7 @@ from rtcosmik.pipeline.frame_pipeline import FramePipeline, FrameStatus
 from rtcosmik.camera.camera import NewestFrames
 from rtcosmik.saver.recorder import Recorder
 from rtcosmik.viewer.async_display import AsyncDisplay
-from rtcosmik.viewer.server import connect_recording, flush_recording
+from rtcosmik.viewer.live_view import LiveView, start_page
 from rtcosmik.utils.mp_utils import StopRequest
 
 import logging
@@ -16,8 +16,7 @@ import logging
 LOGGER = logging.getLogger(__name__)
 
 # The most camera images a second the live viewer is sent: they are most of
-# its data (about 32 kB each), and a link that cannot carry them all leaves the
-# viewer further and further behind. The rest is sent for every frame.
+# its data (about 32 kB each). The rest is sent for every frame.
 LIVE_IMAGES_PER_S = 10
 
 class PipelineProcess(Process):
@@ -51,8 +50,6 @@ class PipelineProcess(Process):
             on the next frame the person is tracked in
             (:meth:`FramePipeline.recalibrate`); cleared here.
         report_every: seconds between two timing reports.
-        viewer_url: the viewer's server (``RerunServer.grpc_url``), run by
-            the session's parent; None draws nothing.
         logger: optional logger.
     """
     def __init__(self, 
@@ -70,7 +67,6 @@ class PipelineProcess(Process):
                  calibrated_event=None,
                  recalibrate_event=None,
                  report_every: float = 2.0,
-                 viewer_url=None,
                  logger=None,
                  ):
         super().__init__(name="pipeline")
@@ -86,7 +82,6 @@ class PipelineProcess(Process):
         self.calibrated_event = calibrated_event
         self.recalibrate_event = recalibrate_event
         self.report_every = report_every
-        self.viewer_url = viewer_url
 
         self.frame_counters = frame_counters
 
@@ -131,14 +126,6 @@ class PipelineProcess(Process):
                 "p95 %.0f, max %.0f -> %.0f%% of frames processed",
                 np.median(steps), np.percentile(steps, 95), steps.max(), kept)
 
-    def _show(self, view, recording, frame, result, images, captured):
-        """Draw one frame, setting the viewer up on the first. Run on the display thread."""
-        if "run" not in view:
-            from rtcosmik.viewer.run_view import RunView
-            view["run"] = RunView(recording, self.settings.joint_angles_names, self.settings.fs,
-                                  self.calibration, images_per_s=LIVE_IMAGES_PER_S)
-        view["run"].show(frame, result, images, time=captured)
-
     def run(self):
         """Process frames until the session stops
         (:class:`~rtcosmik.utils.mp_utils.StopRequest`), then log the timing
@@ -174,14 +161,11 @@ class PipelineProcess(Process):
 
         recorder = Recorder(self.settings, self.num_cameras,
                             saving_flag=self.saving_flag, logger=self.logger).start()
-        recording = connect_recording(self.viewer_url, self.logger)
-        display = AsyncDisplay(enabled=recording is not None, logger=self.logger)
-        display.__enter__()
-        # "run": what draws the session (RunView), set up by the first frame
-        # drawn, on the display thread, where a viewer that fails or stops
+        # Drawn on the display thread, where a viewer that fails or stops
         # answering cannot stop the session.
-        view = {}
-        processed = 0
+        view = start_page(lambda: LiveView(calibration, LIVE_IMAGES_PER_S), self.logger)
+        display = AsyncDisplay(enabled=view is not None, logger=self.logger)
+        display.__enter__()
         reader = NewestFrames(self.frame_counters, self.camera_buffers, self.camera_locks,
                               self.timestamp_buffers, self.frame_shape, logger=self.logger)
 
@@ -217,12 +201,11 @@ class PipelineProcess(Process):
                     shown = replace(
                         result, markers=None if result.markers is None else result.markers.copy(),
                         q=None if result.q is None else np.array(result.q, copy=True))
-                    display.submit(lambda frame=processed, shown=shown, images=frames,
+                    display.submit(lambda shown=shown, images=frames,
                                    captured=frame_set.captured:
-                                   self._show(view, recording, frame, shown, images, captured),
+                                   view.show(shown, images, captured),
                                    keep=result.calibrated_model is not None)
                     display_ms = (time.perf_counter() - t_disp0) * 1e3
-                    processed += 1
                     if result.status is FrameStatus.LOST:
                         continue
 
@@ -256,7 +239,7 @@ class PipelineProcess(Process):
         finally:
             self._log_timing(stage_ms, skipped)
             display.close()
-            if recording is not None and flush_recording(recording, self.logger):
-                recording.disconnect()
+            if view is not None:
+                view.close()
             recorder.close()
             self.logger.info("[INFO] Pipeline Process terminated")

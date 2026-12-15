@@ -45,6 +45,9 @@ def generate_launch_description():
                 Command(['cat ', scaled_urdf_output_path]),
                 value_type=str,
             ),
+            # Every joint state: by default it publishes 20 a second at most,
+            # and the meshes would lag behind the landmarks and the capsules.
+            'publish_frequency': 200.0,
         }],
         remappings=[
             ('joint_states', '/rtcosmik/joint_states'),
@@ -94,7 +97,7 @@ def generate_launch_description():
             'replay_dir',
             default_value='',
             description=(
-                'Replay recordings (camera_<id>.mp4) through the live path '
+                'Replay recordings (camera_<id>.mp4 or .mkv) through the live path '
                 'instead of opening cameras. Paced at the recording frame rate, '
                 'so it tests whether the node keeps up.'
             ),

@@ -220,7 +220,7 @@ and 22 cm, and the floor within 2° and 6 cm.
 `output/calibration/walk.npz` (`--save-landmarks`), and `--from-landmarks`
 solves from them again, without the cameras or the GPU. A recording synchronized
 frame by frame, as a dataset's videos are, can stand in for the live cameras:
-`--videos <dir>` reads its `camera_<id>.mp4` frame by frame, and `--replay <dir>`
+`--videos <dir>` reads its `camera_<id>.mp4` (or `.mkv`) frame by frame, and `--replay <dir>`
 plays them through the live path, as when testing a rig (`q` or Ctrl-C finishes
 once they end). RT-COSMIK's own live recordings are not synchronized that way:
 calibrate from the live cameras rather than from them.
