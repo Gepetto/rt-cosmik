@@ -49,6 +49,29 @@ LOGGER = logging.getLogger(__name__)
 DEFAULT_CAMERA_IDS = (0, 2, 4, 6)
 
 
+def _video_nodes(listing):
+    """``[(device name, [its /dev/video numbers])]`` from ``v4l2-ctl --list-devices``."""
+    devices = []
+    for device in listing.split("\n\n"):
+        lines = [line.strip() for line in device.splitlines() if line.strip()]
+        numbers = [line[len("/dev/video"):] for line in lines[1:] if line.startswith("/dev/video")]
+        if numbers:
+            devices.append((lines[0], [int(number) for number in numbers if number.isdigit()]))
+    return devices
+
+
+def _unopened_cameras(opened):
+    """``{index: name}`` of the devices v4l2 lists of which no node is in
+    ``opened``: another program is using them."""
+    try:
+        listing = subprocess.run(["v4l2-ctl", "--list-devices"], stdout=subprocess.PIPE,
+                                 stderr=subprocess.PIPE, text=True, check=False).stdout
+    except OSError:         # no v4l2-ctl
+        return {}
+    return {nodes[0]: name for name, nodes in _video_nodes(listing)
+            if nodes and not set(nodes) & set(opened)}
+
+
 def list_cameras():
     """
     Use v4l2-ctl to list all connected cameras and their device paths.
@@ -74,27 +97,10 @@ def list_cameras():
             )
             return cameras
 
-        devices = output.split("\n\n")
-
-        for device in devices:
-            lines = [line.strip() for line in device.splitlines() if line.strip()]
-
-            if len(lines) < 2:
-                continue
-
-            device_name = lines[0]
-
+        for device_name, nodes in _video_nodes(output):
             # A physical camera can expose several /dev/video* nodes.
             # Test each one and keep the first node that OpenCV can actually open.
-            for line in lines[1:]:
-                if not line.startswith("/dev/video"):
-                    continue
-
-                try:
-                    index = int(line.rsplit("video", 1)[1])
-                except ValueError:
-                    continue
-
+            for index in nodes:
                 cap = cv.VideoCapture(index, cv.CAP_V4L2)
 
                 if cap.isOpened():
@@ -187,7 +193,8 @@ def select_live_cameras(config_path, camera_ids):
         order.
 
     Raises:
-        RuntimeError: when a requested camera is not attached. The message lists
+        RuntimeError: when a requested camera is not attached, or another
+            program is using it. The message lists
             what is attached and which camera each device was recognised as.
     """
     attached = list_cameras()
@@ -218,6 +225,14 @@ def select_live_cameras(config_path, camera_ids):
             f"/dev/video{index} ({attached[index]}) is "
             + (f"camera_{camera_id}" if camera_id is not None else "not a calibrated camera")
             for index, camera_id in recognised.items())
+        unopened = _unopened_cameras(attached)
+        if unopened:
+            names = ", ".join(f"/dev/video{index} ({name})" for index, name in unopened.items())
+            raise RuntimeError(
+                f"Camera(s) {missing} requested but not available. Attached but could not be "
+                f"opened, probably because another program is using it: {names}. Close that "
+                f"program (`fuser -v {' '.join(f'/dev/video{index}' for index in unopened)}` "
+                f"on this computer finds it). Opened: {found or 'nothing'}.")
         raise RuntimeError(
             f"Camera(s) {missing} requested but not attached. "
             f"Attached: {found or 'nothing (is v4l2-ctl installed?)'}. "

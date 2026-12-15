@@ -310,6 +310,64 @@ class _TiledDetector(_Detector):
         return [SimpleNamespace(boxes=_Boxes(in_canvas))]
 
 
+# ---- Something the detector takes for a person ----
+
+ROBOT = (300.0, 420.0, 520.0, 640.0)        # a robot arm, beside the person at BOX
+
+
+def _beside_a_robot(trigger="every_frame", person=lambda frame: True, robot=lambda frame: True):
+    """One view of a robot arm the detector takes for a person, and of the person
+    on the frames it finds them; NLF finds nobody in a box on the robot."""
+    estimator = _estimator(trigger, cameras=1)
+
+    def predict(frames, **kwargs):
+        f = estimator.scene.frame
+        return [SimpleNamespace(boxes=_Boxes([ROBOT] * robot(f) + [BOX] * person(f)))]
+
+    estimator.yolo = SimpleNamespace(predict=predict)
+    estimator.nlf0.unseen = lambda f, v: _given(estimator, -1)[1] == ROBOT[1]
+    return estimator
+
+
+@pytest.mark.parametrize("trigger", ["every_frame", "when_lost"])
+def test_a_box_where_nlf_finds_nobody_for_ten_frames_is_left_for_the_person(trigger):
+    estimator = _beside_a_robot(trigger, person=lambda f: f > 0)      # the robot is found first
+
+    _, poses = _run(estimator, 30)
+
+    assert poses == [[0]] * 10 + [[1]] * 20
+
+
+def test_once_left_it_is_not_taken_when_the_detector_misses_the_person():
+    estimator = _beside_a_robot(person=lambda f: f > 0 and f % 5 != 0)
+
+    held, poses = _run(estimator, 40)
+
+    assert poses[11:] == [[1]] * 29
+    assert [f for f in range(11, 40) if held[f]] == [15, 20, 25, 30, 35]      # held on the person
+
+
+def test_a_person_who_comes_where_nobody_was_is_seen():
+    estimator = _beside_a_robot(person=lambda f: False)
+    _run(estimator, 25)
+    estimator.nlf0.unseen = never                   # someone is in that box now
+
+    _, poses = _run(estimator, 30)
+
+    assert poses == [[1]] * 30
+    assert not any(estimator._nobody_boxes)         # and it is a place like any other
+
+
+def test_a_person_hidden_for_under_ten_frames_is_not_left_for_another():
+    estimator = _beside_a_robot()
+    estimator.nlf0.unseen = lambda f, v: f < 9      # the first box is the tracked person's
+
+    _, poses = _run(estimator, 12)
+
+    assert poses == [[0]] * 9 + [[1]] * 3
+    assert all(_given(estimator, f) == list(ROBOT) for f in range(12))
+
+
 def test_tiled_detection_follows_the_keypoints_between_detections_too():
     from rtcosmik.front_end import tiling
     estimator = _estimator(motion=10.0)

@@ -3,6 +3,8 @@
 v4l2 enumeration and USB port lookups are replaced by fixed answers, so these
 run anywhere: python3 -m pytest tests/unit/camera/test_live_cameras.py
 """
+from types import SimpleNamespace
+
 import pytest
 import yaml
 
@@ -16,6 +18,7 @@ def attach(monkeypatch, devices):
                         lambda: {index: name for index, (name, _) in devices.items()})
     monkeypatch.setattr(cam_utils, "camera_bus_info",
                         lambda index: devices[index][1] if index in devices else None)
+    monkeypatch.setattr(cam_utils, "_unopened_cameras", lambda opened: {})
 
 
 def write_manifest(root, ports):
@@ -75,6 +78,24 @@ def test_missing_camera_is_named_with_what_is_attached(monkeypatch, tmp_path):
     assert "[4]" in message
     assert "/dev/video0 (Integrated Webcam) is camera_0" in message
     assert "/dev/video2 (Cam) is camera_2" in message
+
+
+def test_a_camera_another_program_uses_is_not_said_to_be_unplugged(monkeypatch, tmp_path):
+    """v4l2 lists it, but none of its nodes opens."""
+    listing = ("Integrated Webcam (usb-0-5):\n\t/dev/video0\n\t/dev/video1\n\t/dev/media0\n\n"
+               "Cam (usb-0-8.1):\n\t/dev/video2\n\t/dev/video3\n\t/dev/media1\n\n")
+    monkeypatch.setattr(cam_utils.subprocess, "run", lambda *args, **kwargs: SimpleNamespace(
+        stdout=listing, stderr="", returncode=0))
+    monkeypatch.setattr(cam_utils.cv, "VideoCapture", lambda index, backend: SimpleNamespace(
+        isOpened=lambda: index == 0, release=lambda: None))
+
+    with pytest.raises(RuntimeError) as error:
+        select_live_cameras(tmp_path, [0, 2])
+
+    message = str(error.value)
+    assert "[2]" in message and "fuser -v /dev/video2" in message
+    assert "not attached" not in message and "Plug" not in message
+    assert "/dev/video0 (Integrated Webcam (usb-0-5):) is camera_0" in message
 
 
 def test_no_camera_attached(monkeypatch, tmp_path):

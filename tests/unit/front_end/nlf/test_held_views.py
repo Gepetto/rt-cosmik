@@ -36,6 +36,7 @@ def _estimator(cameras=1):
     estimator.device, estimator.geom_dtype, estimator.C = "cpu", torch.float32, cameras
     estimator._locked_boxes_xyxy = [None] * cameras
     estimator._lock_missing_count = [0] * cameras
+    estimator._start_tracking("every_frame")
     return estimator
 
 

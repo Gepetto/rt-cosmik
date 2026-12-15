@@ -608,6 +608,41 @@ def test_a_person_of_another_build_is_warned_about_every_30_s(stub_solver, caplo
     assert "'c' in a live session" in second
 
 
+def _with_feet(person, *seen):
+    """``person``'s views with NLF's uncertainties: 0.03, and 0.2 on the feet in
+    the cameras whose ``seen`` is False, where something hides them."""
+    from rtcosmik.config_loader import settings
+    sigma = np.full((C, J), 0.03, np.float32)
+    feet = [i for i, name in enumerate(settings.marker_names) if name[1:] in ("HEE", "TOE")]
+    for camera, visible in enumerate(seen):
+        if not visible:
+            sigma[camera, feet] = 0.2
+    return person._replace(uncertainties=sigma)
+
+
+def test_proportions_are_not_compared_while_the_feet_are_hidden(stub_solver, caplog):
+    """The estimator makes a person whose legs a table hides smaller than they are."""
+    start = [_with_feet(_person(), True, True)] * (10 * FS)
+    behind = [_with_feet(_person(scale=0.9), False, False)] * (60 * FS)
+
+    assert _run(_pipeline(start + behind), 70 * FS, caplog) == []
+
+
+def test_feet_one_camera_sees_are_enough_to_compare(stub_solver, caplog):
+    start = [_with_feet(_person(), True, False)] * (10 * FS)
+    other = [_with_feet(_person(scale=0.9), False, True)] * (10 * FS)
+
+    assert len(_run(_pipeline(start + other), 20 * FS, caplog)) == 1
+
+
+def test_the_calibrated_proportions_wait_for_the_feet(stub_solver, caplog):
+    """Calibrated behind a table: the reference is taken once the feet show."""
+    behind = [_with_feet(_person(scale=0.9), False, False)] * (10 * FS)
+    clear = [_with_feet(_person(), True, True)] * (20 * FS)
+
+    assert _run(_pipeline(behind + clear), 30 * FS, caplog) == []
+
+
 @pytest.mark.parametrize("lost, warned", [(3 * FS - 1, False), (3 * FS, True)])
 def test_a_person_seen_again_after_3_s_with_nobody_tracked_is_warned_about(
         stub_solver, caplog, lost, warned):

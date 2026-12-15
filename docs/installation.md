@@ -284,6 +284,7 @@ Then run the [sample trial](getting-started.md).
 | `No '<model>' detector engine for <N> camera(s)` | Build it, as the message says: `YOLO_EXPORT_MODELS=<model> BATCHES=<N> bash scripts/bash/fetch_models.sh`. |
 | `The generated acados OCP in ... does not match the current configuration` | A setting the solver is built from changed (it lists which). Regenerate with `run_ocp_codegen.py`. |
 | `Camera(s) [...] requested but not attached` | Check the cables and `v4l2-ctl --list-devices`, or request the cameras you have with `--cameras`. See [Live capture](live.md#which-cameras-are-used). |
+| `Camera(s) [...] requested but not available` | Another program is using the camera: close it. `fuser -v /dev/video<n>`, on the computer rather than in the container, finds it. |
 | The viewer page does not load | Use the URL the run prints: its port moves up from 8080 when taken. From another computer, forward it over SSH (`ssh -L 8080:127.0.0.1:8080 <this computer>`): the viewer is served on this computer only. |
 | OpenCV windows do not open from Docker | On the host, `echo $DISPLAY` must be set, and `xhost +si:localuser:root` lets the container draw. |
 | `ImportError` on `pinocchio.casadi` | Pinocchio was built without CasADi support, or a pip CasADi wheel shadows the one it was built with. |

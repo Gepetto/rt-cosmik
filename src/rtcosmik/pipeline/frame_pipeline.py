@@ -44,6 +44,10 @@ CHANGE_SCALE = 0.06        # body proportions this far from the calibrated ones
 CHANGE_REFERENCE = 2.0     # s of tracked frames from calibration on: the calibrated proportions
 CHANGE_WINDOW = 5.0        # s of tracked frames whose median proportions are compared to them
 CHANGE_REPEAT = 30.0       # s between two warnings while the proportions stay off
+# The proportions are read only while a camera sees each foot landmark with at most
+# this uncertainty: NLF makes a person whose legs a table hides up to 10% smaller.
+FEET_SEEN = 0.07
+FEET = [side + name for side in "RL" for name in ("HEE", "TOE", "ANK", "MANK")]
 
 # The person's collision body (FramePipeline's collision_body): their surface
 # sampled every SURFACE_EVERY processed frames from calibration on, SURFACE_SAMPLES
@@ -242,6 +246,7 @@ class FramePipeline:
         self._reference = None
         self._proportions_warned = None
         self._watch_proportions = PROPORTION_LANDMARKS <= set(settings.marker_names)
+        self._feet = [i for i, name in enumerate(settings.marker_names) if name in FEET]
         self._reba = PostureReba(settings.joint_angles_names, settings.marker_names, settings.fs)
         if self._reba.missing:
             self._logger.info("[IK] no posture REBA, which reads %s: not in the settings",
@@ -305,11 +310,11 @@ class FramePipeline:
         still; nothing changes otherwise, but ``FrameResult.person_changed``
         holds why until the next calibration. It comes on the first fused frame after
         ``CHANGE_AFTER_LOST`` seconds of LOST frames, and when the person's body
-        proportions over the last ``CHANGE_WINDOW`` seconds of fused frames are
-        more than ``CHANGE_SCALE`` off those of the first ``CHANGE_REFERENCE``
-        seconds from calibration on, again every ``CHANGE_REPEAT`` seconds while
-        they stay off. Seconds are counted in processed frames at
-        ``settings.fs``. The proportions are the median ratio, over five segment
+        proportions over the last ``CHANGE_WINDOW`` seconds of fused frames with
+        the feet in view (``FEET_SEEN``) are more than ``CHANGE_SCALE`` off those
+        of the first ``CHANGE_REFERENCE`` such seconds from calibration on, again
+        every ``CHANGE_REPEAT`` seconds while they stay off. Seconds are counted
+        in processed frames at ``settings.fs``. The proportions are the median ratio, over five segment
         lengths, of their median over the window to the calibrated one. They
         cannot tell apart two people of a similar build: on COMFI they tell
         apart half of the pairs whose heights differ by 10 cm or more.
@@ -384,7 +389,7 @@ class FramePipeline:
                       if valid_views == self.calibration.num_cameras and not held
                       else FrameStatus.DEGRADED)
         timings["ik"] = (time.perf_counter() - t_ik) * 1e3
-        if self._watch_proportions:
+        if self._watch_proportions and self._feet_seen(views, fused_views):
             self._check_proportions(mks_dict)
         if self._change:
             # Held until the next calibration (see the docstring).
@@ -427,6 +432,14 @@ class FramePipeline:
         self._surface_samples = []
         self._logger.info("[IK] the person's collision body is fitted: %d capsules",
                           len(self.collision_body.capsules))
+
+    def _feet_seen(self, views, fused_views):
+        """Whether the ``fused_views`` show the feet (``FEET_SEEN``): always, for a
+        front end without uncertainties."""
+        if views.uncertainties is None:
+            return True
+        feet = np.asarray(views.uncertainties)[np.ix_(fused_views, self._feet)]
+        return bool((feet <= FEET_SEEN).any(axis=0).all())
 
     def _check_proportions(self, mks_dict):
         """Warn when the body proportions are off the calibrated ones (see

@@ -56,6 +56,14 @@ HIDDEN_EXTENT = 1.3
 #: box: they are then not of the same person, and the model crops the detector box.
 SAME_PERSON_OVERLAP = 0.5
 
+#: Frames a view keeps the tracked box while the detector finds nobody to match
+#: it, or while the model finds nobody in it.
+LOCK_FRAMES = 10
+
+#: A detection whose IoU with a box where the model found nobody is at least
+#: this is the same thing again: a robot arm the detector takes for a person.
+SAME_THING_IOU = 0.7
+
 
 def set_inference_precision():
     """Set the numeric precision the estimators run at, for the whole calling process.
@@ -97,7 +105,10 @@ class PoseEstimator:
     lost. Between detections no view counts as held.
 
     A view the model says holds nobody is lost (:meth:`_lost_views`): its
-    output is dropped, as for a view without a box. And on a frame the
+    output is dropped, as for a view without a box. After :data:`LOCK_FRAMES`
+    such frames in a row on detected boxes, the view leaves that box: what the
+    detector finds there is no longer taken while the view tracks, or could
+    take, someone else, until the model sees a person in it. And on a frame the
     detector runs, a view whose person extends past the detector box, part of
     them hidden, is cropped with their whole extent (:data:`HIDDEN_EXTENT`).
 
@@ -327,6 +338,8 @@ class PoseEstimator:
         """Run the detector on ``trigger`` (see the class), from the next frame."""
         self.trigger = trigger
         self._next_boxes = None    # per view, a (4,) xyxy box from the last keypoints, or None
+        self._nobody_count = [0] * self.C       # per view, frames in a row with nobody in a detected box
+        self._nobody_boxes = [None] * self.C    # and the (4,) xyxy box left because of it, or None
 
     def _keypoint_boxes(self, poses2d):
         """Each view's (4,) xyxy box from this frame's 2D keypoints and
@@ -396,22 +409,27 @@ class PoseEstimator:
             whether it is the box of an earlier frame, kept because no
             detection matched it.
         """
-        if len(res.boxes) == 0:
-            locked = self._locked_boxes_xyxy[cam_idx]
+        locked = self._locked_boxes_xyxy[cam_idx]
+        boxes_xyxy = res.boxes.xyxy.to(self.device, dtype=self.geom_dtype)  # (N,4)
+        conf = res.boxes.conf.to(self.device, dtype=self.geom_dtype)
+
+        nobody = self._nobody_boxes[cam_idx]
+        if nobody is not None and len(boxes_xyxy):
+            other = self._box_iou_single_to_many(nobody, boxes_xyxy) < SAME_THING_IOU
+            if locked is not None or bool(other.any()):
+                boxes_xyxy, conf = boxes_xyxy[other], conf[other]
+
+        if len(boxes_xyxy) == 0:
             if locked is None:
                 return torch.zeros((0, 4), device=self.device, dtype=self.geom_dtype), False
             self._lock_missing_count[cam_idx] += 1
-            if self._lock_missing_count[cam_idx] <= 10:
+            if self._lock_missing_count[cam_idx] <= LOCK_FRAMES:
                 return self._xyxy_to_xywh(locked), True
             self._locked_boxes_xyxy[cam_idx] = None
             self._lock_missing_count[cam_idx] = 0
             return torch.zeros((0, 4), device=self.device, dtype=self.geom_dtype), False
 
-        boxes_xyxy = res.boxes.xyxy.to(self.device, dtype=self.geom_dtype)  # (N,4)
-        conf = res.boxes.conf.to(self.device, dtype=self.geom_dtype)
-
         # First frame for this camera: initialize lock from highest confidence.
-        locked = self._locked_boxes_xyxy[cam_idx]
         if locked is None:
             j = int(torch.argmax(conf).item())
             chosen = boxes_xyxy[j]
@@ -439,7 +457,7 @@ class PoseEstimator:
 
         # No confident match: keep lock briefly to avoid identity switches.
         self._lock_missing_count[cam_idx] += 1
-        if self._lock_missing_count[cam_idx] <= 10:
+        if self._lock_missing_count[cam_idx] <= LOCK_FRAMES:
             return self._xyxy_to_xywh(locked), True
 
         # Re-acquire only after lock is considered lost.
@@ -448,6 +466,25 @@ class PoseEstimator:
         self._locked_boxes_xyxy[cam_idx] = chosen
         self._lock_missing_count[cam_idx] = 0
         return self._xyxy_to_xywh(chosen), False
+
+    def _leave_empty_boxes(self, lost, boxless):
+        """Leave the box of a view where the model has found nobody for
+        :data:`LOCK_FRAMES` frames (see the class), given this frame's ``lost``
+        views (:meth:`_lost_views`) and those without a box."""
+        for i in range(self.C):
+            if i in boxless or (i in lost and i in self.held_views):
+                continue
+            locked, nobody = self._locked_boxes_xyxy[i], self._nobody_boxes[i]
+            if i not in lost:
+                self._nobody_count[i] = 0
+                if nobody is not None and float(
+                        self._box_iou_single_to_many(nobody, locked[None])[0]) >= SAME_THING_IOU:
+                    self._nobody_boxes[i] = None        # someone is there now
+                continue
+            self._nobody_count[i] += 1
+            if self._nobody_count[i] >= LOCK_FRAMES:
+                self._nobody_boxes[i], self._locked_boxes_xyxy[i] = locked, None
+                self._nobody_count[i] = self._lock_missing_count[i] = 0
 
     def preprocess_batch(self, frames_bgr):
         """Upload BGR images to the GPU as one (C, 3, H, W) RGB fp16 batch in [0, 1].
@@ -544,6 +581,7 @@ class PoseEstimator:
         # Lost views dropped, then the boxes of the keypoints for the next
         # frame. Timed with the model: they read its output, so wait for it on the GPU.
         lost = self._lost_views(out["uncertainties"])
+        self._leave_empty_boxes(lost, boxless)
         if lost:
             out = {key: [view[:0] if i in lost else view for i, view in enumerate(views)]
                    for key, views in out.items()}

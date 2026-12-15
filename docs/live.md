@@ -55,8 +55,8 @@ requested, in the requested order:
   the rig is recabled or the computer rebooted.
 - Without it, the id is the `/dev/video<id>` number.
 - Anything else plugged in, such as a laptop's built-in webcam, stays closed.
-- A requested camera that is not attached stops the run, with the list of what
-  is attached.
+- A requested camera that is not attached, or that another program is using,
+  stops the run: the message says which of the two, and lists what is attached.
 
 The first camera is the reference frame. If it has no world pose and another
 requested camera has one, that camera becomes the reference, so positions stay
@@ -141,7 +141,10 @@ is pressed:
 - when someone is tracked after **nobody was for 3 s** or more;
 - when the **body proportions** of the last 5 s — the lengths of the shanks,
   forearms, feet, pelvis and trunk — are more than **6 %** off those of the
-  first 2 s after calibration, and again every 30 s while they stay off.
+  first 2 s after calibration, and again every 30 s while they stay off. Only
+  images where a camera sees the feet count: with the legs hidden behind a
+  table, the same person is estimated up to 10 % smaller. While the feet stay
+  hidden, the proportions are not compared at all.
 
 The proportions only tell apart people of a different build: on COMFI, half of
 the pairs whose heights differ by 10 cm or more. Someone of a similar build who
