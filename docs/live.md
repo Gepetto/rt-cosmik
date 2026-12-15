@@ -71,7 +71,7 @@ Set in `settings.py`:
 | | |
 |---|---|
 | `SAVE_CSV` | markers, joint angles and the posture REBA, with a frame counter per camera, each frame's [status](outputs.md#frame-status) and each camera's capture time |
-| `SAVE_VID` | one `camera_<id>.mkv` per camera |
+| `SAVE_VID` | one `camera_<id>.mkv` per camera, and `camera_<id>_times.txt`, when each of its images was captured |
 | `record_on_start` | begin recording immediately, for headless or scripted runs |
 | `SAVE_DIR` | where they go (`output/<no_trial>`) |
 

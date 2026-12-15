@@ -14,6 +14,7 @@ from pathlib import Path
 from typing import NamedTuple, Optional
 
 from rtcosmik.calibration import Calibration
+from rtcosmik.camera.cam_utils import recorded_videos
 from rtcosmik.config_loader import DefaultSettings, settings
 from rtcosmik.utils.read_write_utils import read_subject_yaml
 
@@ -124,10 +125,7 @@ def _trial_paths(args):
         trial_dir = Path(trial_dir)
         if not trial_dir.is_dir():
             raise FileNotFoundError(f"Trial directory does not exist: {trial_dir}")
-        video_paths = [trial_dir / f"camera_{cam}.mp4" for cam in args.cameras]
-        missing = [str(p) for p in video_paths if not p.is_file()]
-        if missing:
-            raise FileNotFoundError(f"Missing videos in {trial_dir}: {', '.join(missing)}")
+        video_paths = [Path(path) for path in recorded_videos(trial_dir, args.cameras)]
 
     if cam_params is None:
         raise ValueError("Offline mode needs --cam-params (or --dataset)")
@@ -172,7 +170,7 @@ def add_trial_arguments(parser, cameras_default=None):
     parser.add_argument("--cam-params", type=str, default=None,
                         help="Calibration directory (intrinsics/ and extrinsics/)")
     parser.add_argument("--trial-dir", type=str, default=None,
-                        help="Directory holding camera_<i>.mp4 for one trial")
+                        help="Directory holding camera_<i>.mp4 (or .mkv) for one trial")
     parser.add_argument("--subject", type=str, default=None,
                         help="Subject YAML with height, weight and gender")
     parser.add_argument("--videos", nargs="*", default=None,

@@ -73,6 +73,7 @@ def capture_live(cameras, root, intrinsics, replay, path):
     from rtcosmik.calibration.walk import WalkCapture
     from rtcosmik.camera.cam_utils import select_live_cameras
     from rtcosmik.camera.camera import Camera
+    from rtcosmik.camera.recordings import paired_images
     from rtcosmik.saver.hotkeys import TerminalHotkeys
     from rtcosmik.utils.mp_utils import create_camera_shared_ressources, run_session
 
@@ -80,8 +81,10 @@ def capture_live(cameras, root, intrinsics, replay, path):
         # The ids name calibrated cameras, not devices: open the device behind
         # each of them, and nothing else that happens to be plugged in.
         sources = [f"/dev/video{index}" for index in select_live_cameras(root, cameras)]
+        images = None
     else:
         sources = recorded_videos(replay, cameras)
+        images = paired_images(sources, LOGGER)
     shape = (settings.height, settings.width, 3)
     buffers, stamps, locks, counters, barrier, stop_event = \
         create_camera_shared_ressources(len(cameras), shape)
@@ -90,6 +93,7 @@ def capture_live(cameras, root, intrinsics, replay, path):
     processes = [Camera(camera, buffers[i], stamps[i], locks[i], counters[i], barrier,
                         stop_event, shape, settings.fs, settings.fourcc, source=sources[i],
                         realtime=replay is not None,
+                        images=None if images is None else images[i],
                         calibrated_event=ready if replay is not None else None)
                  for i, camera in enumerate(cameras)]
     processes.append(WalkCapture(settings, counters, buffers, locks, stamps, stop_event,

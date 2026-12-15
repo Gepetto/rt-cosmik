@@ -22,6 +22,7 @@ from rtcosmik.calibration import Calibration
 from rtcosmik.pipeline.frame_pipeline import FramePipeline, FrameStatus
 from rtcosmik.camera.cam_utils import recorded_videos, select_live_cameras
 from rtcosmik.camera.camera import Camera
+from rtcosmik.camera.recordings import paired_images
 from rtcosmik.utils.mp_utils import create_camera_shared_ressources, run_session
 from rtcosmik.utils.VideoReader import OfflineVideoSource
 from rtcosmik.saver.csv_saver import REBA_COLUMNS, CSVSaver, frame_rows, reba_row, status_header
@@ -106,8 +107,10 @@ def main(args):
         # through a file. It exercises the software path, not the capture
         # hardware: every file source is always ready, so the barrier never
         # actually waits and real inter-camera skew stays invisible.
+        images = [None] * len(camera_ids)     # a replay's, when they need pairing
         if args.replay:
             sources = recorded_videos(args.replay, camera_ids)
+            images = paired_images(sources, LOGGER) or images
             LOGGER.info("[CAP] replaying %d recordings from %s as live cameras",
                         len(sources), args.replay)
         else:
@@ -149,6 +152,7 @@ def main(args):
                 source=sources[i],
                 record_path=record_paths[i],
                 realtime=bool(args.replay),
+                images=images[i],
                 calibrated_event=calibrated_event if args.replay else None)
             for i in range(NUM_CAMERAS)
         ]

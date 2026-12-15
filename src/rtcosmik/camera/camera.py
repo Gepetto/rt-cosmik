@@ -166,6 +166,8 @@ class Camera(Process):
         record_path: file to copy the camera stream into, without
             re-encoding, or None.
         realtime: pace a video file at its own frame rate, as a camera would.
+        images: the numbers of a video file's images to replay, in order
+            (:func:`~rtcosmik.camera.recordings.paired_images`); None for all.
         calibrated_event: when given, a replay holds its first image until it
             is set, like a person standing still while the model calibrates.
         logger: optional logger.
@@ -186,6 +188,7 @@ class Camera(Process):
                  realtime=False,
                  calibrated_event=None,
                  logger=None,
+                 images=None,
                  ):
         
         super().__init__(name=f"camera {cam_id}")
@@ -204,6 +207,7 @@ class Camera(Process):
         self.source = source
         self.record_path = record_path
         self.realtime = realtime
+        self.images = images
         self.calibrated_event = calibrated_event
         # Set once its source is a recording that has ended: unlike a camera,
         # it does not come back (the session's parent, wait_for_stop, reads it).
@@ -403,7 +407,8 @@ class Camera(Process):
             width=self.frame_shape[1], height=self.frame_shape[0],
             fps=self.cam_fps, input_format=("mjpeg" if self.cam_fourcc == "MJPG"
                                             else "yuyv422"),
-            realtime=self.realtime, record_path=record_path, logger=self.logger).open()
+            realtime=self.realtime, record_path=record_path, logger=self.logger,
+            images=self.images).open()
 
     def _reopen(self, port, record_path):
         """Open the camera again if a device is plugged back into its USB

@@ -16,6 +16,7 @@ Offline runs write to `output/<participant>/<task>/<variant>/` (see
 | `reba.csv` | all runs | The posture REBA score, one row per processed frame |
 | `run_info.json` | offline runs | The configuration of the run, the person's calibrated model, and `"interrupted": true` if Ctrl-C stopped it |
 | `camera_<id>.mkv` | live runs, with `SAVE_VID` | Each camera's video, a copy of the stream the camera sent |
+| `camera_<id>_times.txt` | with each `camera_<id>.mkv` | The capture time of each image of the video, in milliseconds since 1970-01-01 UTC, one a line. The cameras do not start recording together: keep this file with its video, to read them back in step |
 
 In live runs, the CSV files start with one frame counter per camera, `Frame_0`,
 `Frame_1`, ... in the order the cameras ran, to check that the cameras stayed in

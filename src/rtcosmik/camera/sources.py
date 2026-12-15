@@ -47,6 +47,8 @@ import time
 
 import numpy as np
 
+from rtcosmik.camera.recordings import times_path
+
 LOGGER = logging.getLogger(__name__)
 
 NO_FRAME_TIMEOUT = 0.5
@@ -153,13 +155,17 @@ class FFmpegSource:
         realtime: pace a file at its native rate, so a replay behaves like a
             live stream. Has no meaning for a device, which is already realtime.
         record_path: when set, the *source* stream is copied to this file with
-            no re-encode, alongside the frames handed to the pipeline.
+            no re-encode, alongside the frames handed to the pipeline; with
+            each image's capture time beside it
+            (:mod:`rtcosmik.camera.recordings`).
+        images: of a file, the numbers of the images to deliver, in order (one
+            may be repeated); None delivers them all.
         logger: optional logger.
     """
 
     def __init__(self, source, width=1280, height=720, fps=40,
                  input_format="mjpeg", realtime=False, record_path=None,
-                 logger=None):
+                 logger=None, images=None):
         self.source = str(source)
         self.width = int(width)
         self.height = int(height)
@@ -167,6 +173,10 @@ class FFmpegSource:
         self.input_format = input_format
         self.realtime = bool(realtime)
         self.record_path = record_path
+        self.images = images
+        self._decoded = 0       # images read from the file so far
+        self._delivered = 0     # and handed over
+        self._last = None       # the one delivered last, to repeat
         self.logger = logger or LOGGER
 
         self.is_device = self.source.startswith("/dev/")
@@ -198,8 +208,14 @@ class FFmpegSource:
         if self.record_path:
             os.makedirs(os.path.dirname(os.path.abspath(self.record_path)),
                         exist_ok=True)
+            if not self.is_device:          # a device's are written by ffmpeg
+                if os.path.isfile(times_path(self.source)):
+                    shutil.copyfile(times_path(self.source), times_path(self.record_path))
+                elif os.path.isfile(times_path(self.record_path)):
+                    os.remove(times_path(self.record_path))     # an earlier recording's
 
         self._partial, self._got, self._paced, self.ended = None, 0, False, False
+        self._decoded, self._delivered, self._last = 0, 0, None
         # A session of its own: Ctrl-C in the terminal is not for ffmpeg, but
         # for the session to stop, which then stops ffmpeg (release()). Its
         # error output is kept, to say why it ended (error).
@@ -227,8 +243,9 @@ class FFmpegSource:
             # Each captured frame once: ffmpeg's raw output otherwise keeps a
             # constant rate, and after a gap in capture sends one frame dozens
             # of times over (measured: about 50 copies after a 2 s freeze).
+            # -ts abs, -copyts: each image keeps the time the driver captured it.
             cmd += ["-fflags", "nobuffer", "-flags", "low_delay", "-vsync", "passthrough",
-                    "-f", "v4l2", "-input_format", self.input_format,
+                    "-copyts", "-f", "v4l2", "-ts", "abs", "-input_format", self.input_format,
                     "-video_size", f"{self.width}x{self.height}",
                     "-framerate", str(self.fps)]
         cmd += ["-i", self.source]
@@ -236,7 +253,15 @@ class FFmpegSource:
         if self.record_path:
             # Stream copy: the camera's MJPEG goes to disk untouched, so
             # recording costs no decode and no re-encode.
-            cmd += ["-map", "0:v", "-c", "copy", "-y", self.record_path]
+            cmd += ["-map", "0:v", "-c", "copy"]
+            if self.is_device:
+                # The video starts at 0; the capture times go beside it, one
+                # written as each image comes.
+                cmd += ["-bsf:v", "setts=ts=PTS-STARTPTS", "-y", self.record_path,
+                        "-map", "0:v", "-c", "copy", "-f", "mkvtimestamp_v2",
+                        "-flush_packets", "1", "-y", times_path(self.record_path)]
+            else:
+                cmd += ["-y", self.record_path]
 
         cmd += ["-map", "0:v", "-f", "rawvideo", "-pix_fmt", "bgr24",
                 "-s", f"{self.width}x{self.height}", "-"]
@@ -321,7 +346,29 @@ class FFmpegSource:
         if self._period is not None and not self._paced:
             self._pace()
             self._paced = True
+        wanted = None
+        if self.images is not None:
+            if self._delivered == len(self.images):
+                self._pending, self.ended = None, True
+                return False
+            wanted = int(self.images[self._delivered])
+            if wanted < self._decoded:      # the one delivered last, again
+                self._pending, self._paced = self._last, False
+                self._delivered += 1
+                return True
         deadline = None if timeout is None else time.perf_counter() + timeout
+        while self._read_image(deadline):
+            if wanted is None or self._decoded > wanted:
+                self._pending, self._partial, self._paced = self._partial, None, False
+                self._last = self._pending
+                self._delivered += 1
+                return True
+            self._partial = None            # before the one wanted
+        return False
+
+    def _read_image(self, deadline):
+        """Read the file's next image into ``_partial``; False when it has not
+        all come by ``deadline``, or at the end of the file, which sets ``ended``."""
         if self._partial is None:
             self._partial, self._got = bytearray(self._frame_bytes), 0
         view = memoryview(self._partial)
@@ -335,7 +382,7 @@ class FFmpegSource:
                 self._pending, self._partial, self.ended = None, None, True
                 return False
             self._got += chunk
-        self._pending, self._partial, self._paced = self._partial, None, False
+        self._decoded += 1
         return True
 
     def ready(self):

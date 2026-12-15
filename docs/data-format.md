@@ -28,7 +28,10 @@ gender: female    # or male
 ```
 
 Camera ids are free integers, the same in every file name: `camera_0`,
-`camera_2`, ... The videos of one trial must be synchronized frame by frame.
+`camera_2`, ... The videos of one trial must be synchronized frame by frame,
+unless each has its capture times beside it (`camera_<i>_times.txt`), as a live
+session records them: the images are then paired by time. `.mkv` videos are read
+too.
 
 COMFI also provides `robot/` (robot base pose and joint states), `mocap/` (the
 marker-based reference) and `forces/`. RT-COSMIK does not need them to run; the

@@ -9,13 +9,18 @@ from pathlib import Path
 import subprocess
 import numpy as np
 
+from rtcosmik.camera.recordings import paired_images
+
 LOGGER = logging.getLogger(__name__)
 
 @dataclass
 class OfflineVideoSource:
-    """Decode several synchronized videos in lockstep, one ffmpeg process per video.
+    """Decode several videos of one trial in step, one ffmpeg process per video.
 
-    :meth:`read` returns the next frame of every video together. Release the
+    :meth:`read` returns the next frame of every video together: paired by their
+    capture times when they were recorded with the videos, as a live session
+    does (:func:`~rtcosmik.camera.recordings.paired_images`), else by their
+    position, as a dataset's synchronised videos are. Release the
     source when done, with ``with OfflineVideoSource(...) as source:`` or
     :meth:`release`: an unreleased decoder keeps running.
 
@@ -42,6 +47,10 @@ class OfflineVideoSource:
     def __post_init__(self):
         # Establish a dedicated isolated queue for EVERY separate video path
         self._queues = [Queue(maxsize=self.queue_size) for _ in self.paths]
+        self._images = paired_images(self.paths, LOGGER)
+        self._sets = 0                              # read so far
+        self._decoded = [0] * len(self.paths)       # images read so far, per video
+        self._last = [None] * len(self.paths)       # and the newest of them
         # Spawn ffmpeg processes now, as a one-time setup cost -- num_cameras
         # and paths are fixed for the run, so there's no reason to defer this
         # to the first read() call, whose timing it would otherwise spike.
@@ -151,21 +160,28 @@ class OfflineVideoSource:
  
     def read(self) -> Optional[List[np.ndarray]]:
         """The next frame of every video, in order, or None once any video has ended."""
+        if self._images is not None and self._sets == len(self._images[0]):
+            return None
         assembled_frames = []
 
         # Force a strict lock-step read across all active channels
-        for q in self._queues:
-            try:
-                # Blocks until THIS specific stream yields its next sequential frame
-                frame = q.get(timeout=2.0)
-                q.task_done()
-            except Empty:
-                # If any single stream drops out or times out, the whole reader safely halts
-                return None
-            if frame is self._EOF:
-                # One stream ended, so there is no complete multi-view frame left.
-                return None
-            assembled_frames.append(frame)
+        for i, q in enumerate(self._queues):
+            wanted = self._sets if self._images is None else self._images[i][self._sets]
+            while self._decoded[i] <= wanted:
+                try:
+                    # Blocks until THIS specific stream yields its next sequential frame
+                    frame = q.get(timeout=2.0)
+                    q.task_done()
+                except Empty:
+                    # If any single stream drops out or times out, the whole reader safely halts
+                    return None
+                if frame is self._EOF:
+                    # One stream ended, so there is no complete multi-view frame left.
+                    return None
+                self._last[i] = frame
+                self._decoded[i] += 1
+            assembled_frames.append(self._last[i])
+        self._sets += 1
 
         return assembled_frames if self._running else None
  

@@ -36,6 +36,7 @@ from rtcosmik.camera.cam_utils import (
     recorded_videos,
     select_live_cameras,
 )
+from rtcosmik.camera.recordings import paired_images
 from rtcosmik.config_loader import settings
 from rtcosmik.human_model.collision_body import LAYOUT
 from rtcosmik.calibration import Calibration
@@ -301,6 +302,7 @@ class RTCosmikMarkerBridge(Node):
                             for c in self._camera_ids]
             self.get_logger().info(f'Recording video to {settings.SAVE_DIR}')
 
+        images = paired_images(sources, self._core_logger) if replay_dir else None
         camera_processes = [
             # Named by calibrated camera; the device (or recording) it reads
             # is its source.
@@ -318,6 +320,7 @@ class RTCosmikMarkerBridge(Node):
                 source=sources[i],
                 record_path=record_paths[i],
                 realtime=bool(replay_dir),
+                images=None if images is None else images[i],
                 calibrated_event=self._calibrated_event if replay_dir else None,
             )
             for i in range(self._num_cameras)
