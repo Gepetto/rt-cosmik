@@ -140,7 +140,7 @@ The status columns hold words, so read the values by column name, for example
 
 Positions are in the world frame of the calibration: the floor, or the robot
 base when the world frame was set with `--robot` (see
-[Your own cameras](own-cameras.md#2-calibrate-them)). Without a world pose, they are in the
+[Calibration](calibration.md#2-point-the-wand-at-the-world-frame)). Without a world pose, they are in the
 reference camera's frame.
 
 The pelvis orientation needs one extra step. The model's root joint carries a

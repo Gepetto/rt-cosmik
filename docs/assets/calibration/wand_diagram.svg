@@ -1,0 +1,32 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="800" height="520" viewBox="0 0 800 520" font-family="Helvetica, Arial, sans-serif">
+<rect width="800" height="520" fill="#fff"/>
+<polygon points="278.0,67.0 291.0,112.0 291.0,250 265.0,250 265.0,112.0" fill="#f1f1ee" stroke="#888" stroke-width="2"/>
+<rect x="168" y="228" width="220" height="220" fill="#fff" stroke="#888" stroke-width="2" rx="4"/>
+<rect x="190" y="250" width="176" height="176" fill="#000" />
+<rect x="219.333" y="279.333" width="29.3333" height="29.3333" fill="#fff" />
+<rect x="248.667" y="308.667" width="58.6667" height="29.3333" fill="#fff" />
+<rect x="219.333" y="338" width="29.3333" height="30.2133" fill="#fff" />
+<rect x="219.333" y="367.333" width="29.3333" height="29.3333" fill="#fff" />
+<rect x="278" y="367.333" width="58.6667" height="29.3333" fill="#fff" />
+<line x1="278" y1="338" x2="278" y2="67" stroke="#c2361d" stroke-width="2" stroke-dasharray="6 5"/>
+<line x1="278" y1="338" x2="338.4" y2="338" stroke="#d62728" stroke-width="5" /><polygon points="348.0,338.0 336.0,343.4 336.0,332.6" fill="#d62728"/>
+<line x1="278" y1="338" x2="278" y2="277.6" stroke="#2a9d3a" stroke-width="5" /><polygon points="278.0,268.0 283.4,280.0 272.6,280.0" fill="#2a9d3a"/>
+<circle cx="278.0" cy="338.0" r="7" fill="#1f5fd0" stroke="#fff" stroke-width="2"/>
+<text x="350" y="362" font-size="22" fill="#d62728" text-anchor="middle" font-weight="bold" stroke="#fff" stroke-width="4" paint-order="stroke">x</text>
+<text x="295" y="280" font-size="22" fill="#2a9d3a" text-anchor="middle" font-weight="bold" stroke="#fff" stroke-width="4" paint-order="stroke">y</text>
+<text x="260" y="364" font-size="22" fill="#1f5fd0" text-anchor="middle" font-weight="bold" stroke="#fff" stroke-width="4" paint-order="stroke">z</text>
+<line x1="278" y1="67" x2="95" y2="67" stroke="#c2361d" stroke-width="1" />
+<line x1="278" y1="338" x2="95" y2="338" stroke="#c2361d" stroke-width="1" />
+<line x1="105" y1="74.2" x2="105" y2="330.8" stroke="#c2361d" stroke-width="2" /><polygon points="105.0,338.0 101.0,329.0 109.0,329.0" fill="#c2361d"/><polygon points="105.0,67.0 109.0,76.0 101.0,76.0" fill="#c2361d"/>
+<text x="93" y="202.5" font-size="16" fill="#c2361d" text-anchor="middle" transform="rotate(-90 93 202.5)">271 mm</text>
+<line x1="197.2" y1="471" x2="358.8" y2="471" stroke="#c2361d" stroke-width="2" /><polygon points="366.0,471.0 357.0,475.1 357.0,466.9" fill="#c2361d"/><polygon points="190.0,471.0 199.0,466.9 199.0,475.1" fill="#c2361d"/>
+<text x="278" y="493" font-size="16" fill="#c2361d" text-anchor="middle" >176 mm</text>
+<text x="440" y="75" font-size="17" fill="#222" text-anchor="start" >the tip: the point that is measured</text>
+<text x="440" y="99" font-size="15" fill="#222" text-anchor="start" font-family="monospace">wand_tip_offset = (0.0, 0.271, 0.0)</text>
+<text x="440" y="121" font-size="15" fill="#555" text-anchor="start" >from the marker's centre, along its y axis</text>
+<text x="440" y="308" font-size="17" fill="#222" text-anchor="start" >the marker: ArUco 4x4, id 20</text>
+<text x="440" y="332" font-size="15" fill="#222" text-anchor="start" font-family="monospace">wand_marker_size = 0.176</text>
+<text x="440" y="354" font-size="15" fill="#222" text-anchor="start" font-family="monospace">wand_marker_id = 20</text>
+<text x="440" y="376" font-size="15" fill="#555" text-anchor="start" >its black square, without the white border</text>
+<text x="440" y="398" font-size="15" fill="#555" text-anchor="start" >z points out of the marker, towards you</text>
+</svg>

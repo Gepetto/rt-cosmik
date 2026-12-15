@@ -1,4 +1,4 @@
-"""World frame from the wand: frame construction, fusion, and the tip from a rendered marker."""
+"""World frame from the wand: frame construction, and the tip from a rendered marker."""
 import os
 import sys
 
@@ -60,68 +60,6 @@ def test_robot_frame_x_runs_from_the_second_pair_towards_the_origin():
     assert np.allclose(R, np.eye(3))              # x away from the second pair, y to the first point
 
 
-def test_average_of_rotations_spread_evenly_is_the_middle_one():
-    mean = wf.average_rotations([rot_z(0.3), rot_z(0.4), rot_z(0.5)])
-    assert np.allclose(mean, rot_z(0.4), atol=1e-9)
-
-
-def test_average_of_one_rotation_is_itself():
-    assert np.allclose(wf.average_rotations([rot_y(1.1)]), rot_y(1.1))
-
-
-def two_cameras():
-    """Two cameras with known world poses, and camera 2 relative to camera 0."""
-    R0, T0 = rot_z(0.6), np.array([0.5, -1.0, 2.0])
-    R2, T2 = rot_y(1.3) @ rot_z(-0.2), np.array([-1.0, 0.4, 2.2])
-    # p_2 = R2^T (p_world - T2) with p_world = R0 p_0 + T0
-    relative = {0: (np.eye(3), np.zeros(3)), 2: (R2.T @ R0, R2.T @ (T0 - T2))}
-    return {0: (R0, T0), 2: (R2, T2)}, relative
-
-
-def test_exact_measurements_fuse_to_the_reference_pose():
-    measured, relative = two_cameras()
-    R, T, spread = wf.fuse_world_anchor(measured, relative)
-    assert np.allclose(R, measured[0][0], atol=1e-9)
-    assert np.allclose(T, measured[0][1], atol=1e-9)
-    assert max(angle for angle, _ in spread.values()) < 1e-6
-    assert max(distance for _, distance in spread.values()) < 1e-9
-
-
-def test_positions_are_weighted_by_inverse_variance():
-    # Camera 2 is 1 m away; with 10 mm wand error and a rotation error worth
-    # sqrt(3) * 10 mm at 1 m, its variance is 4 times the reference's: weights 0.8, 0.2.
-    measured = {0: (np.eye(3), np.zeros(3)), 2: (np.eye(3), np.array([-1.0, 0.5, 0.0]))}
-    relative = {0: (np.eye(3), np.zeros(3)), 2: (np.eye(3), np.array([1.0, 0.0, 0.0]))}
-    _, T, spread = wf.fuse_world_anchor(
-        measured, relative,
-        wand_rot_deg=np.degrees(0.01 * np.sqrt(3)), wand_pos_mm=10.0)
-    assert np.allclose(T, [0.0, 0.1, 0.0])
-    assert spread[0][1] == pytest.approx(0.1)
-    assert spread[2][1] == pytest.approx(0.4)
-
-
-def test_a_distant_camera_rotation_error_stays_out_of_the_position():
-    measured, relative = two_cameras()
-    R2, T2 = measured[2]
-    noisy = {0: measured[0], 2: (rot_y(np.radians(6)) @ R2, T2)}
-    _, T, spread = wf.fuse_world_anchor(noisy, relative)
-    # Camera 2's own estimate is off by 6 degrees over its ~2 m baseline.
-    assert spread[2][1] > 0.1
-    assert np.linalg.norm(T - measured[0][1]) < 0.01
-
-
-def test_cameras_without_a_relative_pose_are_left_out():
-    measured, relative = two_cameras()
-    _, _, spread = wf.fuse_world_anchor(measured, {0: relative[0]})
-    assert set(spread) == {0}
-
-
-def test_no_common_camera_is_an_error():
-    measured, _ = two_cameras()
-    with pytest.raises(ValueError):
-        wf.fuse_world_anchor(measured, {})
-
-
 # --- the wand tip, from rendered images of its marker ------------------------
 
 MARKER_SIZE = 0.2
@@ -132,6 +70,7 @@ TIP_OFFSET = (0.0, 0.3, 0.0)
 def wand(monkeypatch):
     monkeypatch.setattr(wf.settings, "wand_marker_size", MARKER_SIZE)
     monkeypatch.setattr(wf.settings, "wand_tip_offset", TIP_OFFSET)
+    monkeypatch.setattr(wf.settings, "wand_marker_id", None)
 
 
 def render_marker(centre, right, down):
@@ -153,28 +92,83 @@ def render_marker(centre, right, down):
     return cv2.cvtColor(image, cv2.COLOR_GRAY2BGR)
 
 
+def tips_in_one_camera(pattern, expected):
+    """The wand's tips in the images of a camera on its own."""
+    seen = {0: wf.wand_corners_in_images(str(pattern), expected)}
+    return wf.wand_positions(seen, {0: (K, NO_DISTORTION)}, {0: (np.eye(3), np.zeros(3))})[0]
+
+
 def test_wand_tip_is_one_offset_along_the_marker_up_edge(wand, tmp_path):
     # Upright and facing the camera, 1 m away: the tip is 0.3 m above the centre (camera y is down).
     cv2.imwrite(str(tmp_path / "img_0.png"), render_marker([0.1, 0.1, 1.0], [1, 0, 0], [0, 1, 0]))
     # Turned a quarter turn in the image: the marker's up edge points to the camera's right.
     cv2.imwrite(str(tmp_path / "img_1.png"), render_marker([-0.2, 0.0, 1.2], [0, 1, 0], [-1, 0, 0]))
 
-    tips = wf.wand_positions_in_camera(str(tmp_path / "*.png"), K, NO_DISTORTION, expected=2)
+    tips = tips_in_one_camera(tmp_path / "*.png", expected=2)
 
     assert np.allclose(tips[0], [0.1, -0.2, 1.0], atol=0.02)
     assert np.allclose(tips[1], [0.1, 0.0, 1.2], atol=0.02)
 
 
+# Camera 2: 0.8 m to the right of camera 0, turned 15 degrees towards it.
+CAMERA_2 = rot_y(np.radians(15)), np.array([-0.8, 0.0, 0.2])  # p_2 = R p_0 + T
+MARKER_IN_CAMERA_0 = rot_y(0.5) @ rot_z(0.3), np.array([0.2, 0.1, 2.5])
+
+
+def two_views(noise=0.0, seed=0):
+    """``(corners, intrinsics, relative poses, tip)``: the marker seen by cameras 0
+    and 2, its corners off by ``noise`` px, and the wand's tip in camera 0's frame."""
+    half = MARKER_SIZE / 2
+    R, t = MARKER_IN_CAMERA_0
+    marker = np.array([[-half, half, 0], [half, half, 0], [half, -half, 0], [-half, -half, 0]]) @ R.T + t
+    relative = {0: (np.eye(3), np.zeros(3)), 2: CAMERA_2}
+    # A lens as wide as a webcam's: its distortion counts.
+    lens = np.array([0.1, -0.2, 0.001, 0.001, 0.05])
+    random = np.random.default_rng(seed)
+    corners = {}
+    for camera_id, (R_i, T_i) in relative.items():
+        seen, _ = cv2.projectPoints(marker, cv2.Rodrigues(R_i)[0], T_i, K, lens)
+        corners[camera_id] = [seen.reshape(4, 2) + noise * random.standard_normal((4, 2))]
+    return corners, {0: (K, lens), 2: (K, lens)}, relative, R @ np.array(TIP_OFFSET) + t
+
+
+def test_the_tip_is_exact_from_exact_corners(wand):
+    corners, intrinsics, relative, tip = two_views()
+    (found,), errors = wf.wand_positions(corners, intrinsics, relative)
+    assert np.allclose(found, tip, atol=1e-5)
+    assert max(errors.values()) < 1e-3
+
+
+def test_two_cameras_place_the_tip_better_than_one(wand):
+    off = {(0,): [], (2,): [], (0, 2): []}
+    for seed in range(20):
+        corners, intrinsics, relative, tip = two_views(noise=0.3, seed=seed)
+        for cameras in off:
+            (found,), _ = wf.wand_positions({c: corners[c] for c in cameras}, intrinsics, relative)
+            off[cameras].append(np.linalg.norm(found - tip))
+    off = {cameras: np.median(values) for cameras, values in off.items()}
+    # Measured over 200 draws: 10 mm from either camera alone, 3 mm from both.
+    assert off[0, 2] < 0.5 * min(off[0,], off[2,])
+
+
+def test_a_camera_placed_wrongly_shows_in_the_errors(wand):
+    corners, intrinsics, relative, _ = two_views()
+    R, T = relative[2]
+    relative[2] = rot_y(np.radians(1.0)) @ R, T
+    _, errors = wf.wand_positions(corners, intrinsics, relative)
+    assert max(errors.values()) > 1.0
+
+
 def test_wrong_number_of_images_is_an_error(wand, tmp_path):
     cv2.imwrite(str(tmp_path / "img_0.png"), render_marker([0, 0, 1.0], [1, 0, 0], [0, 1, 0]))
     with pytest.raises(ValueError, match="exactly 3"):
-        wf.wand_positions_in_camera(str(tmp_path / "*.png"), K, NO_DISTORTION, expected=3)
+        tips_in_one_camera(tmp_path / "*.png", expected=3)
 
 
 def test_image_without_the_wand_is_an_error(wand, tmp_path):
     cv2.imwrite(str(tmp_path / "img_0.png"), np.full((480, 640, 3), 255, np.uint8))
     with pytest.raises(ValueError, match="wand not found"):
-        wf.wand_positions_in_camera(str(tmp_path / "*.png"), K, NO_DISTORTION, expected=1)
+        tips_in_one_camera(tmp_path / "*.png", expected=1)
 
 
 def with_stray_marker(image, marker_id=3, side=80):
@@ -203,9 +197,9 @@ def test_another_marker_in_view_is_never_taken_for_the_wand(wand, tmp_path, monk
     image = with_stray_marker(render_marker([0.1, 0.1, 1.0], [1, 0, 0], [0, 1, 0]))
     cv2.imwrite(str(tmp_path / "img_0.png"), image)
     with pytest.raises(ValueError, match=r"markers 3, 7 in .*img_0.png: set wand_marker_id"):
-        wf.wand_positions_in_camera(str(tmp_path / "*.png"), K, NO_DISTORTION, expected=1)
+        tips_in_one_camera(tmp_path / "*.png", expected=1)
     monkeypatch.setattr(wf.settings, "wand_marker_id", 7)
-    tip, = wf.wand_positions_in_camera(str(tmp_path / "*.png"), K, NO_DISTORTION, expected=1)
+    tip, = tips_in_one_camera(tmp_path / "*.png", expected=1)
     assert np.allclose(tip, [0.1, -0.2, 1.0], atol=0.02)
 
 

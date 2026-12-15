@@ -85,7 +85,7 @@ class Settings(DefaultSettings):
     # wand_tip_offset = (0.0, 0.271, 0.0)  # m, the wand's tip in the marker's frame
     # Any other 4x4 marker in view is ignored. None: the wand is the only one
     # in view; with several, set the wand's id (set_world_frame.py names them).
-    # wand_marker_id = None            # or the id, 0 to 49
+    wand_marker_id = 20               # or the id, 0 to 49
 
     ### PERSON DETECTION #######################################################
     # The detector: fetch_models.sh downloads them all and builds the engines

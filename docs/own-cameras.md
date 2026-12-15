@@ -16,7 +16,7 @@ and two operators tracked live next to a robot.
   resolutions and rates work after setting `width`, `height` and `fs` in
   `settings.py`, and regenerating the solver (its time step depends on `fs`).
 - **For calibration**, a printed checkerboard, and a wand (an ArUco marker on a
-  stick) to set the world frame.
+  stick) to set the world frame: [both to print](calibration.md#the-checkerboard).
 
 ## 0. Install
 
@@ -44,11 +44,9 @@ Then place the cameras for what you measure (from the paper's evaluation; see
 
 ## 2. Calibrate them
 
-Calibration is part of the toolbox. Set the checkerboard (`checkerboard_rows`,
-`checkerboard_columns`, `checkerboard_square_size`) and the wand
-(`wand_marker_size`, `wand_tip_offset`, and `wand_marker_id` when other ArUco
-markers are in view) in `settings.py`
-(see [Configuration](configuration.md#calibration)). Then, in the container:
+A checkerboard places the cameras, and a wand sets the world frame.
+[Calibration](calibration.md) has both to print, with their dimensions, and
+shows on video how to use them. In short, in the container, with a display:
 
 ```bash
 # checkerboard: each camera, then the camera pairs
@@ -57,38 +55,7 @@ python3 scripts/python/calibration/calibrate_cameras.py --cameras 0 2 4 6
 python3 scripts/python/calibration/set_world_frame.py --cameras 0 2 4 6
 ```
 
-Both show every camera in a window: capturing needs a display. Move the
-checkerboard slowly through the working area and hold it still for a moment in
-each place: each time it is still somewhere new, one image per camera is saved
-by itself, and the views flash green. Bars on each view show how well the board
-has covered it: across (X), up and down (Y), close (Size) and tilted (Skew).
-Bring the board close to each camera and tilt it to fill them. Keep it visible
-to both cameras of each adjacent pair: cameras are paired in the order given,
-and a pair is calibrated from at least 6 views seen by both, 15 to be enough.
-The window and the terminal say when there are enough views; `q` finishes. A
-capture replaces the previous capture's images of its cameras. A single camera
-gets its intrinsics only.
-
-Then, in `set_world_frame.py`, point the wand at each position of the world
-frame in turn, and hold it still there for 2 seconds: a bar fills meanwhile,
-moving restarts it, and the position is saved with a green flash and a beep
-from the terminal. Then move to the next one, which the window names. The
-capture ends with the last position (`q` stops it before). The positions, in
-order:
-
-- on the floor: the origin, a point along x, and a point of the floor on the
-  y side;
-- with `--robot`: two points on opposite sides of the base, whose middle is the
-  origin (y points towards the first), then two points whose middle is behind
-  the base on its x axis.
-
 The calibration is written to `config/cam_params/`, where RT-COSMIK reads it.
-Only the first camera gets a world pose; the others are placed from it through
-the camera pairs. `set_world_frame.py` prints where that camera is in the world
-and saves `world_frame_check.png`, the world axes drawn in each view: check
-both against the room. The images are kept in `output/calibration/`; add
-`--from-images` to calibrate from them again, and `--no-show` to leave out the
-other windows.
 
 `calibrate_cameras.py` records the USB port behind each camera in
 `cameras.yaml`, and both scripts find the cameras by it, as live runs do: after

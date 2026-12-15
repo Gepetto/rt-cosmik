@@ -184,7 +184,8 @@ place them for what you measure (from the paper's evaluation; see
   sides of the workspace. Two facing cameras come close to four, whereas two
   cameras side by side double the position error.
 
-**2. Calibrate them.** Set the checkerboard and wand dimensions in
+**2. Calibrate them.** [Calibration](docs/calibration.md) has the checkerboard
+and the wand to print, and shows how to use them. Set their dimensions in
 `settings.py`. Then, in the container:
 
 ```bash

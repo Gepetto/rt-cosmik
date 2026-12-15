@@ -4,15 +4,15 @@ import glob
 import cv2 as cv
 import numpy as np
 
-from rtcosmik.camera.cam_utils import orthonormalize_rotation
 from rtcosmik.config_loader import settings
 
 
 def wand_detector():
-    """Detector of the wand's marker (ArUco 4x4)."""
+    """Detector of the wand's marker (ArUco 4x4), its corners located to a fraction of a pixel."""
+    parameters = cv.aruco.DetectorParameters()
+    parameters.cornerRefinementMethod = cv.aruco.CORNER_REFINE_SUBPIX
     return cv.aruco.ArucoDetector(
-        cv.aruco.getPredefinedDictionary(cv.aruco.DICT_4X4_50),
-        cv.aruco.DetectorParameters())
+        cv.aruco.getPredefinedDictionary(cv.aruco.DICT_4X4_50), parameters)
 
 
 def wand_corners(corners, ids):
@@ -37,13 +37,17 @@ def several_markers(ids):
     return ", ".join(str(i) for i in sorted(np.ravel(ids).tolist()))
 
 
+def marker_points():
+    """The four corners of the wand's marker in its own frame (m), in ArUco's order."""
+    half = settings.wand_marker_size / 2
+    return np.array([[-half, half, 0], [half, half, 0],
+                     [half, -half, 0], [-half, -half, 0]], dtype=np.float32)
+
+
 def wand_pose_in_camera(marker_corners, camera_matrix, dist_coeffs):
     """``(tip, rvec, tvec)`` of the wand in camera coordinates from its marker's four corners, or None."""
-    half = settings.wand_marker_size / 2
-    marker_points = np.array([[-half, half, 0], [half, half, 0],
-                              [half, -half, 0], [-half, -half, 0]], dtype=np.float32)
     ok, rvec, tvec = cv.solvePnP(
-        marker_points, np.asarray(marker_corners, dtype=np.float32).reshape(-1, 2),
+        marker_points(), np.asarray(marker_corners, dtype=np.float32).reshape(-1, 2),
         camera_matrix, dist_coeffs, False, cv.SOLVEPNP_IPPE_SQUARE)
     if not ok:
         return None
@@ -110,26 +114,101 @@ class WandHold:
         return 0.0 if self.since is None else min(1.0, (now - self.since) / HOLD)
 
 
-def wand_positions_in_camera(images_pattern, camera_matrix, dist_coeffs, expected):
-    """The wand tip in camera coordinates, one (3,) position per image, in sorted order."""
+def wand_corners_in_images(images_pattern, expected):
+    """The corners of the wand's marker, one (4, 2) array (px) per image, in sorted order."""
     names = sorted(glob.glob(images_pattern))
     if len(names) != expected:
         raise ValueError(
             f"need exactly {expected} images to define this frame, found {len(names)}")
     detector = wand_detector()
-    positions = []
+    found = []
     for name in names:
         gray = cv.cvtColor(cv.imread(name, 1), cv.COLOR_BGR2GRAY)
         corners, ids, _ = detector.detectMarkers(gray)
         several = several_markers(ids)
         if several:
             raise ValueError(f"markers {several} in {name}: set wand_marker_id to the wand's")
-        found = wand_corners(corners, ids)
-        pose = None if found is None else wand_pose_in_camera(found, camera_matrix, dist_coeffs)
-        if pose is None:
+        wand = wand_corners(corners, ids)
+        if wand is None:
             raise ValueError(f"wand not found in {name}")
-        positions.append(pose[0])
-    return positions
+        found.append(np.asarray(wand, dtype=float).reshape(4, 2))
+    return found
+
+
+def _fit_marker(views, R, t, iterations=30):
+    """``(errors, R, t)``: the marker's pose that best explains every view of it at
+    once, by Levenberg-Marquardt from the pose ``R``, ``t``.
+
+    ``views`` are ``(corners, (camera_matrix, dist_coeffs), (R_i, T_i))``, with
+    ``p_i = R_i p + T_i`` in the frame the pose is in. ``errors`` (px), of shape
+    (views, 4, 2), run from the corners seen to those of the marker at that pose.
+    """
+    def errors_at(R, t):
+        arms = marker_points() @ R.T
+        errors, jacobian = [], []
+        for corners, (camera_matrix, dist_coeffs), (R_i, T_i) in views:
+            projected, by = cv.projectPoints(
+                arms + t, cv.Rodrigues(R_i)[0], T_i, camera_matrix, dist_coeffs)
+            errors.append(corners - projected.reshape(4, 2))
+            by_point = by[:, 3:6] @ R_i
+            # A small rotation w of the marker moves a corner by w x arm.
+            jacobian.append(np.hstack([np.cross(np.repeat(arms, 2, axis=0), by_point), by_point]))
+        return np.array(errors), np.vstack(jacobian)
+
+    errors, jacobian = errors_at(R, t)
+    damping = 1e-3
+    for _ in range(iterations):
+        normal = jacobian.T @ jacobian
+        # Damped: from one camera facing the marker, its tilt is hardly seen.
+        step = np.linalg.solve(normal + damping * np.diag(np.diag(normal)),
+                               jacobian.T @ errors.ravel())
+        moved = cv.Rodrigues(step[:3])[0] @ R, t + step[3:]
+        new_errors, new_jacobian = errors_at(*moved)
+        if np.sum(new_errors ** 2) < np.sum(errors ** 2):
+            (R, t), errors, jacobian = moved, new_errors, new_jacobian
+            damping /= 10
+        else:
+            damping *= 10
+    return errors, R, t
+
+
+def wand_positions(corners, intrinsics, relative_poses):
+    """The wand's tip at each pointed position, from all the cameras together.
+
+    From one camera the marker's distance and tilt, so the tip, are uncertain
+    by centimetres, mostly along the line of sight. Here each position is the
+    one marker pose that best explains its corners in every camera: what is
+    uncertain from one is seen from the side by another.
+
+    Args:
+        corners (dict): ``{camera_id: [corners]}``, the marker's corners at each
+            position (:func:`wand_corners_in_images`).
+        intrinsics (dict): ``{camera_id: (camera_matrix, dist_coeffs)}``.
+        relative_poses (dict): ``{camera_id: (R, T)}`` with ``p_cam = R @ p_ref + T``.
+
+    Returns:
+        tuple: the (3,) positions in the reference camera's frame, and
+        ``{camera_id: error}``, the rms distance (px) from the corners each
+        camera saw to the fitted marker's.
+    """
+    relative = {c: (np.asarray(R, dtype=float).reshape(3, 3), np.asarray(T, dtype=float).reshape(3))
+                for c, (R, T) in relative_poses.items()}
+    positions, errors = [], []
+    for at_position in zip(*corners.values()):
+        views = [(seen, intrinsics[c], relative[c]) for c, seen in zip(corners, at_position)]
+        fits = []
+        for seen, (camera_matrix, dist_coeffs), (R_i, T_i) in views:
+            # A square seen from afar has two likely poses, its tilt mirrored: try both.
+            _, rvecs, tvecs, _ = cv.solvePnPGeneric(
+                marker_points(), seen, camera_matrix, dist_coeffs, flags=cv.SOLVEPNP_IPPE_SQUARE)
+            fits += [_fit_marker(views, R_i.T @ cv.Rodrigues(rvec)[0],
+                                 R_i.T @ (tvec.reshape(3) - T_i))
+                     for rvec, tvec in zip(rvecs, tvecs)]
+        error, R, t = min(fits, key=lambda fit: np.sum(fit[0] ** 2))
+        positions.append(R @ np.asarray(settings.wand_tip_offset, dtype=float) + t)
+        errors.append(error)
+    rms = np.sqrt(np.mean(np.sum(np.square(errors), axis=-1), axis=(0, 2)))
+    return positions, dict(zip(corners, rms.tolist()))
 
 
 def frame_from_directions(origin, x_direction, in_plane_direction):
@@ -167,59 +246,3 @@ def invert_pose(R, T):
     R = np.asarray(R, dtype=float).reshape(3, 3)
     T = np.asarray(T, dtype=float).reshape(3)
     return R.T, -R.T @ T
-
-
-def average_rotations(rotations):
-    """Mean of rotation matrices: the rotation nearest to their sum."""
-    return orthonormalize_rotation(
-        np.sum([np.asarray(R, dtype=float).reshape(3, 3) for R in rotations], axis=0))
-
-
-def fuse_world_anchor(world_poses, relative_poses, wand_rot_deg=4.0, wand_pos_mm=10.0):
-    """Fuse every camera's wand measurement into the reference camera's world pose.
-
-    Rotations are averaged evenly. Positions are weighted by inverse variance,
-    a camera's rotation error growing with its distance to the reference:
-    ``var = wand_pos**2 + (distance * wand_rot)**2``.
-
-    Args:
-        world_poses (dict): ``{camera_id: (R, T)}`` measured, camera in world.
-        relative_poses (dict): ``{camera_id: (R, T)}`` with ``p_cam = R @ p_ref + T``.
-        wand_rot_deg, wand_pos_mm (float): expected error of one wand measurement.
-
-    Returns:
-        tuple: ``(R, T, spread)``: the reference camera's pose in the world, and
-        ``{camera_id: (angle_deg, distance_m)}`` from each camera's own estimate
-        of it to the fused one.
-    """
-    estimates = {}
-    baselines = {}
-    for camera_id, (Rw, Tw) in world_poses.items():
-        if camera_id not in relative_poses:
-            continue
-        Rw = np.asarray(Rw, dtype=float).reshape(3, 3)
-        Tw = np.asarray(Tw, dtype=float).reshape(3)
-        R_rel, T_rel = relative_poses[camera_id]
-        R_rel = np.asarray(R_rel, dtype=float).reshape(3, 3)
-        T_rel = np.asarray(T_rel, dtype=float).reshape(3)
-        # p_world = Rw (R_rel p_ref + T_rel) + Tw
-        estimates[camera_id] = (Rw @ R_rel, Rw @ T_rel + Tw)
-        baselines[camera_id] = float(np.linalg.norm(T_rel))
-    if not estimates:
-        raise ValueError("no camera has both a world pose and a relative pose")
-
-    R_mean = average_rotations([R for R, _ in estimates.values()])
-
-    sigma_pos = wand_pos_mm / 1000.0
-    sigma_rot = np.radians(wand_rot_deg)
-    weights = np.array([1.0 / (sigma_pos ** 2 + (baselines[c] * sigma_rot) ** 2)
-                        for c in estimates])
-    weights /= weights.sum()
-    T_mean = np.sum([w * T for w, (_, T) in zip(weights, estimates.values())], axis=0)
-
-    spread = {}
-    for camera_id, (R, T) in estimates.items():
-        cos = (np.trace(R @ R_mean.T) - 1.0) / 2.0
-        spread[camera_id] = (float(np.degrees(np.arccos(np.clip(cos, -1.0, 1.0)))),
-                             float(np.linalg.norm(T - T_mean)))
-    return R_mean, T_mean, spread

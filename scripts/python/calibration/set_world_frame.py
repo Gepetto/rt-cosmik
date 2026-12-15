@@ -7,8 +7,9 @@
 Hold the wand still at each position in turn: it is saved after a couple of
 seconds, and the capture ends with the last position.
 
-Only the first camera gets a world pose; the others are placed from it through
-the stereo pairs of calibrate_cameras.py.
+Each position is measured by all the cameras together, through the stereo pairs
+of calibrate_cameras.py. Only the first camera gets a world pose; the others are
+placed from it through the same pairs.
 
     python3 scripts/python/calibration/set_world_frame.py --cameras 0 2 4 6
     python3 scripts/python/calibration/set_world_frame.py --cameras 0 2 --robot --from-images --no-show
@@ -33,14 +34,13 @@ from rtcosmik.camera.cam_utils import (
 from rtcosmik.calibration.files import (
     foreign_world_poses, foreign_world_poses_message, save_world_pose)
 from rtcosmik.calibration.world_frame import (
-    HOLD, WandHold, fuse_world_anchor, ground_frame, invert_pose, robot_frame, several_markers,
-    wand_corners, wand_detector, wand_pose_in_camera, wand_positions_in_camera)
+    HOLD, WandHold, ground_frame, invert_pose, robot_frame, several_markers, wand_corners,
+    wand_corners_in_images, wand_detector, wand_pose_in_camera, wand_positions)
 
-# With fewer cameras a disagreement cannot be blamed on one of them: the
-# reference camera's own measurement is kept.
-MIN_CAMERAS_TO_FUSE = 3
 CHECK_AXIS_LENGTH = 0.1  # m, axes drawn on the check image
-DISAGREEMENT_WARN_DEG = 5.0
+# px rms between the corners a camera saw and the marker all of them agree on:
+# a few tenths on a sound rig, over 1 with a camera turned by a degree.
+DISAGREEMENT_WARN_PX = 1.0
 
 # frame -> (construction, what to point at in turn, description)
 FRAMES = {
@@ -119,8 +119,8 @@ def capture(root, camera_ids, images_root, positions, intrinsics):
     The wand is pointed at each of ``positions`` in turn and held still for
     HOLD seconds (world_frame.WandHold): a countdown fills meanwhile, any
     movement restarts it. The capture ends with the last position; ESC or q
-    stops it before. The previous capture's images of these cameras are
-    deleted first.
+    stops it before, u takes back the last position saved. The previous
+    capture's images of these cameras are deleted first.
 
     Each camera is the device behind its id (select_live_cameras): by its USB
     port when the calibration in ``root`` records one, so a recabled or
@@ -147,7 +147,7 @@ def capture(root, camera_ids, images_root, positions, intrinsics):
     detector = wand_detector()
     hold = WandHold()
     print(f"Point the wand at each of the {len(positions)} positions in turn and hold it "
-          f"still for {HOLD:g} s:\neach is saved by itself. ESC or q stops.")
+          f"still for {HOLD:g} s:\neach is saved by itself. u undoes the last one, ESC or q stops.")
     print(f"  position 1 of {len(positions)}: {positions[0]}")
     saved, flash_until, told = 0, 0.0, set()
     try:
@@ -183,6 +183,11 @@ def capture(root, camera_ids, images_root, positions, intrinsics):
             key = cv2.waitKey(1) & 0xFF
             if key in (27, ord("q")):
                 break
+            if key == ord("u") and saved:
+                saved -= 1
+                for folder in folders:
+                    os.remove(os.path.join(folder, f"img_{saved}.png"))
+                print(f"  position {saved + 1} undone; again, {saved + 1}: {positions[saved]}")
     finally:
         for cap in captures:
             cap.release()
@@ -276,7 +281,7 @@ def main():
     reference = cameras[0]
 
     print(f"\nWand measurements ({frame_name} as world frame)")
-    measured = {}
+    seen = {}
     for camera_id in cameras:
         pattern = images_glob(args.images, camera_id)
         count = len(glob.glob(pattern))
@@ -287,40 +292,26 @@ def main():
                   f"(need {required_images}), skipped{hint}")
             continue
         try:
-            points = wand_positions_in_camera(pattern, *intrinsics[camera_id],
-                                              expected=required_images)
+            seen[camera_id] = wand_corners_in_images(pattern, required_images)
         except ValueError as error:
             print(f"  camera_{camera_id}: {error}, skipped")
-            continue
-        # The frame is built in camera coordinates; the camera in the world is its inverse.
-        cam_T_world, cam_R_world = build_frame(points)
-        measured[camera_id] = invert_pose(cam_R_world, cam_T_world)
-        print(f"  camera_{camera_id}: position {np.round(measured[camera_id][1], 3)} m")
 
-    if reference not in measured:
+    if reference not in seen:
         raise SystemExit(
             f"the reference camera {reference} has no usable wand measurement")
 
     relative = chain_relative_poses(root, cameras)
-    fused_R, fused_T, spread = fuse_world_anchor(measured, relative)
+    points, errors = wand_positions(seen, intrinsics, relative)
+    for camera_id, error in errors.items():
+        print(f"  camera_{camera_id}: the marker's corners within {error:.2f} px")
+    if max(errors.values()) > DISAGREEMENT_WARN_PX:
+        print("  warning: the cameras disagree on where the wand is. Either a camera moved since "
+              "it was calibrated, or wand_marker_size is not the marker's.")
 
-    if len(measured) >= MIN_CAMERAS_TO_FUSE:
-        world_R_cam, world_T_cam = fused_R, fused_T
-        print(f"\nFused {len(measured)} measurements into camera_{reference}'s world pose.")
-    else:
-        world_R_cam, world_T_cam = measured[reference]
-        if len(measured) > 1:
-            print(f"\nUsing camera_{reference}'s own measurement: fusing needs at "
-                  f"least {MIN_CAMERAS_TO_FUSE} cameras.")
-
-    if len(measured) > 1:
-        print("  how far each camera's estimate is from the fused one:")
-        for camera_id, (angle, distance) in sorted(spread.items()):
-            print(f"    camera_{camera_id}: {angle:5.2f} deg, {distance * 1000:6.1f} mm")
-        worst = max(angle for angle, _ in spread.values())
-        if worst > DISAGREEMENT_WARN_DEG:
-            print(f"  warning: {worst:.1f} deg disagreement. At least one camera saw the "
-                  f"wand badly; check the pointed positions.")
+    # The frame is built in the reference camera's coordinates; the camera in
+    # the world is its inverse.
+    cam_T_world, cam_R_world = build_frame(points)
+    world_R_cam, world_T_cam = invert_pose(cam_R_world, cam_T_world)
 
     path = save_world_pose(world_R_cam, world_T_cam, reference, root)
     print(f"\nWorld pose -> {os.path.relpath(path, root)}")

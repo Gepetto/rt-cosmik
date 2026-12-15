@@ -79,6 +79,7 @@ def rig(tmp_path_factory):
         patch.setattr(settings, "checkerboard_square_size", SQUARE)
         patch.setattr(settings, "wand_marker_size", MARKER_SIZE)
         patch.setattr(settings, "wand_tip_offset", TIP_OFFSET)
+        patch.setattr(settings, "wand_marker_id", None)
         patch.setattr(files, "camera_hardware_info", lambda index: {"bus_info": f"port-{index}"})
         yield write_shots(tmp_path_factory.mktemp("images"))
 
@@ -289,10 +290,36 @@ def test_robot_frame_anchors_the_reference_camera_only(rig, calibrated, tmp_path
     assert os.listdir(os.path.join(calibrated, "extrinsics", "cam_to_world")) == ["camera_0"]
     assert_camera_0_placed(calibrated)
     assert os.path.isfile(os.path.join(calibrated, "world_frame_check.png"))
-    assert "Using camera_0's own measurement" in capsys.readouterr().out
+    told = capsys.readouterr().out
+    assert "camera_0: the marker's corners within" in told
+    assert "warning" not in told
     # The toolbox still places camera 2 through the stereo pair.
     _, _, _, _, translations = cam_utils.load_camera_parameters(calibrated, camera_ids=[0, 2])
     assert np.linalg.norm(translations[1]) == pytest.approx(BASELINE, abs=1e-9)
+
+
+def test_both_cameras_place_the_world_frame(rig, calibrated, tmp_path):
+    # From camera 0 alone the same images put it 42 mm off (assert_camera_0_placed).
+    images = write_wand_shots(tmp_path / "images", ROBOT_POSITIONS)
+
+    run_script("set_world_frame", "--cameras", "0", "2", "--robot",
+               "--cam-params", calibrated, "--images", images)
+
+    _, T = cam_utils.load_world_transformation(calibrated, ref_camera=0, required=True)
+    assert np.linalg.norm(T - CAMERA_0_IN_WORLD[1]) < 0.015
+
+
+def test_a_camera_that_moved_since_its_calibration_is_warned_about(rig, calibrated, tmp_path,
+                                                                   capsys):
+    axes, centre = PLACEMENTS[2]
+    files.save_stereo_pose(K, np.zeros((1, 5)), K, np.zeros((1, 5)), rot_y(np.radians(2)) @ axes.T,
+                           (-axes.T @ centre).reshape(3, 1), 0.0, 0, 2, calibrated)
+    images = write_wand_shots(tmp_path / "images", ROBOT_POSITIONS)
+
+    run_script("set_world_frame", "--cameras", "0", "2", "--robot",
+               "--cam-params", calibrated, "--images", images)
+
+    assert "warning: the cameras disagree" in capsys.readouterr().out
 
 
 def test_ground_frame_from_three_positions(rig, calibrated, tmp_path):
@@ -332,13 +359,13 @@ def test_one_camera_gets_a_world_pose(rig, calibrated, tmp_path):
 
 class FakeRig:
     """Cameras showing their images in turn, one per read, ``frame_time`` apart on
-    the rig's clock; q once all are read.
+    the rig's clock; q once all are read, and ``keys`` ({reads: key}) before.
 
     As in OpenCV, the keys reach the script only through a window it opened.
     """
 
-    def __init__(self, shots, frame_time=1 / 40):
-        self.shots, self.frame_time = shots, frame_time
+    def __init__(self, shots, frame_time=1 / 40, keys=None):
+        self.shots, self.frame_time, self.keys = shots, frame_time, keys or {}
         self.reads = {}
         self.window = False
         self.unheard = 0
@@ -375,7 +402,7 @@ class FakeRig:
                 raise RuntimeError("no window: the operator's keys never reach the script")
             return -1
         ended = all(self.reads[index] >= len(self.shots[index]) for index in self.reads)
-        return ord("q") if ended else -1
+        return ord("q") if ended else ord(self.keys.get(min(self.reads.values()), "\xff"))
 
     def patch(self, monkeypatch):
         """Put the rig in place of OpenCV's cameras, window and keys, and of the clock."""
@@ -459,6 +486,25 @@ def test_the_wand_is_saved_at_each_position_once_held_still(pointed):
         assert names == [f"img_{index}.png" for index in range(len(ROBOT_POSITIONS))]
         for name, image in zip(names, still[camera_id]):
             assert np.array_equal(cv2.imread(os.path.join(folder, name)), image)
+
+
+def test_a_position_saved_by_mistake_is_undone(rig, tmp_path, monkeypatch):
+    # In the lab, the wand paused on its way was saved as a position: every
+    # position after it was then off by one, and the capture had to start again.
+    first, *others = ROBOT_POSITIONS
+    shots, still = moving_wand([first, (0.3, 0.3, 0.3), *others])
+    root = exact_calibration(str(tmp_path / "cam_params"))
+    monkeypatch.setattr(cam_utils, "list_cameras", lambda: {0: "fake", 2: "fake"})
+    paused_until = 2 * WAND_HOLD_FRAMES + WAND_MOVE_FRAMES
+    FakeRig(shots, frame_time=WAND_FRAME_TIME, keys={paused_until: "u"}).patch(monkeypatch)
+    run_script("set_world_frame", "--cameras", "0", "2", "--robot", "--cam-params", root,
+               "--images", str(tmp_path / "images"), live=True)
+
+    folder = tmp_path / "images" / "images_world_cam_0" / "color"
+    assert sorted(os.listdir(folder)) == [f"img_{index}.png" for index in range(4)]
+    for index, image in enumerate([still[0][0], *still[0][2:]]):
+        assert np.array_equal(cv2.imread(str(folder / f"img_{index}.png")), image)
+    assert_camera_0_placed(root)
 
 
 def test_a_tag_in_view_is_never_taken_for_the_wand(rig, tmp_path, monkeypatch):

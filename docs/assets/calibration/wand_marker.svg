@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="210mm" height="297mm" viewBox="0 0 210 297" font-family="Helvetica, Arial, sans-serif">
+<rect width="210" height="297" fill="#fff"/>
+<rect x="17" y="45" width="176" height="176" fill="#000" />
+<rect x="46.3333" y="74.3333" width="29.3333" height="29.3333" fill="#fff" />
+<rect x="75.6667" y="103.667" width="58.6667" height="29.3333" fill="#fff" />
+<rect x="46.3333" y="133" width="29.3333" height="30.2133" fill="#fff" />
+<rect x="46.3333" y="162.333" width="29.3333" height="29.3333" fill="#fff" />
+<rect x="105" y="162.333" width="58.6667" height="29.3333" fill="#fff" />
+<text x="105" y="252" font-size="5" fill="#666" text-anchor="middle" >RT-COSMIK wand marker: ArUco 4x4, id 20, side 176 mm.</text>
+<text x="105" y="260" font-size="5" fill="#666" text-anchor="middle" >Print on A4 at 100 %, then measure its side.</text>
+<text x="105" y="30" font-size="5" fill="#666" text-anchor="middle" >up: towards the wand's tip</text>
+<line x1="105" y1="24" x2="105" y2="13.2" stroke="#666" stroke-width="1" /><polygon points="105.0,10.0 106.8,14.0 103.2,14.0" fill="#666"/>
+</svg>

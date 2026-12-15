@@ -63,7 +63,7 @@ such as `cam_calib_path = "/data/rig/calibration"`.
 ## Calibration
 
 Dimensions of the hardware used by the
-[calibration scripts](own-cameras.md#2-calibrate-them).
+[calibration scripts](calibration.md), which has both to print.
 
 | Setting | Default | Meaning |
 |---|---|---|

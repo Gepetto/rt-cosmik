@@ -6,6 +6,7 @@
 
 - [Quick start](getting-started.md)
 - [Your own cameras](own-cameras.md)
+- [Calibration](calibration.md)
 - [Installation](installation.md)
 
 # Guide
