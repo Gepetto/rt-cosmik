@@ -68,6 +68,11 @@ the end until Enter; from a script, it closes with the run. It is served on
 this computer only, on port 8080 or the next free one: from another computer,
 forward it over SSH (`ssh -L 8080:127.0.0.1:8080 <this computer>`).
 
+<video controls preload="metadata" width="100%" src="assets/viewer/offline.mp4"></video>
+
+([Download the video](assets/viewer/offline.mp4) if it does not play here. A recorded
+run that has ended, played back from its start with Play.)
+
 When the trial comes from a dataset (`--dataset/--participant/--task`), the
 estimated body is drawn in the room it was recorded in, as COMFI's own example
 viewer draws it: the floor, the force plates, and for
@@ -123,6 +128,15 @@ python3 scripts/python/eval/compare_to_mocap.py \
     mhe=output/1012/Lifting/4cam_mhe_acados \
     --plots output/1012/eval_ik --viewer
 ```
+
+`--viewer` replays the runs and the motion capture together, each as a posed
+body with its markers, beside their REBA scores. Here the
+[sample trial](getting-started.md), the motion capture in black and RT-COSMIK in
+blue:
+
+<video controls preload="metadata" width="100%" src="assets/viewer/comparison.mp4"></video>
+
+([Download the video](assets/viewer/comparison.mp4) if it does not play here.)
 
 Before anything is compared, the runs are **time-aligned** to the mocap. The
 cameras are synchronised with each other but not with the mocap, so a single

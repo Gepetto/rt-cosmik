@@ -322,8 +322,8 @@ read here:
 
 If you use RT-COSMIK in your work, please cite:
 
-> Maxime Sabbah\*, Kahina Chalabi\*, Mohamed Adjel, Mathilde Lalanne, Leslie Lu
-> Zhuye, Harold Soh, Guilhem Saurel, Bruno Watier and Vincent Bonnet,
+> Maxime Sabbah\*, Kahina Chalabi\*, Mohamed Adjel, Mathilde Lalanne, Leslie
+> Zhuye Lu, Harold Soh, Guilhem Saurel, Bruno Watier and Vincent Bonnet,
 > "RT-COSMIK: a Real-Time low-Cost and Open-Source toolbox for Markerless Inverse
 > Kinematics," *IEEE Transactions on Industrial Informatics*, under review.
 >
@@ -333,7 +333,7 @@ If you use RT-COSMIK in your work, please cite:
 @article{rtcosmik2026,
   title   = {{RT-COSMIK}: a Real-Time low-Cost and Open-Source toolbox for Markerless Inverse Kinematics},
   author  = {Sabbah, Maxime and Chalabi, Kahina and Adjel, Mohamed and Lalanne, Mathilde and
-             {Leslie Lu Zhuye} and Soh, Harold and Saurel, Guilhem and Watier, Bruno and
+             Lu, Leslie Zhuye and Soh, Harold and Saurel, Guilhem and Watier, Bruno and
              Bonnet, Vincent},
   journal = {IEEE Transactions on Industrial Informatics},
   year    = {2026},

@@ -1,4 +1,4 @@
-"""HumanSolver applies the shoulder branch re-seed only when asked (settings.shoulder_reseed).
+"""HumanSolver applies the shoulder branch re-seed unless settings.shoulder_reseed is off.
 
 The re-seed itself is tested in tests/unit/ik/test_shoulder_branch.py. Here a
 spy stands in for it, to check where the solver calls it: after every
@@ -65,8 +65,13 @@ def _solve(monkeypatch, frames, **values):
 
 
 @pytest.mark.parametrize("ik_type", ["mhe", "sbs"])
-def test_the_reseed_is_off_by_default(monkeypatch, frames, ik_type):
-    assert _solve(monkeypatch, frames, ik_type=ik_type) == []
+def test_the_reseed_can_be_turned_off(monkeypatch, frames, ik_type):
+    assert _solve(monkeypatch, frames, ik_type=ik_type, shoulder_reseed=False) == []
+
+
+def test_the_reseed_is_on_by_default():
+    from rtcosmik.config_loader import DefaultSettings
+    assert DefaultSettings().shoulder_reseed is True
 
 
 @pytest.mark.parametrize("backend, ik_code", [("acados", "c"), ("fatrop", "python")])

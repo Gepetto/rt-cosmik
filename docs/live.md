@@ -229,11 +229,25 @@ python3 scripts/python/eval/frame_drops.py output/<run>/markers.csv
 
 ## Related entry points
 
-`run_pose_estimation.py` (the pose estimator of `settings.py` only, each
-view's landmarks and box drawn over its image) and `run_triangulation.py`
-(through fusion: the points in 3D, coloured by side, with the cameras and the
-points projected into their images) accept the same trial arguments, which is
-handy for isolating a stage or checking a rig and its calibration.
-`run_cameras.py` shows the attached cameras' images alone, before any
-calibration. Each serves its viewer at the URL it prints; live, a camera
-that stops is left out once it is offline, as in a session.
+Three scripts stop at an earlier stage, to isolate it or to check a rig and its
+calibration. Each serves its viewer at the URL it prints; live, a camera that
+stops is left out once it is offline, as in a session. `run_cameras.py` shows
+the attached cameras' images alone, before any calibration (see
+[Your own cameras](own-cameras.md#1-place-the-cameras)). The other two accept
+the same trial arguments as `run_pipeline.py`.
+
+`run_pose_estimation.py` runs the pose estimator of `settings.py` only: each
+view's landmarks and box, drawn over its image.
+
+<video controls preload="metadata" width="100%" src="assets/viewer/pose_estimation.mp4"></video>
+
+([Download the video](assets/viewer/pose_estimation.mp4) if it does not play here.)
+
+`run_triangulation.py` goes through fusion: the points in 3D, the person's right
+side in green and left side in red, with the cameras and the points projected
+into their images. Points that miss the person in an image mean a calibration
+to redo.
+
+<video controls preload="metadata" width="100%" src="assets/viewer/triangulation.mp4"></video>
+
+([Download the video](assets/viewer/triangulation.mp4) if it does not play here.)

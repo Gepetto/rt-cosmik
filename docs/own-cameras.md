@@ -33,6 +33,10 @@ stops):
 python3 scripts/python/core/run_cameras.py
 ```
 
+<video controls preload="metadata" width="100%" src="assets/viewer/cameras.mp4"></video>
+
+([Download the video](assets/viewer/cameras.mp4) if it does not play here.)
+
 Then place the cameras for what you measure (from the paper's evaluation; see
 [Accuracy](accuracy.md#deployment-guidelines)):
 

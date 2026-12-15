@@ -237,7 +237,7 @@ class DefaultSettings:
     ### INVERSE KINEMATICS ###
     ik_type: str = "mhe"
     ik_code: str = "c"
-    shoulder_reseed: bool = False
+    shoulder_reseed: bool = True
     locked_joints: list = field(default_factory=list)
     restart_residual: Optional[float] = 0.020  # m
     restart_interval: float = 1.0  # s

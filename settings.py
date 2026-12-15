@@ -154,7 +154,7 @@ class Settings(DefaultSettings):
     # ik_code = "c"                     # "c" or "python"
     # Move a shoulder pinned on a joint limit to its other, equivalent angle
     # triple (docs/inverse-kinematics.md, "Shoulder branch").
-    # shoulder_reseed = False           # or True
+    # shoulder_reseed = True            # or False
     # After a gap, restart on the returning frame when the stepped pose misses
     # the tracked landmarks by more than restart_residual (RMS; None never
     # restarts), at most once per restart_interval

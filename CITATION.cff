@@ -1,0 +1,65 @@
+cff-version: 1.2.0
+message: "If you use RT-COSMIK, please cite the article below."
+title: "RT-COSMIK"
+abstract: >-
+  A Real-Time low-Cost and Open-Source toolbox for Markerless Inverse
+  Kinematics: synchronized cameras, a pose estimator per view, fusion into 43
+  landmarks and inverse kinematics on a 36-DoF human model, offline, live and
+  as a ROS 2 node.
+type: software
+version: 1.0.0
+date-released: "2026-12-15"
+license: BSD-2-Clause
+repository-code: "https://github.com/Gepetto/rt-cosmik"
+url: "https://gepetto.github.io/rt-cosmik/"
+keywords:
+  - markerless motion capture
+  - inverse kinematics
+  - human pose estimation
+  - ergonomics
+  - ROS 2
+authors:
+  - family-names: Sabbah
+    given-names: Maxime
+    affiliation: LAAS-CNRS
+  - family-names: Chalabi
+    given-names: Kahina
+  - family-names: Adjel
+    given-names: Mohamed
+  - family-names: Lalanne
+    given-names: Mathilde
+  - family-names: Lu
+    given-names: Leslie Zhuye
+  - family-names: Soh
+    given-names: Harold
+  - family-names: Saurel
+    given-names: Guilhem
+  - family-names: Watier
+    given-names: Bruno
+  - family-names: Bonnet
+    given-names: Vincent
+preferred-citation:
+  type: article
+  title: "RT-COSMIK: a Real-Time low-Cost and Open-Source toolbox for Markerless Inverse Kinematics"
+  journal: "IEEE Transactions on Industrial Informatics"
+  year: 2026
+  notes: "Under review"
+  authors:
+    - family-names: Sabbah
+      given-names: Maxime
+    - family-names: Chalabi
+      given-names: Kahina
+    - family-names: Adjel
+      given-names: Mohamed
+    - family-names: Lalanne
+      given-names: Mathilde
+    - family-names: Lu
+      given-names: Leslie Zhuye
+    - family-names: Soh
+      given-names: Harold
+    - family-names: Saurel
+      given-names: Guilhem
+    - family-names: Watier
+      given-names: Bruno
+    - family-names: Bonnet
+      given-names: Vincent

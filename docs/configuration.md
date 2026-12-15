@@ -152,7 +152,7 @@ stop lagging.
 | `N` | `10` | Horizon: number of frames the moving-horizon problem fits at once (2 with the `"budget"` preset). |
 | `cost_weights` | `[1, 1e-3, 1e-5]` | Weights of the landmark, state and acceleration costs. |
 | `ik_code` | `"c"` | fatrop only: `"c"` loads the generated, compiled solver; `"python"` runs the CasADi function directly. |
-| `shoulder_reseed` | `False` | Move a shoulder pinned on a joint limit to its equivalent angle triple. See [Inverse kinematics](inverse-kinematics.md#shoulder-branch). |
+| `shoulder_reseed` | `True` | Move a shoulder pinned on a joint limit to its equivalent angle triple. See [Inverse kinematics](inverse-kinematics.md#shoulder-branch). |
 | `locked_joints` | `[]` | Joints held at zero, for a marker set that cannot observe them. Names from `rtcosmik.config_loader.MODEL_JOINTS`. See [Inverse kinematics](inverse-kinematics.md#locking-joints). |
 | `restart_residual` | `0.020` | After a gap, restart the inverse kinematics when stepping on misses the tracked landmarks by more than this root-mean-square distance (m); `None` never restarts. See [Inverse kinematics](inverse-kinematics.md#recovery-after-a-gap). |
 | `restart_interval` | `1.0` | Minimum time (s) between two such restarts. |

@@ -56,7 +56,7 @@ The joints and their degrees of freedom:
 | Elbow, left and right | `Flexion_Extension`, `Pronation_Supination` |
 | Wrist, left and right | `Flexion_Extension`, `Radial_Ulnar_Deviation` |
 
-With `shoulder_reseed` on, a shoulder's three angles can jump to the other angle
+With `shoulder_reseed` on (the default), a shoulder's three angles can jump to the other angle
 triple that describes the same arm orientation; see
 [Inverse kinematics](inverse-kinematics.md#shoulder-branch).
 

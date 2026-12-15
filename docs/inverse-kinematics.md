@@ -36,7 +36,7 @@ $(z + 180°, 180° - x, y + 180°)$ are the same arm orientation. Passing throug
 there by a flexion or rotation limit: the arm then stops following its
 landmarks.
 
-With `shoulder_reseed = True` in `settings.py`, after every frame a shoulder
+With `shoulder_reseed` (on by default), after every frame a shoulder
 whose newest angle is within 3° of a limit is moved to its other triple, if that
 triple fits the limits with the same margin over the whole horizon. With
 `"mhe"` the whole window moves, and the abduction velocity and acceleration
@@ -46,8 +46,7 @@ is never moved.
 The re-seed does not move the arm, but its three angles in `joint_angles.csv`,
 and on ROS, jump to the other triple: for example from (179.5°, 150°, −45°) to
 (−0.5°, 30°, 135°). Compare shoulder angles across such a jump as rotations, not
-angle by angle. The re-seed is off by default until it is validated on the full
-model.
+angle by angle. `shoulder_reseed = False` in `settings.py` turns it off.
 
 ## Tracking fewer landmarks
 
