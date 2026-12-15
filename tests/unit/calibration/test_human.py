@@ -104,6 +104,14 @@ def test_a_person_who_stays_in_place_is_rejected():
         calibrate(observe(walk(np.zeros((240, 2)))))
 
 
+def test_a_loop_two_metres_across_is_accepted():
+    # Its positions vary by 0.49 m along either direction, 0.7 m from its middle.
+    angle = np.linspace(0, 2 * np.pi, 240, endpoint=False)
+    result = calibrate(observe(walk(0.7 * np.stack([np.cos(angle), np.sin(angle)], axis=1))))
+    assert errors(result.poses)[0].max() < 1e-4
+    assert result.travel_m == pytest.approx(0.7)
+
+
 def test_the_travel_required_can_be_lowered():
     result = calibrate(observe(walk(circuit() * 0.3)), min_travel=0.2)
     assert errors(result.poses)[0].max() < 1e-4

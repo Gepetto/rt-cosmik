@@ -1,0 +1,28 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="930" height="480" viewBox="0 0 930 480" font-family="Helvetica, Arial, sans-serif">
+<rect width="930" height="480" fill="#fff"/>
+<g transform="translate(170 420) rotate(8)"><path d="M0,0 L-150,-400 L150,-400 Z" fill="#f3c9c0" opacity="0.28"/><rect x="-17" y="-6" width="34" height="26" rx="4" fill="#444"/><polygon points="-9,-6 9,-6 13,-19 -13,-19" fill="#444"/></g><text x="170" y="464" font-size="15" fill="#222" text-anchor="middle" >first camera</text>
+<g transform="translate(330 420) rotate(-8)"><path d="M0,0 L-150,-400 L150,-400 Z" fill="#f3c9c0" opacity="0.28"/><rect x="-17" y="-6" width="34" height="26" rx="4" fill="#444"/><polygon points="-9,-6 9,-6 13,-19 -13,-19" fill="#444"/></g><text x="330" y="464" font-size="15" fill="#222" text-anchor="middle" >camera 2</text>
+<circle cx="250" cy="165" r="92" fill="none" stroke="#222" stroke-width="4" stroke-dasharray="14 9"/>
+<polygon points="262.0,73.0 242.0,82.0 242.0,64.0" fill="#222"/>
+<polygon points="238.0,257.0 258.0,248.0 258.0,266.0" fill="#222"/>
+<polygon points="342.0,177.0 333.0,157.0 351.0,157.0" fill="#222"/>
+<polygon points="158.0,153.0 167.0,173.0 149.0,173.0" fill="#222"/>
+<line x1="165.2" y1="165" x2="334.8" y2="165" stroke="#c2361d" stroke-width="2" /><polygon points="342.0,165.0 333.0,169.1 333.0,160.9" fill="#c2361d"/><polygon points="158.0,165.0 167.0,160.9 167.0,169.1" fill="#c2361d"/>
+<text x="250" y="155" font-size="16" fill="#c2361d" text-anchor="middle" >about 2 m</text>
+<circle cx="500" cy="89" r="15" fill="#c2361d"/>
+<text x="500" y="95" font-size="17" fill="#fff" text-anchor="middle" font-weight="bold">1</text>
+<text x="530" y="91" font-size="18" fill="#222" text-anchor="start" >One person, walking normally</text>
+<text x="530" y="113" font-size="15" fill="#555" text-anchor="start" >nobody else in view</text>
+<circle cx="500" cy="171" r="15" fill="#c2361d"/>
+<text x="500" y="177" font-size="17" fill="#fff" text-anchor="middle" font-weight="bold">2</text>
+<text x="530" y="173" font-size="18" fill="#222" text-anchor="start" >Whole body in every view</text>
+<text x="530" y="195" font-size="15" fill="#555" text-anchor="start" >feet included: they give the floor</text>
+<circle cx="500" cy="253" r="15" fill="#c2361d"/>
+<text x="500" y="259" font-size="17" fill="#fff" text-anchor="middle" font-weight="bold">3</text>
+<text x="530" y="255" font-size="18" fill="#222" text-anchor="start" >A loop about 2 m across</text>
+<text x="530" y="277" font-size="15" fill="#555" text-anchor="start" >towards the cameras and away from them</text>
+<circle cx="500" cy="335" r="15" fill="#c2361d"/>
+<text x="500" y="341" font-size="17" fill="#fff" text-anchor="middle" font-weight="bold">4</text>
+<text x="530" y="337" font-size="18" fill="#222" text-anchor="start" >A minute in all, half of it each way round</text>
+<text x="530" y="359" font-size="15" fill="#555" text-anchor="start" >so that the cameras see you from every side</text>
+</svg>

@@ -73,6 +73,11 @@ A window shows every camera. Move the board slowly, and hold it still for a
 moment in each place: each time it is still somewhere new, one image per camera
 is saved by itself, and the views flash green.
 
+<video controls preload="metadata" width="100%" src="assets/calibration/checkerboard.mp4"></video>
+
+([Download the video](assets/calibration/checkerboard.mp4) if it does not play
+here. It runs at 1.5 times the real speed.)
+
 Bars on each view show how well the board has covered it:
 
 | Bar | What fills it |
@@ -162,9 +167,59 @@ from them again, after correcting a dimension in `settings.py` for instance, and
 | The axes are in the right place but turned | The positions were pointed at in another order: follow the figure. |
 | The errors are around 1 px or more | Check `checkerboard_rows` and `checkerboard_columns`. Hold the board still, cover the edges of each view, and tilt it more. |
 | Distances are wrong by the same proportion everywhere | `checkerboard_square_size` is not what the ruler says. |
+| "cannot calibrate on this walk" | The person stayed in one place: walk a wider loop, as below. |
 
-Cameras that cannot see the checkerboard together, as when they face each other,
-can be placed from
-[a person walking](own-cameras.md#without-a-checkerboard-from-a-person-walking).
 The files are described in
 [Data format and camera conventions](data-format.md).
+
+## Without a checkerboard: from a person walking
+
+When the checkerboard cannot be shown to two cameras at once, for instance
+cameras that face each other across the workspace, the cameras can be placed
+from one person walking in front of them for a minute. It is less accurate than
+the board and the wand: use it for joint angles, not for distances to a robot.
+
+Show the board to each camera in turn for its intrinsics, then walk:
+
+```bash
+# checkerboard: each camera on its own
+python3 scripts/python/calibration/calibrate_cameras.py --cameras 0 2 4 6 --no-pairs
+# the person walks; 'q' or Ctrl-C finishes
+python3 scripts/python/calibration/calibrate_from_human.py --cameras 0 2 4 6
+```
+
+![One person alone walks normally in a loop about 2 m across, whole body and feet in every view, towards the cameras and away from them, for a minute, half of it each way round](assets/calibration/walk_diagram.svg)
+
+<video controls preload="metadata" width="100%" src="assets/calibration/walk.mp4"></video>
+
+([Download the video](assets/calibration/walk.mp4) if it does not play here. It
+runs at twice the real speed; the dots are the landmarks RT-COSMIK estimates.)
+
+This script opens no window. Its terminal says every couple of seconds what is
+missing, time or ground covered, then "enough to calibrate": from half a
+minute in every view, and a loop of at least 1 m across. Going on to a minute
+helps. A walk that stays in one place is refused.
+
+The cameras and a world frame are written into `config/cam_params/`
+(`--cam-params`), replacing its camera pairs and world frame: z up from the
+floor, x along the first camera's viewing direction, origin on the floor under
+that camera. Run `set_world_frame.py` afterwards for another world frame.
+
+**How accurate it is.** On the walk of the video, the second camera was placed
+1.0° and 4 cm from where the checkerboard puts it, the two being 0.83 m apart.
+On COMFI, with the default settings, three participants were each calibrated
+from their circular walk, then two of their tasks were replayed under both
+calibrations: the joint angles were as accurate as with the dataset's
+calibration (10.44° against 10.50°), but the markers were 84 mm off instead of
+53 mm, and the pelvis 75 mm instead of 37 mm. Cameras 0.8 m apart were placed
+within 2° and 6 cm of the dataset's calibration, cameras 5.4 m apart within 2.3°
+and 22 cm, and the floor within 2° and 6 cm.
+
+**From a recording.** The walk's landmarks are saved to
+`output/calibration/walk.npz` (`--save-landmarks`), and `--from-landmarks`
+solves from them again, without the cameras or the GPU. A recording synchronized
+frame by frame, as a dataset's videos are, can stand in for the live cameras:
+`--videos <dir>` reads its `camera_<id>.mp4` frame by frame, and `--replay <dir>`
+plays them through the live path, as when testing a rig (`q` or Ctrl-C finishes
+once they end). RT-COSMIK's own live recordings are not synchronized that way:
+calibrate from the live cameras rather than from them.

@@ -7,6 +7,7 @@ It saves them when the session stops, so that the calibration can be solved,
 and solved again, without the cameras or the GPU.
 """
 import logging
+import math
 import time
 from multiprocessing import Process
 
@@ -20,6 +21,10 @@ LOGGER = logging.getLogger(__name__)
 
 #: Seconds between two progress lines.
 PROGRESS_INTERVAL = 2.0
+#: Seconds of walking, in every view, before a walk is said to be enough. On a
+#: walk cut into parts of 2 s, 10 s and 30 s, the second of two cameras was at
+#: worst 25, 13 and 9 cm off (2026-12-15, against a checkerboard).
+ENOUGH_SECONDS = 30.0
 
 
 def view_landmarks(views, num_landmarks):
@@ -49,9 +54,9 @@ class WalkCapture(Process):
     """Every camera's landmarks while a person walks, saved when the session stops.
 
     It logs its progress every :data:`PROGRESS_INTERVAL` seconds: how long it
-    has run, how many frame sets every camera saw the person in, and how far
-    the person has walked (:func:`~rtcosmik.calibration.human.travel`) against
-    what a calibration needs. A camera that went offline
+    has run, how many frame sets every camera saw the person in, and what is
+    missing for a calibration: time (:data:`ENOUGH_SECONDS`) or ground covered
+    (:func:`~rtcosmik.calibration.human.travel`). A camera that went offline
     (:class:`~rtcosmik.camera.camera.NewestFrames`) sees nobody meanwhile.
 
     Args:
@@ -139,11 +144,17 @@ class WalkCapture(Process):
         poses = np.asarray(self.poses)
         seen_by_all = int(np.isfinite(poses).all(axis=(2, 3)).all(axis=1).sum())
         travel = human.travel(poses[:, 0])
-        enough = travel >= human.MIN_TRAVEL
+        missing = []
+        left = ENOUGH_SECONDS - seconds * seen_by_all / len(poses)
+        if left > 0:
+            missing.append(f"{math.ceil(left)} s more")
+        if travel < human.MIN_TRAVEL:
+            missing.append(f"over more ground (spread {travel:.2f} of {human.MIN_TRAVEL:.2f} m)")
         self.logger.info(
-            "[WALK] %.0f s, %d frame sets, %d with the person in every view; walked %.2f m "
-            "of the %.1f m needed%s", seconds, len(poses), seen_by_all, travel,
-            human.MIN_TRAVEL, ": enough to calibrate, 'q' to finish" if enough else "")
+            "[WALK] %.0f s, %d frame sets, %d with the person in every view; %s",
+            seconds, len(poses), seen_by_all,
+            f"keep walking: {', '.join(missing)}" if missing
+            else "enough to calibrate, 'q' to finish")
 
     def save(self):
         """Write the walk captured so far to ``path``."""

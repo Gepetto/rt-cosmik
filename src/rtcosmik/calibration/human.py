@@ -7,7 +7,7 @@ from dataclasses import dataclass
 
 import numpy as np
 
-#: Least standard deviation of the body centre along its main direction of travel, in metres.
+#: Least spread of the body centre's positions (:func:`travel`), in metres: a loop of this radius.
 MIN_TRAVEL = 0.5
 #: Fewest frames in which a camera and the reference must both see the person.
 MIN_SHARED_FRAMES = 30
@@ -32,13 +32,13 @@ class HumanCalibration:
 
 
 def travel(poses3d):
-    """Standard deviation of the body centre along its main direction, in metres, for one camera."""
+    """How far the body centre is from its mean position, rms over the frames, in
+    metres, for one camera: the radius, for a person walking in a circle."""
     points = np.asarray(poses3d, float)
     centres = points[np.isfinite(points).all(axis=(1, 2))].mean(axis=1)
     if len(centres) < 2:
         return 0.0
-    spread = np.linalg.svd(centres - centres.mean(axis=0), compute_uv=False)
-    return float(spread[0] / np.sqrt(len(centres)))
+    return float(np.sqrt(np.sum((centres - centres.mean(axis=0)) ** 2, axis=1).mean()))
 
 
 def rigid_fit(source, target):
@@ -70,7 +70,7 @@ def calibrate(poses3d, min_travel=MIN_TRAVEL):
     Args:
         poses3d: (F, C, J, 3) metric landmarks in each camera's own frame, NaN
             where a camera saw no one.
-        min_travel: least standard deviation of the body centre accepted, in metres.
+        min_travel: least :func:`travel` accepted, in metres.
 
     Raises:
         DegenerateRecording: the person stayed in place, or too few frames are shared.
@@ -79,9 +79,8 @@ def calibrate(poses3d, min_travel=MIN_TRAVEL):
     distance = travel(poses3d[:, 0])
     if distance < min_travel:
         raise DegenerateRecording(
-            f"the person's position varies by {distance:.2f} m only (standard deviation along "
-            f"the walk; need {min_travel} m): record them walking across the area the "
-            f"cameras cover")
+            f"the person covered too little ground (their positions spread over {distance:.2f} m, "
+            f"{min_travel} m are needed): record them walking across the area the cameras cover")
     poses, residuals = [(np.eye(3), np.zeros(3))], [0.0]
     for camera in range(1, poses3d.shape[1]):
         R, T, residual = register_pair(poses3d[:, 0], poses3d[:, camera])

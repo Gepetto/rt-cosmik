@@ -7,7 +7,7 @@ camera's viewing direction, origin under that camera. The intrinsics must exist
 together).
 
 Live, the person walks across the working area for about a minute while the
-terminal says how far they have walked; 'q' or Ctrl-C finishes. --replay plays
+terminal says when that is enough; 'q' or Ctrl-C finishes. --replay plays
 recordings through the same live path, as cameras. --videos reads a recording
 whose videos, camera_<id>.mp4, are synchronized frame by frame, as a dataset's
 are; the toolbox's live recordings are not. The landmarks read are saved

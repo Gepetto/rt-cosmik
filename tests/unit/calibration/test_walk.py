@@ -96,3 +96,34 @@ def test_a_walk_with_no_frame_set_is_saved_empty(tmp_path):
 
     poses3d, stamps = load_walk(str(path))
     assert poses3d.shape == (0, 2, len(settings.marker_names), 3) and stamps.shape == (0, 2)
+
+
+def progress_lines(tmp_path, caplog, values):
+    """The progress lines of a walk with the body at ``values[k]`` cm in both
+    cameras, one frame set a second."""
+    rig = Rig([[(value, f"{1796983200 + second}.000000")] * 2
+               for second, value in enumerate(values)])
+    walk = WalkCapture(settings, rig.counters, rig.buffers, rig.locks, rig.stamps,
+                       rig.stop_event, [K, K], SHAPE, str(tmp_path / "walk.npz"))
+    ticks = iter(range(1000))
+    with caplog.at_level(logging.INFO):
+        walk.capture(views_of, rig.publish_next, clock=lambda: float(next(ticks)))
+    return [record.getMessage() for record in caplog.records if "every view" in record.getMessage()]
+
+
+def test_a_walk_is_enough_only_after_half_a_minute(tmp_path, caplog):
+    lines = progress_lines(tmp_path, caplog, [10, 110, 210, 110] * 9)
+    early = [line for line in lines if "enough" not in line]
+    assert len(lines) == 18 and len(early) == 14          # every 2 s, enough from 30 s
+    assert early[-1].endswith("keep walking: 2 s more")
+
+
+def test_standing_never_is_enough(tmp_path, caplog):
+    lines = progress_lines(tmp_path, caplog, [100] * 40)
+    assert lines[-1].endswith("keep walking: over more ground (spread 0.00 of 0.50 m)")
+
+
+def test_time_out_of_a_view_does_not_count(tmp_path, caplog):
+    # 40 s, half of them with nobody in the images.
+    lines = progress_lines(tmp_path, caplog, [10, 21, 210, 21] * 10)
+    assert lines[-1].endswith("keep walking: 10 s more")

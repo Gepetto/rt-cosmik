@@ -63,45 +63,10 @@ recabling or a reboot, `set_world_frame.py` still pairs each view with its own
 intrinsics, and calibrating some cameras again (`--cameras 2`) takes the same
 cameras and keeps the others' entries.
 
-### Without a checkerboard: from a person walking
-
-When a checkerboard cannot be shown to two cameras at once, for instance cameras
-that face each other across the workspace, the cameras can be placed from one
-person walking through the working area for about a minute. Show the board to
-each camera in turn for its intrinsics, then calibrate from the walk:
-
-```bash
-# checkerboard: each camera on its own
-python3 scripts/python/calibration/calibrate_cameras.py --cameras 0 2 4 6 --no-pairs
-# the person walks across the area; 'q' or Ctrl-C finishes
-python3 scripts/python/calibration/calibrate_from_human.py --cameras 0 2 4 6
-```
-
-The terminal says every couple of seconds how far the person has walked, and
-when it is enough to calibrate; a walk that does not cross the area is refused.
-The walk's landmarks are saved to `output/calibration/walk.npz`
-(`--save-landmarks`), and `--from-landmarks` solves from them again, without
-the cameras or the GPU. The cameras and a world frame are written into
-`config/cam_params/` (`--cam-params`), replacing its camera pairs and world
-frame: z up from the floor, x along the first camera's viewing direction,
-origin on the floor under that camera. Run `set_world_frame.py` afterwards for
-another world frame.
-
-A recording synchronized frame by frame, as a dataset's videos are, can stand
-in for the live cameras: `--videos <dir>` reads its `camera_<id>.mp4` frame by
-frame, and `--replay <dir>` plays them through the live path, as when testing
-a rig (`q` or Ctrl-C finishes once they end). RT-COSMIK's own live recordings are not synchronized that way: calibrate
-from the live cameras rather than from them.
-
-This calibration is for joint angles. On COMFI, with the default settings, three
-participants were each calibrated from their circular walk, then two of their
-tasks were replayed under both calibrations: the joint angles were as accurate
-as with the dataset's calibration (10.44° against 10.50°), but the markers were
-84 mm off instead of 53 mm, and the pelvis 75 mm instead of 37 mm. Cameras
-0.8 m apart were placed within 2° and 6 cm of the dataset's calibration, cameras
-5.4 m apart within 2.3° and 22 cm, and the floor within 2° and 6 cm. For
-positions in the room, or distances to a robot, use the checkerboard and the
-wand.
+Cameras that cannot see a checkerboard together, as when they face each other
+across the workspace, can be placed from
+[a person walking](calibration.md#without-a-checkerboard-from-a-person-walking)
+instead.
 
 Camera ids are the `/dev/video<id>` numbers when you calibrate; the
 calibration also records which USB port each camera is on, so a recabled rig is
