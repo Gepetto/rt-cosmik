@@ -26,7 +26,7 @@ def forbidden_imports(root):
     """``"<file>:<line>: <import>"`` for every forbidden import under ``root``."""
     hits = []
     for path in sorted(Path(root).rglob("*.py")):
-        tree = ast.parse(path.read_text(), filename=str(path))
+        tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
         for node in ast.walk(tree):
             if isinstance(node, ast.Import):
                 names = [alias.name for alias in node.names]

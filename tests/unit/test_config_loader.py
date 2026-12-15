@@ -58,7 +58,7 @@ def _listed():
     entry adds the comments above it, back to the previous blank line or setting.
     """
     names = {f.name for f in fields(DefaultSettings)}
-    lines = Path(SETTINGS_PY).read_text().splitlines()
+    lines = Path(SETTINGS_PY).read_text(encoding="utf-8").splitlines()
     listed, notes, i = [], [], 0
     while i < len(lines):
         match = re.match(r"    # (\w+) = ", lines[i])
@@ -110,7 +110,7 @@ def test_the_documented_defaults_are_the_defaults(doc, least):
     # described in words.
     defaults = vars(DefaultSettings())
     documented, with_defaults = {}, False
-    for line in (Path(SETTINGS_PY).parent / doc).read_text().splitlines():
+    for line in (Path(SETTINGS_PY).parent / doc).read_text(encoding="utf-8").splitlines():
         if not line.startswith("|"):
             with_defaults = False
         elif line.startswith("| Setting |"):

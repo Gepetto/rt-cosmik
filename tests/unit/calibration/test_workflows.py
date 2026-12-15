@@ -167,6 +167,19 @@ def test_cameras_that_never_share_the_board_get_their_intrinsics_without_pairs(r
         assert mtx[0, 0] == pytest.approx(600.0, rel=0.02)
 
 
+def test_a_capture_without_the_board_is_refused_in_words(rig, tmp_path):
+    """``q`` pressed before any view was saved, or a camera that never saw the board."""
+    empty = tmp_path / "empty"
+    for camera_id in PLACEMENTS:
+        (empty / f"images_calib_cam_{camera_id}" / "color").mkdir(parents=True)
+    unseen = write_shots(tmp_path / "unseen", hidden={(0, shot) for shot in range(10)})
+
+    for images in (empty, unseen):
+        with pytest.raises(SystemExit, match="camera_0: no view shows the checkerboard"):
+            run_script("calibrate_cameras", "--cameras", "0", "2", "--images", str(images),
+                       "--cam-params", str(tmp_path / "cam_params"))
+
+
 def test_a_pair_seen_together_too_rarely_is_refused(rig, tmp_path):
     # Camera 2 misses the board in half the shots: 5 shared, 6 needed.
     images = write_shots(tmp_path / "images", hidden={(2, shot) for shot in range(5)})

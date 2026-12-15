@@ -255,6 +255,16 @@ def test_the_bars_fill_as_the_board_covers_the_image_close_and_tilted():
     assert selector.enough()
 
 
+def test_the_position_bars_fill_over_half_the_image():
+    # A large board in front of two cameras hardly covers more: 0.54 to 0.66 of
+    # the width and 0.53 to 0.61 of the height over 59 views in the lab.
+    selector = cb.ShotSelector({0: IMAGE}, [], BOARD)
+    selector.views[0] = [np.array([0.32, 0.30, 0.2, 0.1]), np.array([0.85, 0.84, 0.2, 0.1])]
+    assert selector.progress()[0][0][:2] == [1.0, 1.0]
+    selector.views[0] = [np.array([0.32, 0.30, 0.2, 0.1]), np.array([0.72, 0.70, 0.2, 0.1])]
+    assert max(selector.progress()[0][0][:2]) < 1.0
+
+
 def test_enough_waits_for_each_pair_to_share_enough_views():
     selector = cb.ShotSelector({0: IMAGE, 2: IMAGE}, [(0, 2)], BOARD)
 

@@ -71,16 +71,16 @@ def _slug(heading):
 
 
 def _anchors(page):
-    return {_slug(m.group(1)) for _, line in _outside_code(page.read_text())
+    return {_slug(m.group(1)) for _, line in _outside_code(page.read_text(encoding="utf-8"))
             if (m := re.match(r"#{1,6}\s+(.*)", line))}
 
 
 def broken_links(pages, docs=DOCS):
     """``"<page>:<line>: <target> (<problem>)"`` for every relative link that fails."""
-    in_book = set(re.findall(r"\]\(([^)]+\.md)\)", (docs / "SUMMARY.md").read_text()))
+    in_book = set(re.findall(r"\]\(([^)]+\.md)\)", (docs / "SUMMARY.md").read_text(encoding="utf-8")))
     hits = []
     for page in pages:
-        for number, line in _outside_code(page.read_text()):
+        for number, line in _outside_code(page.read_text(encoding="utf-8")):
             for match in LINK.finditer(line):
                 target = next(g for g in match.groups() if g)
                 if re.match(r"[a-z]+:", target):
@@ -151,7 +151,7 @@ def _assigned(node):
 def _names(module_file):
     """Top-level names of a module, each with its class members (None if not a class)."""
     names = {}
-    for node in ast.parse(module_file.read_text()).body:
+    for node in ast.parse(module_file.read_text(encoding="utf-8")).body:
         if isinstance(node, ast.ClassDef):
             names[node.name] = {n.name for n in ast.walk(node) if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))}
             names[node.name] |= set(_assigned(node))
@@ -185,7 +185,7 @@ def broken_references(src=SRC):
     """``"<file>:<line>: <reference>"`` for every rtcosmik reference that names nothing."""
     return [f"{path.relative_to(src)}:{number}: {match.group(1)}"
             for path in sorted(src.rglob("*.py")) if "third_party" not in path.parts
-            for number, line in enumerate(path.read_text().splitlines(), 1)
+            for number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1)
             for match in ROLE.finditer(line) if not _exists(src, match.group(1))]
 
 

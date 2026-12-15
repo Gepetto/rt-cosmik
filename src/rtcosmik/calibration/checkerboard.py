@@ -205,14 +205,17 @@ def count_shared_checkerboard_views(images_pattern_1, images_pattern_2):
 
 # --- the views to keep while the board moves in front of the cameras ---------
 #
-# A view's x, y, size and skew, the distance between two views and the coverage
-# goals follow ROS's camera_calibration (image_pipeline, calibrator.py, BSD).
+# A view's x, y, size and skew, the distance between two views and the goals for
+# size and skew follow ROS's camera_calibration (image_pipeline, calibrator.py, BSD).
 
 #: A view is new when its x, y, size and skew differ by more than this in all,
 #: summed, from every view kept.
 NEW_VIEW = 0.2
 #: The coverage reached: the spread of x and of y, the largest size and skew.
-COVERAGE_GOALS = (0.7, 0.7, 0.4, 0.5)
+#: ROS asks for 0.7 in x and y, which 59 views of a 0.9 m board in front of two
+#: cameras did not reach (0.53 to 0.66). Stopping those views at 0.5 moved points
+#: of the room by 12 mm (median) from where all of them put the points; at 0.4, 17 mm.
+COVERAGE_GOALS = (0.5, 0.5, 0.4, 0.5)
 #: A board with a corner closer to the image's edge (px) is not new: its outer
 #: corners may be cut off or misplaced.
 EDGE = 8

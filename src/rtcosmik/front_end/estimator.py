@@ -65,6 +65,12 @@ LOCK_FRAMES = 10
 SAME_THING_IOU = 0.7
 
 
+def _area(size):
+    """Width times height of (N, 2) sizes. Not ``size.prod(1)``, whose first call
+    on the GPU compiles for 0.3 s and leaves the thread's text encoding ASCII."""
+    return size[:, 0] * size[:, 1]
+
+
 def set_inference_precision():
     """Set the numeric precision the estimators run at, for the whole calling process.
 
@@ -386,12 +392,12 @@ class PoseEstimator:
         detected = torch.cat([boxes[i][:, :4] for i in views])                    # (V, 4) xywh
         det = torch.cat((detected[:, :2], detected[:, :2] + detected[:, 2:]), 1)   # xyxy
         kp = torch.stack([keypoint_boxes[i] for i in views]).to(det)
-        overlap = (torch.minimum(det[:, 2:], kp[:, 2:])
-                   - torch.maximum(det[:, :2], kp[:, :2])).clamp(min=0).prod(1)
+        overlap = _area((torch.minimum(det[:, 2:], kp[:, 2:])
+                         - torch.maximum(det[:, :2], kp[:, :2])).clamp(min=0))
         union = torch.cat((torch.minimum(det[:, :2], kp[:, :2]), torch.maximum(det[:, 2:], kp[:, 2:])), 1)
-        area = detected[:, 2:].prod(1)
+        area = _area(detected[:, 2:])
         widen = ((overlap >= SAME_PERSON_OVERLAP * area)
-                 & ((union[:, 2:] - union[:, :2]).prod(1) > HIDDEN_EXTENT * area))
+                 & (_area(union[:, 2:] - union[:, :2]) > HIDDEN_EXTENT * area))
         # A box not widened is the detector's, exactly.
         chosen = torch.where(widen[:, None], torch.cat((union[:, :2], union[:, 2:] - union[:, :2]), 1), detected)
         crops = list(boxes)

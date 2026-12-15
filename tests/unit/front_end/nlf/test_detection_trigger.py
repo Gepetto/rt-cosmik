@@ -399,6 +399,21 @@ def test_the_estimator_arguments_carry_the_trigger(monkeypatch):
 
 # ---- On the GPU, opt-in ----
 
+def test_cropping_on_the_gpu_compiles_nothing(gpu):
+    """``Tensor.prod`` did, on the second frame of a session: 0.3 s, and the
+    process then read its text files as ASCII."""
+    import locale
+    estimator = _estimator()
+    estimator.device = "cuda"
+    detected = [torch.tensor([[400.0, 100.0, 200.0, 200.0]], device="cuda")] * 2
+    before = locale.nl_langinfo(locale.CODESET)
+
+    crops = estimator._crop_boxes(detected, [torch.tensor(BOX, device="cuda")] * 2)
+
+    assert [c.tolist() for c in crops] == [[[400.0, 100.0, 200.0, 500.0]]] * 2
+    assert locale.nl_langinfo(locale.CODESET) == before
+
+
 def test_detecting_when_lost_tracks_the_sample_like_detection_on_every_frame(gpu):
     import cv2
     from rtcosmik.camera.cam_utils import load_camera_parameters

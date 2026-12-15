@@ -201,8 +201,12 @@ def main():
         pattern = images_glob(args.images, camera_id)
         if not os.path.isdir(os.path.dirname(pattern)):
             raise SystemExit(f"no images for camera {camera_id}: {os.path.dirname(pattern)}")
-        reproj, mtx, dist, boards[camera_id] = calibrate_intrinsics(
-            pattern, show=not args.no_show)
+        try:
+            reproj, mtx, dist, boards[camera_id] = calibrate_intrinsics(
+                pattern, show=not args.no_show)
+        except ValueError:
+            raise SystemExit(f"  camera_{camera_id}: no view shows the checkerboard in "
+                             f"{os.path.dirname(pattern)}") from None
         path = save_intrinsics(mtx, dist, reproj, camera_id, root)
         print(f"  camera_{camera_id}: reprojection {float(reproj):.4f} px -> "
               f"{os.path.relpath(path, root)}")

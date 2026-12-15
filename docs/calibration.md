@@ -83,7 +83,7 @@ Bars on each view show how well the board has covered it:
 
 | Bar | What fills it |
 |---|---|
-| X, Y | the board shown at the left and right edges, at the top and the bottom |
+| X, Y | the board shown towards the left and the right, towards the top and the bottom: over half the image |
 | Size | the board brought close to that camera |
 | Skew | the board strongly tilted |
 
