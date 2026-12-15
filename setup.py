@@ -13,7 +13,7 @@ long_description = readme_path.read_text(encoding="utf-8") if readme_path.exists
 
 setup(
     name="RT-COSMIK",
-    version="0.1.0",
+    version="1.0.0",
     description="Real-time low-cost and open-source toolbox for markerless inverse kinematics",
     long_description=long_description,
     long_description_content_type="text/markdown",

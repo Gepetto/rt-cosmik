@@ -1,7 +1,7 @@
 <?xml version="1.0"?>
 <package format="3">
   <name>rtcosmik_ros</name>
-  <version>0.1.0</version>
+  <version>1.0.0</version>
   <description>ROS 2 bridge for RT-COSMIK.</description>
   <maintainer email="msabbah@laas.fr">Maxime Sabbah</maintainer>
   <license>BSD-2-Clause</license>

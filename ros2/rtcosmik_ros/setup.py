@@ -32,7 +32,7 @@ data_files += package_files('config')
 
 setup(
     name=package_name,
-    version='0.1.0',
+    version='1.0.0',
     packages=[package_name],
     data_files=data_files,
     install_requires=['setuptools'],
