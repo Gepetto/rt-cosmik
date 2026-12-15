@@ -34,7 +34,7 @@ def run(monkeypatch, tmp_path):
     monkeypatch.setattr(module, "load_trial",
                         lambda args: (calibration, ["0.mp4", "2.mp4"], None, out_dir))
     monkeypatch.setattr(module, "load_subject", lambda path: (1.8, 70.0, "m"))
-    monkeypatch.setattr(module, "start_viewer", lambda logger: None)
+    monkeypatch.setattr(module, "start_page", lambda make_page, logger: None)
     monkeypatch.setattr(module, "OfflineVideoSource", NoVideos)
     monkeypatch.setattr(module, "FramePipeline", failing_pipeline)
     args = argparse.Namespace(online=False, no_save=False, landmarks=None)

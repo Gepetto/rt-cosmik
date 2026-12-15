@@ -189,37 +189,35 @@ BACKEND_COLORS = {"fatrop": (0.73, 0.73, 0.73), "acados": (1.0, 0.5, 0.05)}  # g
 
 
 def replay_in_viewer(robot, model, frames, results, backends, keys, dt):
-    """Log the stored motion of each of ``backends`` to the viewer, on one
+    """Put the stored motion of each of ``backends`` on the viewer's page, with a
     timeline: a body per backend, in its colour, and the measured markers in
     red. Run after timing, so drawing never perturbs the measured solve times."""
     import logging
-    import rerun as rr
-    from rtcosmik.viewer.comfi_scene import ComfiScene
-    from rtcosmik.viewer.server import keep_open, start_viewer
+    from rtcosmik.viewer.page import Body, Page, keep_open, start_page
+    from rtcosmik.viewer.timeline import Timeline
 
     logging.basicConfig(level=logging.INFO, format="%(message)s")
-    server = start_viewer(logging.getLogger("benchmark"))
-    if server is None:
+    page = start_page(Page, logging.getLogger("benchmark"))
+    if page is None:
         return
     try:
-        recording = rr.RecordingStream("rtcosmik_benchmark")
-        recording.connect_grpc(server.grpc_url)
-        scene = ComfiScene(recording)
-        for backend in backends:
-            scene.add_body(backend, model, robot.visual_model,
-                           rgba=(*BACKEND_COLORS.get(backend, (0.73, 0.73, 0.73)), 0.6))
+        bodies = {backend: Body(page.server.scene, f"/bodies/{backend}", model, robot.visual_model,
+                                rgba=(*BACKEND_COLORS.get(backend, (0.73, 0.73, 0.73)), 0.6))
+                  for backend in backends}
+
+        def draw(i, measured):
+            page.set_points("measured", [measured[k] for k in keys], (255, 0, 0), size=0.04)
+            for backend, body in bodies.items():
+                if i < len(results[backend]["q"]):
+                    body.pose(results[backend]["q"][i])
+
+        timeline = Timeline(page, 1.0 / dt, draw, follow=False)
         for i, measured in enumerate(frames):
-            recording.set_time("frame", sequence=i)
-            recording.set_time("time", duration=i * dt)
-            scene.set_markers("measured", [measured[k] for k in keys], (1.0, 0.0, 0.0, 1.0),
-                              radius=0.02)
-            scene.show(i, {backend: results[backend]["q"][i] for backend in backends
-                           if i < len(results[backend]["q"])})
-        recording.flush(timeout_sec=30.0)
-        keep_open(server)
-        recording.disconnect()
+            timeline.add(i, measured)
+        timeline.go(0)
+        keep_open(page)
     finally:
-        server.close()
+        page.close()
 
 
 # ---------------------------------------------------------------------------

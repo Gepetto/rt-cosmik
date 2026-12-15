@@ -140,4 +140,4 @@ written per trial, ready to be compared with motion capture. See
 | Ergonomics | [`rtcosmik.ergonomics`](https://gepetto.github.io/rt-cosmik/api/ergonomics.html) | `PostureReba` |
 | Live pipeline | [`rtcosmik.pipeline.pipeline`](https://gepetto.github.io/rt-cosmik/api/pipeline.html) | `PipelineProcess` |
 | Recording | [`rtcosmik.saver`](https://gepetto.github.io/rt-cosmik/api/saver.html) | `Recorder` |
-| Viewer | [`rtcosmik.viewer`](https://gepetto.github.io/rt-cosmik/api/viewer.html) | `start_viewer`, `RunView`, `ComfiScene` |
+| Viewer | [`rtcosmik.viewer`](https://gepetto.github.io/rt-cosmik/api/viewer.html) | `Page`, `LiveView`, `RunView`, `Timeline`, `Room` |

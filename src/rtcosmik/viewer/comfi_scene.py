@@ -1,4 +1,4 @@
-"""The scene of a run in Rerun: the COMFI room, the cameras, bodies and markers.
+"""The room a COMFI trial was recorded in: its robot, tables and force plates.
 
 Ported from the dataset's own example code (Gepetto/comfi-examples,
 ``scripts/visualization/viz_all_data.py`` and ``comfi_examples/viz_utils.py``:
@@ -8,9 +8,7 @@ replayed trial is shown in the room it was recorded in. The room is resolved
 from the dataset root, the participant id and the task name:
 
 ==================  =========================================================
-floor               the 3D view's grid at z = 0 (the world frame is z up)
-cameras             the run's own calibration, each camera with its image and
-                    the markers projected into it; on COMFI's two supports
+camera supports     the bars COMFI's two pairs of cameras are mounted on
 force plates        the five plates of comfi-examples, flush with the floor
                     (only the plates: forces are not drawn)
 tables              two different tables, neither recorded by the dataset: the
@@ -22,31 +20,23 @@ robot               the Franka Panda (example-robot-data), placed by
                     ``robot/robot_in_world/<id>/robot_base_pose.yaml`` and
                     driven by ``robot/aligned/<id>/<id>_<task>.csv``, matched to
                     video frames by camera-0 timestamp
-bodies              any number of human models, each with its own colour and
-                    opacity; the model itself is the caller's (the pipeline's
-                    calibrated model, or a run's model rebuilt for a figure)
-markers             point sets, drawn in 3D and projected into each image
 ==================  =========================================================
 
 The force arrows of the original viewer are not ported.
 
 Every dataset asset is optional. :meth:`TrialAssets.resolve` records what it
 could not find and the scene simply leaves it out, so the same code draws a
-bare floor for a live run on cameras that belong to no dataset.
-
-Bodies and the robot are drawn from the meshes pinocchio loaded for their
-models, already scaled, whatever their file format (the robot's are Collada,
-which Rerun cannot read itself).
+bare floor for a run on cameras that belong to no dataset.
 """
 
 from dataclasses import dataclass, field
 import logging
 from pathlib import Path
 
-import cv2
 import numpy as np
 import pinocchio as pin
-import rerun as rr
+
+from rtcosmik.viewer.page import Body, camera_in_world, wxyz
 
 LOGGER = logging.getLogger(__name__)
 
@@ -73,9 +63,6 @@ TABLE_TOP_RGBA = (0.80, 0.60, 0.40, 1.0)
 TABLE_LEG_RGBA = (0.45, 0.45, 0.45, 1.0)
 #: The two camera supports of COMFI hold cameras 0-2 and 4-6.
 CAMERA_SUPPORTS = ((0, 2), (4, 6))
-#: Camera images are shown this wide (px), as JPEG of this quality: four
-#: 1280 x 720 views cost about 2.5 ms per frame on the display thread.
-IMAGE_WIDTH, JPEG_QUALITY = 640, 80
 
 
 def is_comfi(root):
@@ -178,244 +165,71 @@ class TrialAssets:
         return assets
 
 
-def _rgba8(rgba):
-    return [int(round(255 * float(channel))) for channel in rgba]
+def _rgb8(rgba):
+    return tuple(int(round(255 * float(channel))) for channel in rgba[:3])
 
 
-def _vertex_normals(vertices, triangles):
-    """Each vertex's normal: the area-weighted mean of its triangles'."""
-    a, b, c = (vertices[triangles[:, k]] for k in range(3))
-    faces = np.cross(b - a, c - a)
-    normals = np.zeros_like(vertices)
-    for k in range(3):
-        np.add.at(normals, triangles[:, k], faces)
-    length = np.linalg.norm(normals, axis=1, keepdims=True)
-    return normals / np.where(length > 0, length, 1.0)
-
-
-def camera_in_world(calibration, index):
-    """Camera ``index``'s axes (columns, OpenCV's: x right, y down, z ahead) and
-    centre in the world, from a :class:`~rtcosmik.calibration.Calibration`."""
-    R, T = calibration.projections[index][:, :3], calibration.projections[index][:, 3]
-    return calibration.world_R @ R.T, calibration.world_R @ (-R.T @ T) + calibration.world_T
-
-
-class _Posed:
-    """A model in the recording under ``root``: each mesh once, placed from q."""
-
-    def __init__(self, recording, root, model, visual_model, rgba=None):
-        self.recording, self.root = recording, root
-        self.model, self.data = model, model.createData()
-        self.visual_model = visual_model
-        self.placements = pin.GeometryData(visual_model)
-        self.drawn = []      # (index, entity) of the geometries that are meshes
-        for index, geometry in enumerate(visual_model.geometryObjects):
-            shape = geometry.geometry
-            if not hasattr(shape, "tri_indices"):
-                continue
-            vertices = np.asarray(shape.vertices(), dtype=np.float32)
-            triangles = np.array([[shape.tri_indices(i)[k] for k in range(3)]
-                                  for i in range(shape.num_tris)], dtype=np.uint32)
-            entity = f"{root}/{geometry.name}"
-            recording.log(entity, rr.Mesh3D(
-                vertex_positions=vertices, triangle_indices=triangles,
-                vertex_normals=_vertex_normals(vertices, triangles),
-                albedo_factor=_rgba8(geometry.meshColor if rgba is None else rgba)), static=True)
-            self.drawn.append((index, entity))
-
-    def pose(self, q):
-        pin.forwardKinematics(self.model, self.data, np.asarray(q, dtype=float))
-        pin.updateGeometryPlacements(self.model, self.data, self.visual_model, self.placements)
-        for index, entity in self.drawn:
-            placement = self.placements.oMg[index]
-            self.recording.log(entity, rr.Transform3D(translation=placement.translation,
-                                                      mat3x3=placement.rotation))
-
-
-class ComfiScene:
-    """The scene of one run in a Rerun recording.
-
-    Typical use, one body tracked::
-
-        scene = ComfiScene(recording, calibration, TrialAssets.resolve(root, "1012", "RobotWelding"))
-        scene.add_body("estimate", model, visual_model)
-        for frame, (q, images) in enumerate(stream):
-            recording.set_time("frame", sequence=frame)
-            scene.show_images(images)
-            scene.show(frame, {"estimate": q})
-
-    Every call logs at the recording's current time, which the caller sets.
+class Room:
+    """What ``assets`` (a :class:`TrialAssets`, or None for nothing) found of a
+    trial's room, on a page; :meth:`show` moves the robot.
 
     Args:
-        recording: a ``rerun.RecordingStream``.
-        calibration: the run's :class:`~rtcosmik.calibration.Calibration`: its
-            cameras are drawn, with their images; None draws no camera.
-        assets: a :class:`TrialAssets`, or None for a bare floor.
-        cameras: without a calibration, the ids of the cameras whose images
-            :meth:`show_images` shows, unplaced.
-        table_rgba, robot_rgba: override the table and robot colours (e.g. a
-            light grey so bodies stand out); None keeps the dataset's look.
+        scene: the page's ``server.scene``.
+        calibration: the run's :class:`~rtcosmik.calibration.Calibration`, to
+            draw COMFI's camera supports between its cameras.
     """
 
-    def __init__(self, recording, calibration=None, assets=None, cameras=None, table_rgba=None,
-                 robot_rgba=None):
-        self.recording = recording
-        self.calibration = calibration
-        self._cameras = list(cameras or ())
-        self.assets = assets or TrialAssets()
-        self.bodies = {}
+    def __init__(self, scene, assets=None, calibration=None):
+        self.scene, self.assets = scene, assets or TrialAssets()
         self.robot = None
-        self._robot_q = None
-        self._image_scale = {}      # camera id -> image shrink factor, once an image is shown
-        recording.log("world", rr.ViewCoordinates.RIGHT_HAND_Z_UP, static=True)
-        if calibration is not None:
-            self._draw_cameras()
-        self._draw_force_plates()
+        if self.assets.comfi and calibration is not None and calibration.cameras is not None:
+            self._draw_supports(calibration)
+        for i, ((sx, sy), (cx, cy)) in enumerate(self.assets.force_plates):
+            scene.add_box(f"/room/force_plates/{i}", _rgb8(FORCE_PLATE_RGBA),
+                          (sx, sy, FORCE_PLATE_THICKNESS),
+                          position=(cx, cy, FORCE_PLATE_THICKNESS / 2))
         if self.assets.table is not None:
-            self._draw_table(self.assets.table, table_rgba)
+            self._draw_table(self.assets.table)
         if self.assets.robot_base is not None:
-            self._load_robot(robot_rgba)
+            self._load_robot(self.assets.robot_base)
 
-    # -- static elements ---------------------------------------------------
+    def _draw_supports(self, calibration):
+        centres = {camera: camera_in_world(calibration, i)[1]
+                   for i, camera in enumerate(calibration.cameras)}
+        for a, b in CAMERA_SUPPORTS:
+            if a in centres and b in centres:
+                self.scene.add_line_segments(f"/room/support_{a}_{b}",
+                                             np.array([[centres[a], centres[b]]], np.float32),
+                                             (3, 3, 3), thickness=0.02)
 
-    def _camera_ids(self):
-        if self.calibration is None:
-            return self._cameras
-        cameras = self.calibration.cameras
-        return list(cameras) if cameras is not None else list(range(self.calibration.num_cameras))
-
-    def _draw_cameras(self):
-        centres = {}
-        for index, camera_id in enumerate(self._camera_ids()):
-            axes, centre = camera_in_world(self.calibration, index)
-            self.recording.log(f"world/cameras/camera_{camera_id}",
-                               rr.Transform3D(translation=centre, mat3x3=axes), static=True)
-            centres[camera_id] = centre
-        if self.assets.comfi:
-            for a, b in CAMERA_SUPPORTS:           # the bar each pair is mounted on
-                if a in centres and b in centres:
-                    self.recording.log(f"world/cameras/support_{a}_{b}", rr.LineStrips3D(
-                        [[centres[a], centres[b]]], radii=0.025, colors=[[3, 3, 3]]), static=True)
-
-    def _draw_table(self, table, rgba=None):
+    def _draw_table(self, table):
         """comfi-examples' draw_table, for any size and height: a top and four legs."""
-        top_rgba, leg_rgba = (rgba, rgba) if rgba is not None else (TABLE_TOP_RGBA, TABLE_LEG_RGBA)
         (length, width), height = table["size"], table["height"]
         leg_height = height - TABLE_THICKNESS
         xs = (length / 2 - TABLE_INSET - TABLE_LEG / 2, -length / 2 + TABLE_INSET + TABLE_LEG / 2)
         ys = (width / 2 - TABLE_INSET - TABLE_LEG / 2, -width / 2 + TABLE_INSET + TABLE_LEG / 2)
-        centres = [(0.0, 0.0, height - TABLE_THICKNESS / 2)] + [
-            (x, y, leg_height / 2) for x in xs for y in ys]
-        half_sizes = [(length / 2, width / 2, TABLE_THICKNESS / 2)] + [
-            (TABLE_LEG / 2, TABLE_LEG / 2, leg_height / 2)] * 4
-        self.recording.log("world/room/table", rr.Transform3D(
-            translation=table["pose"][:3, 3], mat3x3=table["pose"][:3, :3]), static=True)
-        self.recording.log("world/room/table", rr.Boxes3D(
-            centers=centres, half_sizes=half_sizes, colors=[_rgba8(top_rgba)] + [_rgba8(leg_rgba)] * 4,
-            fill_mode="solid"), static=True)
+        self.scene.add_frame("/room/table", show_axes=False, wxyz=wxyz(table["pose"][:3, :3]),
+                             position=table["pose"][:3, 3])
+        self.scene.add_box("/room/table/top", _rgb8(TABLE_TOP_RGBA),
+                           (length, width, TABLE_THICKNESS),
+                           position=(0.0, 0.0, height - TABLE_THICKNESS / 2))
+        for i, (x, y) in enumerate((x, y) for x in xs for y in ys):
+            self.scene.add_box(f"/room/table/leg_{i}", _rgb8(TABLE_LEG_RGBA),
+                               (TABLE_LEG, TABLE_LEG, leg_height), position=(x, y, leg_height / 2))
 
-    def _draw_force_plates(self):
-        plates = self.assets.force_plates
-        if not plates:
-            return
-        self.recording.log("world/room/force_plates", rr.Boxes3D(
-            centers=[(cx, cy, FORCE_PLATE_THICKNESS / 2) for _, (cx, cy) in plates],
-            half_sizes=[(sx / 2, sy / 2, FORCE_PLATE_THICKNESS / 2) for (sx, sy), _ in plates],
-            colors=[_rgba8(FORCE_PLATE_RGBA)] * len(plates), fill_mode="solid"), static=True)
-
-    def _load_robot(self, rgba=None):
+    def _load_robot(self, base):
         import example_robot_data as erd
         panda = erd.load("panda")
-        base = self.assets.robot_base
-        self.recording.log("world/room/robot", rr.Transform3D(
-            translation=base[:3, 3], mat3x3=base[:3, :3]), static=True)
-        self.robot = _Posed(self.recording, "world/room/robot", panda.model, panda.visual_model,
-                            rgba)
+        self.scene.add_frame("/room/robot", show_axes=False, wxyz=wxyz(base[:3, :3]),
+                             position=base[:3, 3])
+        self.robot = Body(self.scene, "/room/robot", panda.model, panda.visual_model)
         self._robot_q = pin.neutral(panda.model)
+        self.robot.pose(self._robot_q)
 
-    # -- bodies, markers and images ----------------------------------------
-
-    def add_body(self, name, model, visual_model, rgba=None):
-        """Draw a human model under ``world/bodies/<name>``, posed by :meth:`show`;
-        ``rgba`` colours it uniformly (alpha < 1 makes it translucent), None keeps
-        its own colours. Adding a name again replaces the body."""
-        self.bodies[name] = _Posed(self.recording, f"world/bodies/{name}", model, visual_model,
-                                   rgba)
-        return self.bodies[name]
-
-    def show_images(self, images):
-        """Each camera's image (BGR, in the calibration's camera order), shrunk
-        to IMAGE_WIDTH px wide; None for a camera without one."""
-        for index, (camera_id, image) in enumerate(zip(self._camera_ids(), images)):
-            if image is None:
-                continue
-            height, width = image.shape[:2]
-            scale = IMAGE_WIDTH / width
-            size = (IMAGE_WIDTH, int(round(height * scale)))
-            entity = f"world/cameras/camera_{camera_id}/image"
-            if camera_id not in self._image_scale and self.calibration is not None:
-                K = np.array(self.calibration.intrinsics[index], dtype=float)
-                K[:2] *= scale
-                self.recording.log(entity, rr.Pinhole(
-                    image_from_camera=K, resolution=list(size),
-                    camera_xyz=rr.ViewCoordinates.RDF, image_plane_distance=0.4), static=True)
-            self._image_scale[camera_id] = scale
-            small = cv2.resize(image, size, interpolation=cv2.INTER_AREA)
-            _, jpeg = cv2.imencode(".jpg", small, [cv2.IMWRITE_JPEG_QUALITY, JPEG_QUALITY])
-            self.recording.log(entity, rr.EncodedImage(contents=jpeg.tobytes(),
-                                                       media_type="image/jpeg"))
-
-    def set_markers(self, name, positions, rgba=(0.5, 0.5, 0.5, 1.0), radius=0.012,
-                    in_images=True):
-        """Draw a marker set: (n, 3) world positions, non-finite rows left out,
-        under ``world/markers/<name>``, and projected into each camera's image
-        once it has one (points behind a camera left out), unless ``in_images``
-        is False (no new image this frame). ``rgba``: one colour, or one per point."""
-        positions = np.asarray(positions, dtype=float).reshape(-1, 3)
-        shown = np.isfinite(positions).all(axis=1)
-        positions = positions[shown]
-        rgba = np.asarray(rgba, dtype=float)
-        colours = (np.array([_rgba8(c) for c in rgba[shown]], dtype=np.uint8).reshape(-1, 4)
-                   if rgba.ndim == 2 else np.array([_rgba8(rgba)], dtype=np.uint8))
-        self.recording.log(f"world/markers/{name}",
-                           rr.Points3D(positions, radii=radius, colors=colours))
-        if self.calibration is None or not in_images:
-            return
-        reference = (positions - self.calibration.world_T) @ self.calibration.world_R
-        distortions = self.calibration.distortions or [None] * self.calibration.num_cameras
-        for index, camera_id in enumerate(self._camera_ids()):
-            scale = self._image_scale.get(camera_id)
-            if scale is None:
-                continue
-            R, T = self.calibration.projections[index][:, :3], self.calibration.projections[index][:, 3]
-            in_front = (reference @ R.T + T)[:, 2] > 0
-            ahead = reference[in_front]
-            pixels = np.empty((0, 2))
-            if len(ahead):
-                K = np.array(self.calibration.intrinsics[index], dtype=float)
-                K[:2] *= scale
-                dist = distortions[index]
-                projected, _ = cv2.projectPoints(
-                    ahead, cv2.Rodrigues(np.asarray(R, dtype=float))[0], np.asarray(T, dtype=float),
-                    K, None if dist is None else np.asarray(dist, dtype=float))
-                pixels = projected.reshape(-1, 2)
-            self.recording.log(f"world/cameras/camera_{camera_id}/image/{name}", rr.Points2D(
-                pixels, radii=2.5, colors=colours[in_front] if len(colours) > 1 else colours))
-
-    def clear_markers(self, name):
-        """Remove a marker set, in 3D and from the images, from now on."""
-        self.recording.log(f"world/markers/{name}", rr.Clear(recursive=False))
-        for camera_id in self._image_scale:
-            self.recording.log(f"world/cameras/camera_{camera_id}/image/{name}",
-                               rr.Clear(recursive=False))
-
-    def show(self, frame=None, configurations=None):
-        """Pose the bodies (name -> q) and put the robot in its state at video
-        ``frame``; the robot keeps its last state on frames without one."""
-        for name, q in (configurations or {}).items():
-            self.bodies[name].pose(q)
-        if self.robot is not None:
-            joints = None if frame is None else self.assets.robot_joints.get(int(frame))
-            if joints is not None:
-                self._robot_q[:7] = joints
+    def show(self, frame):
+        """Put the robot in its state at video ``frame``; it keeps its last state
+        on frames without one."""
+        joints = None if self.robot is None else self.assets.robot_joints.get(int(frame))
+        if joints is not None:
+            self._robot_q[:7] = joints
             self.robot.pose(self._robot_q)

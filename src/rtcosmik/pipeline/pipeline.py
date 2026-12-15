@@ -8,7 +8,8 @@ from rtcosmik.pipeline.frame_pipeline import FramePipeline, FrameStatus
 from rtcosmik.camera.camera import NewestFrames
 from rtcosmik.saver.recorder import Recorder
 from rtcosmik.viewer.async_display import AsyncDisplay
-from rtcosmik.viewer.live_view import LiveView, start_page
+from rtcosmik.viewer.live_view import LiveView
+from rtcosmik.viewer.page import start_page
 from rtcosmik.utils.mp_utils import StopRequest
 
 import logging

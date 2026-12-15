@@ -187,12 +187,12 @@ def test_weighted_kappa():
 
 # ---- The replay in the viewer ----
 
-def test_the_replay_draws_every_source_in_its_colour_on_a_timeline(tmp_path):
+def test_the_replay_draws_every_source_in_its_colour_on_a_timeline():
     """Each source a body and markers in its colour, the reference near-black on
     the first run's body, one step of the timeline per frame, and REBA plotted."""
     import example_robot_data as robex
     from rtcosmik.config_loader import settings
-    from tests.unit.viewer.recording import Recorded
+    from rtcosmik.viewer.page import Page
 
     human = robex.human.HumanLoader(height=1.80, weight=75.0, gender="m").robot
     frames, names = 6, ["RASI", "LASI", "C7"]
@@ -208,26 +208,28 @@ def test_the_replay_draws_every_source_in_its_colour_on_a_timeline(tmp_path):
     reference = source(0.0)
     results = [("1cam", source(0.3)), ("4cam", source(0.5))]
     colours = [compare_to_mocap.modality_colour(i) for i in range(len(results))]
-    recorded = Recorded(tmp_path / "replay.rrd")
+    page = Page()
+    try:
+        timeline = compare_to_mocap.replay(page, results, reference, colours)
+        assert timeline.slider.max == frames - 1 and timeline.slider.value == 0
 
-    assert compare_to_mocap.replay(recorded.stream, results, reference, colours) == frames
-    rows = recorded.read()
-
-    for label, colour in (("mocap", compare_to_mocap.REFERENCE_COLOUR),
-                          ("1cam", colours[0]), ("4cam", colours[1])):
-        geometries = Recorded.under(rows, f"/world/bodies/{label}/")
-        assert len(geometries) == len(human.visual_model.geometryObjects)
-        packed = Recorded.at(rows, geometries[0], "Mesh3D:albedo_factor")[0]   # 0xRRGGBBAA
-        expected = [round(255 * c) for c in (*colour, compare_to_mocap.MODEL_OPACITY)]
-        assert np.allclose(list(packed.to_bytes(4, "big")), expected, atol=1)
-        posed = [frame for frame, values in rows[geometries[0]]
-                 if "Transform3D:translation" in values]
-        assert posed == list(range(frames))
-        assert len(Recorded.at(rows, f"/world/markers/{label}", "Points3D:positions",
-                               frames - 1)) == len(names)
-        plotted = [frame for frame, values in rows[f"/plots/reba/{label}"]
-                   if "Scalars:scalars" in values]
-        assert plotted == list(range(1, frames))
+        for label, colour in (("mocap", compare_to_mocap.REFERENCE_COLOUR),
+                              ("1cam", colours[0]), ("4cam", colours[1])):
+            expected = [round(255 * c) for c in colour]
+            meshes = [handle for name, handle in page.server.scene._handle_from_node_name.items()
+                      if name.startswith(f"/bodies/{label}/")]
+            assert len(meshes) == len(human.visual_model.geometryObjects)
+            assert np.allclose(meshes[0].color, expected, atol=1)
+            assert meshes[0].opacity == compare_to_mocap.MODEL_OPACITY
+            points, shown = page._points[label]
+            assert len(points.points) == len(names) and np.allclose(shown[0], expected, atol=1)
+        (chart,) = [handle for handle in page.server.gui._container_handle_from_uuid["root"]
+                    ._children.values() if hasattr(handle, "series")]
+        assert [line["label"] for line in chart.series[1:]] == ["mocap", "1cam", "4cam"]
+        for line in chart.data[1:]:
+            np.testing.assert_array_equal(line, reference["reba"][:, 0])
+    finally:
+        page.close()
     assert len(settings.joint_angles_names) == human.model.nq
 
 

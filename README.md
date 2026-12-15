@@ -128,13 +128,13 @@ python3 scripts/python/core/run_pipeline.py \
     --dataset data/comfi_sample --participant 2112 --task RobotWelding
 ```
 
-Open the URL it prints, <http://127.0.0.1:9090/?url=...>, to watch the
+Open the URL it prints, <http://127.0.0.1:8080>, to watch the
 reconstruction: the body in 3D, in the room it was recorded in, with the
 cameras and their images, the table, and the robot moving as it was recorded;
-the joint angles and the REBA score plotted; a timeline to go back through the
-run. Run from a terminal, the viewer stays open at the end until Enter. From
-another computer, forward the two ports it prints over SSH:
-`ssh -L 9090:localhost:9090 -L 9876:localhost:9876 <this computer>`. The results are written to
+the joint angles and the REBA score plotted; a slider and a play button to go
+back through the run. Run from a terminal, the viewer stays open at the end
+until Enter. From another computer, forward its port over SSH:
+`ssh -L 8080:127.0.0.1:8080 <this computer>`. The results are written to
 `output/2112/RobotWelding/4cam_mhe_acados/`.
 
 **4. Compare with motion capture** (optional). The sample includes the
@@ -211,9 +211,9 @@ python3 scripts/python/core/run_pipeline.py --online --cameras 0 2 4 6
 
 Stand still and fully in view for a second when it starts: the model is fitted
 to the person on the first frame. The viewer is at the URL the session prints,
-<http://127.0.0.1:9090/?url=...>: the cameras' images, the person once
-calibrated, and the joint angles and REBA score, on a timeline. From another
-computer, forward its two ports over SSH.
+<http://127.0.0.1:8080>: the person, in real time, with the cameras' images and
+the REBA score. From another computer, forward its port over SSH:
+`ssh -L 8080:127.0.0.1:8080 <this computer>`.
 
 **5. Record.** Live runs record the videos and the results to
 `output/<no_trial>/`. Name each recording with `no_trial` in `settings.py`.

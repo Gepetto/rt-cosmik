@@ -21,8 +21,8 @@ import numpy as np
 
 from rtcosmik.camera.camera import NewestFrames
 from rtcosmik.utils.mp_utils import StopRequest
-from rtcosmik.viewer.live_view import LivePage, start_page
-from rtcosmik.viewer.server import keep_open
+from rtcosmik.viewer.live_view import LivePage
+from rtcosmik.viewer.page import keep_open, start_page
 
 LOGGER = logging.getLogger(__name__)
 

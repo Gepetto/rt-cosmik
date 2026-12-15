@@ -1,13 +1,13 @@
 """Viewer updates off the pipeline's critical path.
 
 Drawing a frame costs milliseconds -- the person's placement, the camera images
-encoded, the logging -- which, in the pipeline's loop, would come out of every
+encoded, the sending -- which, in the pipeline's loop, would come out of every
 frame's budget. A thread takes it off the loop. It keeps the *calibrated* model
 in reach without pickling a pinocchio model or repeating the calibration
 elsewhere.
 
 Most of the work releases the GIL -- pinocchio's forward kinematics, OpenCV's
-image encoding and Rerun's logging are compiled code -- so the display genuinely
+image encoding are compiled code -- so the display genuinely
 overlaps the next frame's inference rather than merely being deferred.
 
 The queue holds one item and *drops* rather than blocks. A viewer that cannot
@@ -24,6 +24,7 @@ only holds this thread, and the run goes on without a viewer.
 import logging
 import queue
 import threading
+import time
 
 LOGGER = logging.getLogger(__name__)
 
@@ -40,7 +41,8 @@ class AsyncDisplay:
     Args:
         enabled: when False every call is a no-op, so a caller can disable
             visualisation without branching at each use site. Also False once
-            a callable raised: the viewer is then off.
+            a callable raised, or was still running at :meth:`close`: the
+            viewer is then off.
         logger: optional logger.
     """
 
@@ -115,13 +117,16 @@ class AsyncDisplay:
         """Stop the thread, waiting briefly for the last update to land."""
         if self._thread is None:
             return
-        self._stop.set()
-        try:
-            self._queue.put_nowait(None)
-        except queue.Full:
-            pass
-        self._thread.join(timeout=2.0)
+        deadline = time.monotonic() + 2.0
         if self._thread.is_alive():
+            try:
+                self._queue.put(None, timeout=2.0)      # after the last update, not instead
+            except queue.Full:
+                pass
+        self._stop.set()
+        self._thread.join(timeout=max(0.1, deadline - time.monotonic()))
+        if self._thread.is_alive():
+            self.enabled = False
             self.logger.warning("[VIZ] the viewer stopped answering (has its server "
                                 "stopped?); its last call was left waiting")
         self._thread = None

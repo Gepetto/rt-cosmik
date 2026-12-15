@@ -9,6 +9,28 @@ cameras first (see [Your own cameras](own-cameras.md) and
 python3 scripts/python/core/run_pipeline.py --online --cameras 0 2 4 6
 ```
 
+The session prints the URL of its viewer, <http://127.0.0.1:8080>. Stand still
+and in full view for a second when it starts: the model is fitted to you on the
+first frame. This is what you should then see:
+
+<video controls preload="metadata" width="100%" src="assets/live.mp4"></video>
+
+([Download the video](assets/live.mp4) if it does not play here. It shows a
+session recorded with two cameras, replayed through the live path.)
+
+The body follows the person in real time: about 0.1 s from the capture to the
+page, measured on the computer that runs the pipeline. The panel shows the
+frame's [status](outputs.md#frame-status), the REBA score, and each camera's
+image ten times a second, with the landmarks (red) drawn on it: they should
+stay on the person in **every** image. If they are off in one image only, that
+camera's calibration is wrong or it has moved. While nobody is tracked, the
+status is `lost` and the body is not drawn. Drag with the mouse to turn the 3D
+view, and scroll to zoom.
+
+The page always shows the present: over a slow link it skips updates instead of
+falling behind. It is served on this computer only: from another one, forward
+its port over SSH (`ssh -L 8080:127.0.0.1:8080 <this computer>`).
+
 Cameras are opened through **ffmpeg**, not OpenCV: `cv2.VideoCapture` ignores
 `CAP_PROP_BUFFERSIZE` on the V4L2 backend, so frames queue in the driver and
 arrive late, and it cannot record without a decode/re-encode cycle. ffmpeg needs
@@ -134,12 +156,8 @@ process then ends by itself, usually within a second or two: the cameras
 release their devices and finish their videos, and the pipeline writes the
 rest of its CSV. A pipeline still loading its models ends at once. A process
 still running 10 s later is killed, and the log names it; a second Ctrl-C
-meanwhile only prints that the session is already stopping. Then, from a
-terminal, the viewer stays open to look back through the session (its last
-1 GiB, about three minutes with the images) until Enter or Ctrl-C; otherwise
-its server closes. The viewer's server belongs to the script, not to the
-pipeline, so it outlives a pipeline that crashed, and it ends with the script,
-even a killed one.
+meanwhile only prints that the session is already stopping. The viewer closes
+with the session.
 
 A session also stops when one of its processes ends: a camera that could not
 start (below), or the pipeline failing. The log names the process and its exit
@@ -214,5 +232,5 @@ view's landmarks and box drawn over its image) and `run_triangulation.py`
 points projected into their images) accept the same trial arguments, which is
 handy for isolating a stage or checking a rig and its calibration.
 `run_cameras.py` shows the attached cameras' images alone, before any
-calibration. Each serves its viewer as `run_pipeline.py` does; live, a camera
+calibration. Each serves its viewer at the URL it prints; live, a camera
 that stops is left out once it is offline, as in a session.

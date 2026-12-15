@@ -32,7 +32,7 @@ def calibrated():
 
 
 def person_meshes(view):
-    return [handle for _, handle in view._person[3]]
+    return [handle for _, handle in view.person.meshes]
 
 
 def test_it_is_served_on_this_computer_only(view):
@@ -97,7 +97,7 @@ def test_a_new_person_replaces_the_last(view):
 
 def test_images_are_shown_ten_times_a_second(view, monkeypatch):
     shown = []
-    monkeypatch.setattr(view, "_show_image", lambda index, rgb: shown.append(index))
+    monkeypatch.setattr(view, "show_image", lambda index, rgb: shown.append(index))
     for frame in range(80):                 # 2 s at 40 fps, the capture times jittered
         view.show(FrameResult(FrameStatus.LOST), [IMAGE, None],
                   START + frame / 40 + (0.002 if frame % 2 else -0.002))
@@ -105,7 +105,7 @@ def test_images_are_shown_ten_times_a_second(view, monkeypatch):
 
 
 def test_the_landmarks_are_drawn_where_the_camera_sees_them(view):
-    from rtcosmik.viewer.comfi_scene import camera_in_world
+    from rtcosmik.viewer.page import camera_in_world
     axes, centre = camera_in_world(view.calibration, 1)
     ahead, behind = centre + 2.0 * axes[:, 2], centre - 2.0 * axes[:, 2]
     pixels, in_front = view._pixels(1, np.array([ahead, behind]))

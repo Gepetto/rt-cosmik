@@ -72,11 +72,11 @@ skip() { printf 'SKIP  %-12s %s\n' "$1" "$2" | tee -a "${LOGS}/summary.txt"; }
 environment() {
   ffmpeg -version > /dev/null && v4l2-ctl --version && python3 -m pip check || return
   /usr/bin/python3 -c 'import rclpy, rtcosmik, pinocchio.casadi, acados_template' || return
-  python3 - "${MODE}" "${LOGS}/viewer.rrd" <<'PY_ENV'
+  python3 - "${MODE}" <<'PY_ENV'
 """Exercise the image's native, Python and viewer stack, with optional CUDA."""
 
 import sys
-from pathlib import Path
+import urllib.request
 
 import casadi
 import example_robot_data as erd
@@ -86,17 +86,15 @@ import onnxruntime as ort
 import pinocchio as pin
 import pinocchio.casadi as cpin
 import psutil
-import rerun as rr
-from rerun.chunk import RrdReader
 import scipy.signal
 import tensorrt as trt
 import torch
 import torchaudio
+import viser
 
 import acados_template  # noqa: F401
 import rtcosmik  # noqa: F401
-from rtcosmik.viewer.comfi_scene import ComfiScene
-from rtcosmik.viewer.server import RerunServer
+from rtcosmik.viewer.page import Body, Page
 
 
 def check_native():
@@ -117,34 +115,23 @@ def check_native():
     return human
 
 
-def check_viewer(human, destination):
-    """The viewer, independently of inference: its server listens on this
-    computer only, and the human posed over three frames is recorded and read back."""
-    server = RerunServer()
+def check_viewer(human):
+    """The viewer, independently of inference: its page is served on this
+    computer only, with the human posed on it."""
+    page = Page()
     try:
         listening = {tuple(connection.laddr)
-                     for connection in psutil.Process(server.pid).connections("inet")
+                     for connection in psutil.Process().connections("inet")
                      if connection.status == psutil.CONN_LISTEN}
-        assert {ip for ip, _ in listening} == {"127.0.0.1"}, listening
-        assert {server.grpc_port, server.web_port} <= {port for _, port in listening}
+        assert listening == {("127.0.0.1", page.port)}, listening
+        with urllib.request.urlopen(page.web_url, timeout=10) as answer:
+            assert b"viser" in answer.read().lower()
+        body = Body(page.server.scene, "/installation_check", human.model, human.visual_model)
+        body.pose(pin.neutral(human.model))
+        assert len(body.meshes) == len(human.visual_model.geometryObjects)
     finally:
-        server.close()
-    recording = rr.RecordingStream("installation_check")
-    recording.save(str(destination))
-    scene = ComfiScene(recording)
-    scene.add_body("installation_check", human.model, human.visual_model)
-    q = pin.neutral(human.model)
-    for frame in range(3):
-        recording.set_time("frame", sequence=frame)
-        q[0] = 0.05 * frame
-        scene.show(frame, {"installation_check": q})
-    recording.flush()
-    recording.disconnect()
-    bodies = {chunk.entity_path for chunk in RrdReader(str(destination)).store().stream()
-              if chunk.entity_path.startswith("/world/bodies/installation_check/")}
-    assert len(bodies) == len(human.visual_model.geometryObjects), bodies
-    print(f"Rerun {rr.__version__}: server on 127.0.0.1 only; "
-          f"the human, posed over three frames, recorded to {destination}")
+        page.close()
+    print(f"viser {viser.__version__}: the human, served on 127.0.0.1 only")
 
 
 def check_cuda():
@@ -193,7 +180,7 @@ if __name__ == "__main__":
     else:
         assert not torch.cuda.is_available(), "CPU mode must hide CUDA devices"
         print("GPU inference skipped: CPU-only check")
-    check_viewer(human, Path(sys.argv[2]))
+    check_viewer(human)
 
 PY_ENV
 }

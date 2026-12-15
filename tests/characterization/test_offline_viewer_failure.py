@@ -12,14 +12,15 @@ fixture (see test_pipeline_characterization.py); no GPU.
 import json
 import os
 import pty
+import re
 import select
 import subprocess
 import sys
 import time
+import urllib.request
 from pathlib import Path
 
 import pandas as pd
-import psutil
 import pytest
 
 from replay import fixture_dir, write_recorded_landmarks
@@ -35,8 +36,7 @@ pytestmark = pytest.mark.skipif(
 #: Runs run_pipeline.py (argv[2:]) with the viewer broken as argv[1] says ("none": working).
 LAUNCHER = '''
 import runpy, sys, threading
-import rerun
-from rtcosmik.viewer import server
+from rtcosmik.viewer.run_view import RunView
 
 MODE = sys.argv[1]
 
@@ -52,9 +52,9 @@ def broken(self, *args, **kwargs):
 
 
 if MODE == "start":
-    server.RerunServer.__init__ = cannot_start
+    RunView.__init__ = cannot_start
 elif MODE in ("raise", "hang"):
-    rerun.RecordingStream.log = broken
+    RunView.show = broken
 sys.argv = ["run_pipeline.py"] + sys.argv[2:]
 runpy.run_path("{script}", run_name="__main__")
 '''
@@ -95,10 +95,17 @@ def test_an_offline_run_survives_a_broken_viewer(mode, landmarks, tmp_path):
     assert info["frames_read"] == frames and info["joint_names"]
 
 
-def servers():
-    """The process ids of the Rerun servers running."""
-    return {process.pid for process in psutil.process_iter(["exe", "cmdline"])
-            if "rerun_cli" in " ".join(process.info["cmdline"] or [])}
+def page_url(said):
+    return re.search(r"\[VIZ\] viewer at (http://127\.0\.0\.1:\d+)", said).group(1)
+
+
+def answers(url):
+    """Whether the viewer's page is served at ``url``."""
+    try:
+        with urllib.request.urlopen(url, timeout=5) as page:
+            return page.status == 200
+    except OSError:
+        return False
 
 
 def command(launcher, landmarks, out, mode="none"):
@@ -120,17 +127,14 @@ def launcher(tmp_path):
 
 
 def test_an_offline_run_serves_its_viewer_and_closes_it(launcher, landmarks, tmp_path):
-    before = servers()
     run = subprocess.run(command(launcher, landmarks, tmp_path / "out"), capture_output=True,
                          text=True, timeout=600, stdin=subprocess.DEVNULL, env=ENV)
 
     assert run.returncode == 0, run.stderr[-3000:]
-    assert "[VIZ] viewer at http://127.0.0.1:" in run.stderr, run.stderr[-3000:]
-    assert servers() - before == set()      # without a terminal, closed with the run
+    assert not answers(page_url(run.stderr))      # without a terminal, closed with the run
 
 
 def test_from_a_terminal_the_viewer_stays_open_until_enter(launcher, landmarks, tmp_path):
-    before = servers()
     terminal, attached = pty.openpty()
     run = subprocess.Popen(command(launcher, landmarks, tmp_path / "out"), stdin=attached,
                            stdout=attached, stderr=attached, env=ENV)
@@ -145,7 +149,8 @@ def test_from_a_terminal_the_viewer_stays_open_until_enter(launcher, landmarks, 
                 except OSError:             # the run has ended: nothing more to read
                     break
         assert b"press Enter to close it" in said, said[-3000:].decode(errors="replace")
-        assert len(servers() - before) == 1      # the run is over, its viewer still open
+        url = page_url(said.decode(errors="replace"))
+        assert answers(url)      # the run is over, its viewer still open
         assert (tmp_path / "out" / "run_info.json").is_file()
 
         os.write(terminal, b"\n")
@@ -157,7 +162,7 @@ def test_from_a_terminal_the_viewer_stays_open_until_enter(launcher, landmarks, 
                 except OSError:
                     break
         assert run.wait(timeout=5) == 0
-        assert servers() - before == set()
+        assert not answers(url)
     finally:
         if run.poll() is None:
             run.kill()

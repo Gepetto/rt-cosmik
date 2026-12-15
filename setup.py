@@ -36,11 +36,7 @@ setup(
         "opencv-python",
         "pandas",
         "matplotlib",
-        # The viewer's server is this package's own program: the SDK and the
-        # viewer always match. Pinned exactly: Rerun's API changes between
-        # releases.
-        "rerun-sdk==0.46.1",
-        "viser==1.1.1",  # the live viewer
+        "viser==1.1.1",  # the viewer
         "quadprog",
         "pynput",
         "torch",

@@ -145,7 +145,7 @@ Without Docker, follow [`docker/Dockerfile`](https://github.com/Gepetto/rt-cosmi
 
 1. **numpy below 2**, which the compiled dependencies are built against.
 2. **PyTorch with CUDA**, then `ultralytics`, `opencv-python`,
-   `rerun-sdk` (the viewer), `pandas`, `quadprog`, `pynput`, `onnx` and `tensorrt`.
+   `viser` (the viewer), `pandas`, `quadprog`, `pynput`, `onnx` and `tensorrt`.
 3. **Pinocchio with CasADi support** (`-DBUILD_WITH_CASADI_SUPPORT=ON`), and
    **example-robot-data**, which provides the human model.
 4. **acados**, for the default solver backend. `scripts/bash/setup_env.sh --acados`,
@@ -259,8 +259,8 @@ it does not fall back to CPU. Use `--no-build` to check an existing image, and
 `RTCOSMIK_IMAGE` to select a tag other than `rt-cosmik:latest`.
 
 Both modes check Python/native bindings, unit tests, solver generation and
-manifests, and check the viewer: its server listens on this computer only, and a
-human posed over three frames is recorded to `viewer.rrd`. When the overlay is
+manifests, and check the viewer: its page, with a posed human, is served on this
+computer only. When the overlay is
 mounted, both also build it, import the bridge and inspect its launch arguments.
 GPU mode additionally checks PyTorch, TensorRT and ONNX Runtime CUDA inference,
 processes the sample videos, compares the results with motion capture, and
@@ -284,6 +284,6 @@ Then run the [sample trial](getting-started.md).
 | `No '<model>' detector engine for <N> camera(s)` | Build it, as the message says: `YOLO_EXPORT_MODELS=<model> BATCHES=<N> bash scripts/bash/fetch_models.sh`. |
 | `The generated acados OCP in ... does not match the current configuration` | A setting the solver is built from changed (it lists which). Regenerate with `run_ocp_codegen.py`. |
 | `Camera(s) [...] requested but not attached` | Check the cables and `v4l2-ctl --list-devices`, or request the cameras you have with `--cameras`. See [Live capture](live.md#which-cameras-are-used). |
-| The viewer page does not load | Use the URL the run prints: its ports move up from 9090 and 9876 when taken. From another computer, forward both over SSH: the viewer is served on this computer only. |
+| The viewer page does not load | Use the URL the run prints: its port moves up from 8080 when taken. From another computer, forward it over SSH (`ssh -L 8080:127.0.0.1:8080 <this computer>`): the viewer is served on this computer only. |
 | OpenCV windows do not open from Docker | On the host, `echo $DISPLAY` must be set, and `xhost +si:localuser:root` lets the container draw. |
 | `ImportError` on `pinocchio.casadi` | Pinocchio was built without CasADi support, or a pip CasADi wheel shadows the one it was built with. |

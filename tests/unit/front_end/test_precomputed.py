@@ -140,7 +140,7 @@ def test_replaying_landmarks_needs_neither_the_gpu_stack_nor_nlf():
     # Views moved out of rtcosmik.front_end.nlf.estimator, which imports torch and
     # ultralytics; nor does replaying landmarks load the viewer.
     code = ("import sys, json; import rtcosmik.front_end.precomputed; "
-            "print(json.dumps(sorted(m for m in ('torch', 'ultralytics', 'rerun', "
+            "print(json.dumps(sorted(m for m in ('torch', 'ultralytics', 'viser', "
             "'rtcosmik.front_end.nlf.estimator') if m in sys.modules)))")
     out = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True,
                          env={**os.environ, "PYTHONPATH": SRC}, check=True)

@@ -9,7 +9,7 @@
 #
 # Needs Docker; GPU runs also need the NVIDIA Container Toolkit. By default the
 # container sees the GPU, every camera (/dev), and the host network, so the URL the
-# viewer prints (http://127.0.0.1:9090/...) opens in the host's browser.
+# viewer prints (http://127.0.0.1:8080) opens in the host's browser.
 #
 # The calibration scripts and the ROS 2 bridge come with this checkout.
 #

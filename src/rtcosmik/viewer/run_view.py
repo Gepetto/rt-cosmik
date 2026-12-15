@@ -1,114 +1,162 @@
-"""What the viewer shows of a run, frame by frame, in Rerun.
-
-The scene (:class:`~rtcosmik.viewer.comfi_scene.ComfiScene`: the room, the
-cameras with their images, the person and the landmarks) and plots of the joint
-angles, the REBA score and each frame's status, laid out in one window with a
-timeline to scrub.
+"""What the viewer shows of an offline run: the person in the trial's room, the
+cameras with their images, and plots of the REBA score, the frames' status and
+the joint angles, with a slider to look back through the run.
 """
-import numpy as np
-import rerun as rr
-import rerun.blueprint as rrb
+from dataclasses import dataclass
+import time
 
-from rtcosmik.viewer.comfi_scene import ComfiScene
+import cv2
+import numpy as np
+from viser import uplot
+
+from rtcosmik.viewer.comfi_scene import Room
+from rtcosmik.viewer.live_view import LANDMARKS_RGB
+from rtcosmik.viewer.page import JPEG_QUALITY, Body, Page, finite_points
+from rtcosmik.viewer.timeline import Timeline
 
 #: Each frame's status, as plotted.
 STATUS_CODES = {"CALIBRATING": 0, "TRACKING": 1, "DEGRADED": 2, "LOST": 3}
-LANDMARKS_RGBA = (0.9, 0.15, 0.15, 1.0)
+#: The images kept a second: every one would take about 300 MB a minute with four cameras.
+IMAGES_PER_S = 10
+#: The plots are drawn anew this often (s), with at most this many points a line.
+PLOT_PERIOD, PLOT_POINTS = 1.0, 1000
+LINES = ("#1f77b4", "#ff7f0e", "#2ca02c", "#d62728", "#9467bd", "#8c564b", "#e377c2", "#7f7f7f",
+         "#bcbd22", "#17becf")
 
 
-def blueprint(camera_ids):
-    """The layout: the 3D scene over the REBA score and the frame status, beside
-    the camera images over the joint angles."""
-    return rrb.Blueprint(
-        rrb.Horizontal(
-            rrb.Vertical(
-                rrb.Spatial3DView(origin="world", name="3D"),
-                rrb.Horizontal(
-                    rrb.TimeSeriesView(origin="plots/reba", name="REBA score"),
-                    rrb.TimeSeriesView(origin="plots/status",
-                                       name="status: 0 calibrating, 1 tracking, 2 degraded, 3 lost")),
-                row_shares=[3, 1]),
-            rrb.Vertical(
-                rrb.Grid(*[rrb.Spatial2DView(origin=f"world/cameras/camera_{camera_id}/image",
-                                             name=f"camera {camera_id}")
-                           for camera_id in camera_ids]),
-                rrb.TimeSeriesView(origin="plots/joint_angles", name="joint angles (deg)",
-                                   plot_legend=rrb.PlotLegend(visible=False)),
-                row_shares=[2, 1]),
-            column_shares=[3, 2]),
-        collapse_panels=True)
+def add_plot(gui, title, names, colours=LINES, height=170):
+    """A line plot over time (s), empty: one line per name. Fill it with
+    :func:`plot`."""
+    return gui.add_uplot(
+        (np.zeros(1), *[np.zeros(1) for _ in names]),
+        (uplot.Series(label="time (s)"),
+         *[uplot.Series(label=name, stroke=colours[i % len(colours)], width=1.5)
+           for i, name in enumerate(names)]),
+        title=title, scales={"x": uplot.Scale(time=False)}, height=height,
+        legend=uplot.Legend(show=False))
 
 
-class RunView:
-    """What the viewer shows of a run; :meth:`show` takes each processed frame, in order.
+def plot(handle, times, values):
+    """Draw ``values`` ((n,) or (n, lines), NaN for none) at ``times``, thinned to
+    PLOT_POINTS."""
+    step = len(times) // PLOT_POINTS + 1
+    times, values = np.asarray(times, float)[::step], np.asarray(values, float)[::step]
+    handle.data = (times, *values.reshape(len(times), -1).T)
+    finite = values[np.isfinite(values)]
+    if len(finite):         # the page cannot find the range of a line with a NaN itself
+        low, high = float(finite.min()), float(finite.max())
+        margin = 0.05 * (high - low) or 1.0
+        handle.scales = {"x": uplot.Scale(time=False),
+                         "y": uplot.Scale(range=(low - margin, high + margin))}
+
+
+@dataclass
+class _State:
+    """What a frame's drawing needs."""
+    status: str
+    q: np.ndarray
+    markers: np.ndarray
+    reba: float
+    images: dict        # camera index -> JPEG, the newest at that frame
+
+
+class RunView(Page):
+    """The page of an offline run; :meth:`show` takes each processed frame, in order.
 
     Args:
-        recording: a ``rerun.RecordingStream``.
         joint_names: the names of q's entries (``settings.joint_angles_names``):
             the free flyer's 7, then the joint angles, in radians.
-        fs: the frame rate, for the timeline in seconds.
-        calibration, assets: the run's calibration and the trial's room, as
-            :class:`~rtcosmik.viewer.comfi_scene.ComfiScene` takes them.
-        images_per_s: live, the most camera images sent a second (with the
-            landmarks drawn on them), from their capture times; None sends
-            every frame's.
+        fs: the frame rate.
+        calibration: the run's :class:`~rtcosmik.calibration.Calibration`.
+        assets: the trial's :class:`~rtcosmik.viewer.comfi_scene.TrialAssets`,
+            or None for a bare floor.
     """
 
-    def __init__(self, recording, joint_names, fs, calibration=None, assets=None,
-                 images_per_s=None):
-        self.recording, self.fs = recording, fs
-        self.images_per_s, self._images_due = images_per_s, None
-        cameras = [] if calibration is None else list(calibration.cameras or ())
-        recording.send_blueprint(blueprint(cameras))
-        self.scene = ComfiScene(recording, calibration, assets)
-        recording.log("plots/joint_angles",
-                      rr.SeriesLines(names=[name.split("[")[0] for name in joint_names[7:]]),
-                      static=True)
+    def __init__(self, joint_names, fs, calibration=None, assets=None):
+        cameras = [] if calibration is None else (
+            calibration.cameras or range(calibration.num_cameras))
+        super().__init__(cameras, calibration)
+        self.fs = fs
+        self.person = None
+        self.room = Room(self.server.scene, assets, calibration)
+        self._newest, self._images_due = {}, 0.0      # images: camera index -> JPEG
+        self._shown = None                            # the images on the page
+        self._times, self._status_codes, self._scores, self._angles = [], [], [], []
+        self._plotted = time.monotonic()
+        gui = self.server.gui
+        self.timeline = Timeline(self, fs, self._draw)
+        self._status = gui.add_text("status", "", disabled=True)
+        self._reba = gui.add_text("REBA", "", disabled=True)
+        self._joints = len(joint_names) - 7
+        panel = gui.add_panel()
+        with panel.add_tab("Plots"):
+            self.plots = {
+                "reba": add_plot(gui, "REBA score", ["REBA"]),
+                "status": add_plot(gui, "0 calibrating, 1 tracking, 2 degraded, 3 lost",
+                                   ["status"]),
+                "joint_angles": add_plot(gui, "joint angles (deg)",
+                                         [name.split("[")[0] for name in joint_names[7:]],
+                                         height=260)}
+        panel.dock_left()
+        panel.set_width(360)
 
-    def show(self, frame, result, images=None, time=None):
-        """Show one frame: its :class:`~rtcosmik.pipeline.frame_pipeline.FrameResult`,
-        and the camera images it was computed from (in the calibration's order).
-
-        ``frame`` counts the frames processed. ``time`` is when the frame was
-        captured, in seconds since the epoch (live), or None for ``frame / fs``
-        from the start (a recording, processed frame by frame).
-        """
-        recording = self.recording
-        recording.set_time("frame", sequence=frame)
-        if time is None:
-            recording.set_time("time", duration=frame / self.fs)
-        else:
-            recording.set_time("time", timestamp=time)
-        recording.log("plots/status", rr.Scalars(STATUS_CODES[result.status.name]))
-        if images is not None and not self._images_now(time):
-            images = None
-        if images is not None:
-            self.scene.show_images(images)
+    def show(self, frame, result, images=None):
+        """Show one frame, counted from the run's first: its
+        :class:`~rtcosmik.pipeline.frame_pipeline.FrameResult`, and the camera
+        images it was computed from (BGR, in the calibration's order)."""
         if result.calibrated_model is not None:
-            calibrated = result.calibrated_model
-            self.scene.add_body("person", calibrated.model, calibrated.visual_model)
-        if result.markers is None:
-            # A lost frame: the last landmarks are not left on screen as if measured.
-            self.scene.clear_markers("landmarks")
-            self.scene.show(frame)
-        else:
-            self.scene.set_markers("landmarks", result.markers, LANDMARKS_RGBA,
-                                   in_images=images is not None)
-            self.scene.show(frame, {"person": result.q} if "person" in self.scene.bodies else None)
-            recording.log("plots/joint_angles",
-                          rr.Scalars(np.degrees(np.asarray(result.q[7:], dtype=float))))
-        if result.reba is not None:
-            recording.log("plots/reba", rr.Scalars(result.reba["reba"]))
+            if self.person is not None:
+                self.person.remove()
+            self.person = Body(self.server.scene, "/person", result.calibrated_model.model,
+                               result.calibrated_model.visual_model)
+        seconds = frame / self.fs
+        if images is not None and seconds >= self._images_due:
+            self._images_due = seconds + 1.0 / IMAGES_PER_S - 0.5 / self.fs
+            points = [finite_points(result.markers, LANDMARKS_RGB)]
+            self._newest = {index: _jpeg(self.with_points(index, image, points))
+                            for index, image in enumerate(images) if image is not None}
+        reba = np.nan if result.reba is None else float(result.reba["reba"])
+        self._times.append(seconds)
+        self._status_codes.append(STATUS_CODES[result.status.name])
+        self._scores.append(reba)
+        self._angles.append(np.full(self._joints, np.nan) if result.q is None
+                            else np.degrees(np.asarray(result.q[7:], dtype=float)))
+        self.timeline.add(frame, _State(result.status.name.lower(), result.q, result.markers,
+                                        reba, self._newest))
+        if time.monotonic() - self._plotted > PLOT_PERIOD:
+            self.draw_plots()
 
-    def _images_now(self, time):
-        """Whether to send the images of the frame captured at ``time``: every
-        frame's, unless ``images_per_s`` is set (live). One up to half a frame
-        early counts, for the jitter of the cameras' clocks."""
-        if self.images_per_s is None or time is None:
-            return True
-        if self._images_due is not None and time < self._images_due - 0.5 / self.fs:
-            return False
-        period = 1.0 / self.images_per_s
-        on_time = self._images_due is not None and time - self._images_due < period
-        self._images_due = (self._images_due if on_time else time) + period
-        return True
+    def _draw(self, frame, state):
+        # Landmarks, body and robot move together on the page.
+        with self.server.atomic():
+            self._status.value = state.status
+            self._reba.value = "" if np.isnan(state.reba) else f"{state.reba:.0f}"
+            # A lost frame: the last person is not left on the page as if measured.
+            if self.person is not None:
+                self.person.pose(state.q)
+            self.set_points("landmarks", state.markers, LANDMARKS_RGB)
+            self.room.show(frame)
+        if state.images is not self._shown:
+            self._shown = state.images
+            for index, jpeg in state.images.items():
+                self.show_image(index, cv2.cvtColor(cv2.imdecode(jpeg, cv2.IMREAD_COLOR),
+                                                    cv2.COLOR_BGR2RGB))
+
+    def draw_plots(self):
+        """Draw the plots up to the last frame shown; at the end of a run, the whole of it."""
+        if not self._times:
+            return
+        plot(self.plots["reba"], self._times, self._scores)
+        plot(self.plots["status"], self._times, self._status_codes)
+        plot(self.plots["joint_angles"], self._times, self._angles)
+        self._plotted = time.monotonic()
+
+    def close(self):
+        """Stop the server."""
+        self.timeline.pause()
+        super().close()
+
+
+def _jpeg(rgb):
+    return cv2.imencode(".jpg", cv2.cvtColor(rgb, cv2.COLOR_RGB2BGR),
+                        [cv2.IMWRITE_JPEG_QUALITY, JPEG_QUALITY])[1]

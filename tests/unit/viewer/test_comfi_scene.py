@@ -1,26 +1,21 @@
-"""The COMFI scene, logged to Rerun: what it resolves from the dataset, what it
-draws, and that it degrades.
+"""A COMFI trial's room: what it resolves from the dataset, what it draws, and
+that it degrades.
 
-The scene is logged to a recording saved in a file and read back. The dataset
-tests run on one COMFI trial when ``COMFI_ROOT`` names the dataset's root, and
-are skipped otherwise; the camera tests on the sample trial's calibration
-(scripts/bash/fetch_sample.sh).
+The dataset tests run on one COMFI trial when ``COMFI_ROOT`` names the dataset's
+root, and are skipped otherwise.
 """
 import os
 import sys
 from pathlib import Path
 
 import numpy as np
-import pinocchio as pin
 import pytest
 
 sys.path.insert(0, os.path.abspath(
     os.path.join(os.path.dirname(__file__), "..", "..", "..", "src")))
 
-from rtcosmik.calibration import Calibration      # noqa: E402
-from rtcosmik.viewer.comfi_scene import ComfiScene, TrialAssets      # noqa: E402
-
-from .recording import Recorded      # noqa: E402
+from rtcosmik.viewer.comfi_scene import Room, TrialAssets      # noqa: E402
+from rtcosmik.viewer.page import Page      # noqa: E402
 
 COMFI = Path(os.environ.get("COMFI_ROOT", ""))
 needs_comfi = pytest.mark.skipif(not os.environ.get("COMFI_ROOT")
@@ -30,10 +25,17 @@ SAMPLE_CAMERAS = Path(__file__).resolve().parents[3] / "data" / "comfi_sample" /
 needs_sample = pytest.mark.skipif(not SAMPLE_CAMERAS.is_dir(), reason="sample trial not fetched")
 
 
-def camera_in_world(calibration, index):
-    """Camera ``index``'s axes and centre in the world, from its calibration."""
-    R, T = calibration.projections[index][:, :3], calibration.projections[index][:, 3]
-    return calibration.world_R @ R.T, calibration.world_R @ (-R.T @ T) + calibration.world_T
+@pytest.fixture
+def page():
+    page = Page()
+    yield page
+    page.close()
+
+
+def drawn(page):
+    """The names of what the room added to the page, with their handles."""
+    return {name: handle for name, handle in page.server.scene._handle_from_node_name.items()
+            if name.startswith("/room")}
 
 
 def human():
@@ -41,37 +43,31 @@ def human():
     return robex.human.HumanLoader(height=1.70, weight=51.0, gender="f").robot
 
 
-def test_without_a_dataset_the_scene_is_bare(tmp_path):
+def test_without_a_dataset_the_room_is_empty(page):
     assets = TrialAssets.resolve(None, None, None)
     assert assets.missing == ["dataset"]
-    recorded = Recorded(tmp_path / "scene.rrd")
-    scene = ComfiScene(recorded.stream, assets=assets)
-    assert scene.robot is None
-    rows = recorded.read()
-    assert not Recorded.under(rows, "/world/room")          # no table, plates or robot
-    assert "/world" in rows                                 # the world, z up, is still there
+    Room(page.server.scene, assets).show(0)
+    assert not drawn(page)
 
 
-def test_missing_assets_are_listed_not_raised(tmp_path):
+def test_missing_assets_are_listed_not_raised(page, tmp_path):
     (tmp_path / "robot" / "robot_in_world").mkdir(parents=True)          # looks like COMFI
     assets = TrialAssets.resolve(tmp_path, "0000", "RobotWelding")
     assert "robot base pose" in assets.missing
     assert assets.robot_base is None
-    recorded = Recorded(tmp_path / "scene.rrd")
-    ComfiScene(recorded.stream, assets=assets)              # and it still draws
-    assert not Recorded.under(recorded.read(), "/world/room/robot")
+    Room(page.server.scene, assets).show(0)              # and it still draws
+    assert not drawn(page)
 
 
-def test_another_dataset_gets_no_comfi_room(tmp_path):
+def test_another_dataset_gets_no_comfi_room(page, tmp_path):
     """Same layout, not COMFI: even with a forces/ folder and a task named like
     a COMFI bench task, no plates, table or robot are invented."""
     (tmp_path / "forces").mkdir()
     for task in ("Screwing", "RobotWelding"):
         assets = TrialAssets.resolve(tmp_path, "S01", task)
         assert assets.table is None and assets.force_plates == () and assets.robot_base is None
-        recorded = Recorded(tmp_path / f"{task}.rrd")
-        ComfiScene(recorded.stream, assets=assets)
-        assert not Recorded.under(recorded.read(), "/world/room")
+        Room(page.server.scene, assets)
+        assert not drawn(page)
 
 
 @needs_comfi
@@ -112,84 +108,34 @@ def test_work_bench_tasks_get_the_bench():
         assert table is not None and table["height"] < 0.9
 
 
+def test_the_room_is_drawn_and_the_robot_moves(page):
+    base = np.eye(4)
+    base[:3, 3] = [1.0, 0.5, 0.8]
+    states = {0: np.zeros(7), 5: np.full(7, 0.5)}
+    table = {"pose": np.eye(4), "size": (1.2, 0.7), "height": 0.8}
+    room = Room(page.server.scene, TrialAssets(robot_base=base, robot_joints=states, table=table,
+                                               force_plates=(((0.5, 0.6), (-0.8, -0.3)),)))
+    names = set(drawn(page))
+    assert "/room/force_plates/0" in names
+    assert {"/room/table/top", *(f"/room/table/leg_{i}" for i in range(4))} <= names
+
+    def links():
+        return np.array([handle.position for _, handle in room.robot.meshes])
+    room.show(0)
+    first = links()
+    room.show(5)
+    moved = links()
+    assert len(first) and not np.allclose(first, moved)
+    room.show(6)                          # no state at this frame: it keeps the last
+    np.testing.assert_array_equal(links(), moved)
+
+
 @needs_comfi
-def test_scene_draws_the_room_and_follows_the_robot(tmp_path):
+def test_a_trials_robot_moves_with_its_recorded_states(page):
     assets = TrialAssets.resolve(COMFI, "1012", "RobotWelding")
-    recorded = Recorded(tmp_path / "scene.rrd")
-    scene = ComfiScene(recorded.stream, assets=assets)
-    frames = sorted(assets.robot_joints)
-    first = frames[len(frames) // 2]
-    # A later frame where the robot has moved.
-    later = next(frame for frame in frames[frames.index(first):]
-                 if np.abs(assets.robot_joints[frame] - assets.robot_joints[first]).max() > 0.2)
-    for frame in (first, later):
-        recorded.stream.set_time("frame", sequence=frame)
-        scene.show(frame)
-    rows = recorded.read()
-
-    assert len(Recorded.at(rows, "/world/room/table", "Boxes3D:half_sizes")) == 5  # top, 4 legs
-    assert len(Recorded.at(rows, "/world/room/force_plates", "Boxes3D:half_sizes")) == 5
-    link = [path for path in Recorded.under(rows, "/world/room/robot/") if "link4" in path][0]
-    assert Recorded.at(rows, link, "Mesh3D:triangle_indices")     # its Collada meshes, drawn
-    assert not np.allclose(Recorded.at(rows, link, "Transform3D:translation", first),
-                           Recorded.at(rows, link, "Transform3D:translation", later))
-
-
-def test_a_body_is_drawn_from_its_loaded_meshes_and_posed(tmp_path):
-    person = human()
-    recorded = Recorded(tmp_path / "scene.rrd")
-    scene = ComfiScene(recorded.stream)
-    scene.add_body("estimate", person.model, person.visual_model)
-    recorded.stream.set_time("frame", sequence=3)
-    scene.show(3, {"estimate": person.q0})
-    rows = recorded.read()
-
-    geometries = person.visual_model.geometryObjects
-    assert len(Recorded.under(rows, "/world/bodies/estimate/")) == len(geometries)
-    data, placements = person.model.createData(), pin.GeometryData(person.visual_model)
-    pin.forwardKinematics(person.model, data, person.q0)
-    pin.updateGeometryPlacements(person.model, data, person.visual_model, placements)
-    for geometry, placement in zip(geometries, placements.oMg):
-        path = f"/world/bodies/estimate/{geometry.name}"
-        assert len(Recorded.at(rows, path, "Mesh3D:triangle_indices")) == geometry.geometry.num_tris
-        np.testing.assert_allclose(Recorded.at(rows, path, "Transform3D:translation", 3),
-                                   [placement.translation], atol=1e-6)
-
-
-@needs_sample
-def test_the_cameras_are_placed_and_show_their_images(tmp_path):
-    calibration = Calibration.load(SAMPLE_CAMERAS, [0, 2, 4, 6])
-    recorded = Recorded(tmp_path / "scene.rrd")
-    scene = ComfiScene(recorded.stream, calibration)
-    recorded.stream.set_time("frame", sequence=0)
-    scene.show_images([np.full((720, 1280, 3), 128, np.uint8)] * 4)
-    rows = recorded.read()
-
-    for index, camera_id in enumerate(calibration.cameras):
-        _, centre = camera_in_world(calibration, index)
-        path = f"/world/cameras/camera_{camera_id}"
-        np.testing.assert_allclose(Recorded.at(rows, path, "Transform3D:translation"), [centre],
-                                   atol=1e-6)
-        assert Recorded.at(rows, f"{path}/image", "Pinhole:resolution") == [[640, 360]]
-        assert Recorded.at(rows, f"{path}/image", "EncodedImage:media_type", 0) == ["image/jpeg"]
-
-
-@needs_sample
-def test_landmarks_are_drawn_and_projected_into_each_camera(tmp_path):
-    calibration = Calibration.load(SAMPLE_CAMERAS, [0, 2, 4, 6])
-    recorded = Recorded(tmp_path / "scene.rrd")
-    scene = ComfiScene(recorded.stream, calibration)
-    recorded.stream.set_time("frame", sequence=0)
-    scene.show_images([np.full((720, 1280, 3), 128, np.uint8)] * 4)
-    axes, centre = camera_in_world(calibration, 0)
-    ahead = centre + 2.0 * axes[:, 2]          # on camera 0's optical axis
-    scene.set_markers("landmarks", [ahead, [np.nan] * 3])
-    rows = recorded.read()
-
-    np.testing.assert_allclose(Recorded.at(rows, "/world/markers/landmarks",
-                                           "Points3D:positions", 0), [ahead], atol=1e-5)
-    # Seen at the principal point, in the image shrunk to 640 px wide.
-    K = np.asarray(calibration.intrinsics[0]) * 0.5
-    pixels = Recorded.at(rows, f"/world/cameras/camera_{calibration.cameras[0]}/image/landmarks",
-                         "Points2D:positions", 0)
-    np.testing.assert_allclose(pixels, [[K[0, 2], K[1, 2]]], atol=1e-3)
+    room = Room(page.server.scene, assets)
+    positions = []
+    for frame in (min(assets.robot_joints), max(assets.robot_joints)):
+        room.show(frame)
+        positions.append(np.array([handle.position for _, handle in room.robot.meshes]))
+    assert not np.allclose(*positions)

@@ -15,7 +15,6 @@ import time
 from dataclasses import replace
 
 import numpy as np
-import rerun as rr
 
 from rtcosmik.config_loader import settings
 from rtcosmik.model_weights import detection_for
@@ -29,8 +28,8 @@ from rtcosmik.saver.csv_saver import REBA_COLUMNS, CSVSaver, frame_rows, reba_ro
 from rtcosmik.saver.hotkeys import TerminalHotkeys
 from rtcosmik.viewer.async_display import AsyncDisplay
 from rtcosmik.viewer.comfi_scene import TrialAssets
+from rtcosmik.viewer.page import keep_open, start_page
 from rtcosmik.viewer.run_view import RunView
-from rtcosmik.viewer.server import flush_recording, keep_open, start_viewer
 from rtcosmik.utils.dataset import (
     TRIAL_CLI_EPILOG, add_trial_arguments, load_subject, load_trial, run_variant)
 from rtcosmik.pipeline.pipeline import PipelineProcess
@@ -66,39 +65,17 @@ def _calibrated_kinematics(calibrated):
 
 
 
-def _run_view(recording, calibration, args):
-    """What the viewer shows of this run. A dataset trial is drawn in the room it
+def _run_view(calibration, args):
+    """The viewer's page for this run. A dataset trial is drawn in the room it
     was recorded in (settings.viewer_scene); anything else, or a room that
-    cannot be resolved, is the bare scene. Run on the display thread."""
+    cannot be resolved, is the bare scene."""
     assets = None
     if settings.viewer_scene and args.dataset:
         try:
             assets = TrialAssets.resolve(args.dataset, args.participant, args.task)
         except Exception as exc:
             LOGGER.warning("[VIZ] room not drawn (%s: %s)", type(exc).__name__, exc)
-    return RunView(recording, settings.joint_angles_names, settings.fs, calibration, assets)
-
-
-def _show(view, recording, calibration, args, frame, result, images):
-    """Draw one frame, setting the viewer up on the first. Run on the display thread."""
-    if "run" not in view:
-        view["run"] = _run_view(recording, calibration, args)
-    view["run"].show(frame, result, images)
-
-
-def _close_viewer(server, recording, interrupted):
-    """End an offline run's viewer; after a complete run, from a terminal, it
-    stays open until Enter."""
-    if server is None:
-        return
-    try:
-        sent = flush_recording(recording, LOGGER)
-        if not interrupted:
-            keep_open(server)
-        if sent:
-            recording.disconnect()
-    finally:
-        server.close()
+    return RunView(settings.joint_angles_names, settings.fs, calibration, assets)
 
 
 def main(args):
@@ -225,20 +202,10 @@ def main(args):
     else: # offline mode
 
         # --- 1. THE VIEWER ---
-        # Its server is a process of its own, on this computer only, that ends
-        # with the run. Every viewer call after this one runs on the display
-        # thread (AsyncDisplay): a viewer that fails or stops answering is left
+        # Every call that draws a frame runs on the display thread
+        # (AsyncDisplay): a viewer that fails or stops answering is left
         # behind, and the run goes on.
-        server, recording = start_viewer(LOGGER), None
-        if server is not None:
-            try:
-                recording = rr.RecordingStream("rtcosmik")
-                recording.connect_grpc(server.grpc_url)
-            except Exception as exc:
-                server.close()
-                server = None
-                LOGGER.warning("[VIZ] no viewer (%s: %s); the run goes on without it",
-                               type(exc).__name__, exc)
+        view = start_page(lambda: _run_view(calibration, args), LOGGER)
 
         paths = video_paths
         NUM_CAMERAS = len(paths)
@@ -254,9 +221,8 @@ def main(args):
         saver = front_end = calibrated = calibration_ms = None
         frames_read = frames_written = 0
         interrupted = False
-        display = AsyncDisplay(enabled=server is not None, logger=LOGGER)
+        display = AsyncDisplay(enabled=view is not None, logger=LOGGER)
         display.__enter__()
-        view = {}   # "run": what draws the run, set up by the first frame drawn
         stage_ms = {"read": [], "pose": [], "reconstruct": [], "ik": [],
                     "display": [], "save": [], "frame": []}
         # The pose estimator's own split of its time (NLF reports it).
@@ -344,7 +310,7 @@ def main(args):
                     result, markers=None if result.markers is None else result.markers.copy(),
                     q=None if result.q is None else np.array(result.q, copy=True))
                 display.submit(lambda frame=frames_read - 1, shown=shown, images=frames:
-                               _show(view, recording, calibration, args, frame, shown, images),
+                               view.show(frame, shown, images),
                                keep=result.calibrated_model is not None)
                 display_ms = (time.perf_counter() - t_disp0) * 1e3
                 if result.status is FrameStatus.LOST:
@@ -387,6 +353,8 @@ def main(args):
             # What was processed is kept, summed up and recorded as interrupted.
             LOGGER.warning("[STOP] interrupted after %d frames", frames_read)
         display.close()
+        if display.enabled:
+            view.draw_plots()       # of the whole run
 
         # Timing summary. Medians, because the first frames include model
         # calibration and solver warm-up and would drag a mean.
@@ -495,7 +463,11 @@ def main(args):
             "%s: %d frames read, %d rows written to %s",
             "Interrupted" if interrupted else "Finished", frames_read, frames_written, out_dir,
         )
-        _close_viewer(server, recording, interrupted)
+        if view is not None:
+            # After a complete run, from a terminal, the viewer stays open until Enter.
+            if not interrupted:
+                keep_open(view)
+            view.close()
         if interrupted:
             sys.exit(130)
 

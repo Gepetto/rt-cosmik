@@ -1,103 +1,123 @@
-"""What the viewer shows of a run, frame by frame (RunView), read back from a recording."""
-import os
-import sys
+"""The offline run's page (RunView): each frame, the plots, and looking back (Timeline)."""
+import threading
+import time
+from types import SimpleNamespace
 
 import numpy as np
+import pytest
 
-sys.path.insert(0, os.path.abspath(
-    os.path.join(os.path.dirname(__file__), "..", "..", "..", "src")))
+from rtcosmik.calibration import Calibration
+from rtcosmik.config_loader import settings
+from rtcosmik.pipeline.frame_pipeline import CalibratedModel, FrameResult, FrameStatus
+from rtcosmik.viewer.page import Page
+from rtcosmik.viewer.run_view import RunView
+from rtcosmik.viewer.timeline import Timeline
 
-from rtcosmik.calibration import Calibration      # noqa: E402
-from rtcosmik.config_loader import settings      # noqa: E402
-from rtcosmik.pipeline.frame_pipeline import CalibratedModel, FrameResult, FrameStatus  # noqa: E402
-from rtcosmik.viewer.run_view import RunView      # noqa: E402
-
-from .recording import Recorded      # noqa: E402
-from .test_comfi_scene import SAMPLE_CAMERAS, human, needs_sample      # noqa: E402
+from .test_comfi_scene import SAMPLE_CAMERAS, human, needs_sample
 
 FS = 40
+MARKERS = np.arange(len(settings.marker_names) * 3, dtype=float).reshape(-1, 3) / 100
 
 
-def frames(recorded):
-    """A calibration, a tracked frame, then a lost one, shown in turn."""
+@pytest.fixture
+def view():
+    """A run of three frames: calibrated, tracked 1 cm further, then lost."""
+    view = RunView(settings.joint_angles_names, FS)
     person = human()
     calibrated = CalibratedModel(person.model, person.model.createData(), person.visual_model,
                                  person.collision_model)
     q = np.array(person.q0, dtype=float)
     q[7 + 3] = 0.5      # a knee bent, 28.6 degrees
-    markers = np.arange(len(settings.marker_names) * 3, dtype=float).reshape(-1, 3) / 100
-    view = RunView(recorded.stream, settings.joint_angles_names, FS)
-    view.show(0, FrameResult(FrameStatus.CALIBRATING, markers=markers, q=q,
+    view.show(0, FrameResult(FrameStatus.CALIBRATING, markers=MARKERS, q=q,
                              calibrated_model=calibrated))
-    view.show(1, FrameResult(FrameStatus.TRACKING, markers=markers + 0.01, q=q,
+    view.show(1, FrameResult(FrameStatus.TRACKING, markers=MARKERS + 0.01, q=q,
                              reba={"reba": 4}))
     view.show(2, FrameResult(FrameStatus.LOST))
-    return q, markers, recorded.read()
+    yield view
+    view.close()
 
 
-def test_a_tracked_frame_is_drawn_and_plotted(tmp_path):
-    q, markers, rows = frames(Recorded(tmp_path / "run.rrd"))
-
-    assert Recorded.under(rows, "/world/bodies/person/")       # the calibrated person
-    np.testing.assert_allclose(Recorded.at(rows, "/world/markers/landmarks",
-                                           "Points3D:positions", 1), markers + 0.01)
-    np.testing.assert_allclose(Recorded.at(rows, "/plots/joint_angles", "Scalars:scalars", 1),
-                               np.degrees(q[7:]), atol=1e-9)
-    assert Recorded.at(rows, "/plots/reba", "Scalars:scalars", 1) == [4.0]
-    assert Recorded.at(rows, "/plots/status", "Scalars:scalars", 0) == [0.0]   # calibrating
-    assert Recorded.at(rows, "/plots/status", "Scalars:scalars", 1) == [1.0]   # tracking
+def landmarks(view):
+    return view._points["landmarks"][0].points
 
 
-def test_a_lost_frame_clears_the_landmarks(tmp_path):
-    # The last landmarks would otherwise stay on screen as if still measured.
-    _, _, rows = frames(Recorded(tmp_path / "run.rrd"))
-
-    assert Recorded.at(rows, "/plots/status", "Scalars:scalars", 2) == [3.0]
-    assert Recorded.at(rows, "/world/markers/landmarks", "Clear:is_recursive", 2) is not None
-    assert [frame for frame, values in rows["/plots/joint_angles"]
-            if "Scalars:scalars" in values] == [0, 1]
+def someone_moves(timeline, frame):
+    """As the browser does: the value, then the event with who moved it."""
+    timeline.slider._impl.value = frame
+    timeline._on_slider(SimpleNamespace(client=object()))
 
 
-def test_a_live_frame_is_placed_at_its_capture_time(tmp_path):
-    # Live, the pipeline skips camera frames when it falls behind: on the
-    # timeline they show as gaps in real time.
-    import datetime
-    recorded = Recorded(tmp_path / "run.rrd")
-    view = RunView(recorded.stream, settings.joint_angles_names, FS)
-    captured = 1_765_650_000.25           # seconds since the epoch
-    view.show(7, FrameResult(FrameStatus.LOST), time=captured)
-    rows = recorded.read(timeline="time")
+def test_the_page_follows_the_run(view):
+    assert view.timeline.slider.value == 2 and view._status.value == "lost"
+    # The last person would otherwise stay on screen as if still measured.
+    assert len(landmarks(view)) == 0
+    assert not any(handle.visible for _, handle in view.person.meshes)
 
-    (when, _), = [row for row in rows["/plots/status"] if row[0] is not None]
-    expected = datetime.datetime.fromtimestamp(captured, datetime.timezone.utc).replace(tzinfo=None)
-    assert abs(when - expected) < datetime.timedelta(microseconds=1)    # float seconds
+
+def test_the_slider_shows_an_earlier_frame_again(view):
+    someone_moves(view.timeline, 1)
+
+    np.testing.assert_allclose(landmarks(view), MARKERS + 0.01, atol=1e-6)
+    assert all(handle.visible for _, handle in view.person.meshes)
+    assert (view._status.value, view._reba.value) == ("tracking", "4")
+    assert view.timeline._time.value == "0.03"
+
+
+def test_a_run_going_on_does_not_take_the_page_from_who_looks_back(view):
+    someone_moves(view.timeline, 1)
+    view.show(3, FrameResult(FrameStatus.LOST))
+    assert view.timeline.slider.value == 1 and view.timeline.slider.max == 3
+
+    someone_moves(view.timeline, 3)             # back at the end, it follows again
+    view.show(4, FrameResult(FrameStatus.LOST))
+    assert view.timeline.slider.value == 4
+
+
+def test_the_plots_hold_the_whole_run(view):
+    view.draw_plots()
+
+    times, angles = view.plots["joint_angles"].data[0], np.array(view.plots["joint_angles"].data[1:])
+    np.testing.assert_allclose(times, [0.0, 1 / FS, 2 / FS])
+    assert angles[3, 1] == pytest.approx(np.degrees(0.5))
+    assert np.isnan(angles[:, 2]).all()         # lost: nothing measured
+    np.testing.assert_array_equal(view.plots["status"].data[1], [0, 1, 3])
+    np.testing.assert_array_equal(view.plots["reba"].data[1], [np.nan, 4, np.nan])
 
 
 @needs_sample
-def test_live_images_are_sent_at_most_ten_times_a_second(tmp_path):
-    # Images are most of what the viewer is sent (about 32 kB each); a link
-    # that cannot carry them all would leave the viewer further and further
-    # behind. The landmarks in the images go with them, to stay on the image
-    # they were seen in; the rest is sent for every frame.
-    calibration = Calibration.load(SAMPLE_CAMERAS, [0, 2])
-    recorded = Recorded(tmp_path / "run.rrd")
-    view = RunView(recorded.stream, settings.joint_angles_names, FS, calibration, images_per_s=10)
-    markers = np.zeros((len(settings.marker_names), 3)) + [0.0, 0.0, 1.0]
-    q = np.array(human().q0, dtype=float)
-    image = np.full((720, 1280, 3), 128, np.uint8)
-    start = 1_765_650_000.0
-    for frame in range(2 * FS):               # 2 s at 40 fps, the capture times jittered
-        captured = start + frame / FS + (0.002 if frame % 2 else -0.002)
-        view.show(frame, FrameResult(FrameStatus.TRACKING, markers=markers, q=q), [image, image],
-                  time=captured)
-    rows = recorded.read()
+def test_looking_back_shows_the_images_of_then():
+    view = RunView(settings.joint_angles_names, FS, Calibration.load(SAMPLE_CAMERAS, [0, 2]))
+    try:
+        for frame in range(FS):         # 1 s, each frame a little brighter
+            image = np.full((720, 1280, 3), 5 * frame, np.uint8)
+            view.show(frame, FrameResult(FrameStatus.LOST), [image, image])
+        kept = {id(state.images) for state in view.timeline._states}
+        assert len(kept) == 10          # images are kept ten times a second
+        someone_moves(view.timeline, 9)
+        assert abs(view._images[0].image.mean() - 5 * 8) < 2    # frame 8's, the last before it
+    finally:
+        view.close()
 
-    def frames_with(path, component):
-        return [frame for frame, values in rows.get(path, [])
-                if frame is not None and component in values]
-    for camera_id in calibration.cameras:
-        shown = frames_with(f"/world/cameras/camera_{camera_id}/image", "EncodedImage:blob")
-        assert len(shown) == 20 and shown[0] == 0
-        assert frames_with(f"/world/cameras/camera_{camera_id}/image/landmarks",
-                           "Points2D:positions") == shown
-    assert len(frames_with("/world/markers/landmarks", "Points3D:positions")) == 2 * FS
+
+def test_it_plays_at_the_runs_speed_up_to_the_end():
+    page, drawn, done = Page(), [], threading.Event()
+    try:
+        def draw(frame, state):
+            drawn.append((frame, state, time.monotonic()))
+            if frame == 19:
+                done.set()
+        timeline = Timeline(page, FS, draw, follow=False)
+        for frame in range(20):
+            timeline.add(frame, f"state {frame}")
+        assert not drawn
+        timeline.go(0)
+        started = time.monotonic()
+        timeline.play()
+        assert done.wait(5.0)
+        assert 0.4 < time.monotonic() - started < 1.0       # 19 frames at 40 a second
+        frames = [frame for frame, _, _ in drawn]
+        assert frames == sorted(frames) and drawn[-1][1] == "state 19"
+        timeline.pause()
+        assert timeline._button.label == "Play"
+    finally:
+        page.close()

@@ -58,14 +58,15 @@ Useful flags:
                        # (docs/howto/pose-estimator.md)
 ```
 
-A run prints the URL of its viewer at startup (Rerun's web viewer): the body
-and the landmarks in 3D, the cameras with their images and the landmarks
-projected into them, plots of the joint angles, the REBA score and each frame's
-status, and a timeline to go back through the run. Run from a terminal, the
-viewer stays open at the end until Enter; from a script, it closes with the
-run. It is served on this computer only, on ports 9090 and 9876 or the next
-free ones: from another computer, forward both over SSH
-(`ssh -L 9090:localhost:9090 -L 9876:localhost:9876 <this computer>`).
+A run prints the URL of its viewer at startup: the body and the landmarks in
+3D, the cameras with their images and the landmarks projected into them, and
+plots of the joint angles, the REBA score and each frame's status. The page
+follows the run; move the **frame** slider, or press **Play**, to look back
+through it, and take the slider to its end to follow again. Images are kept ten
+times a second of the recording. Run from a terminal, the viewer stays open at
+the end until Enter; from a script, it closes with the run. It is served on
+this computer only, on port 8080 or the next free one: from another computer,
+forward it over SSH (`ssh -L 8080:127.0.0.1:8080 <this computer>`).
 
 When the trial comes from a dataset (`--dataset/--participant/--task`), the
 estimated body is drawn in the room it was recorded in, as COMFI's own example
@@ -79,7 +80,7 @@ and the cameras alone. For example:
 ```bash
 python3 scripts/python/core/run_pipeline.py --dataset /path/to/COMFI \
     --participant 1012 --task RobotWelding --no-save
-# open the printed http://127.0.0.1:9090/?url=... URL
+# open the printed http://127.0.0.1:8080 URL
 COMFI_ROOT=/path/to/COMFI python3 -m pytest tests/unit/viewer/test_comfi_scene.py
 ```
 
@@ -153,10 +154,10 @@ records its calibrated model in `run_info.json`, so the body shown is the one
 the IK used - no external model file is needed. The reference is drawn in
 near-black, on the first run's body, with its markers: the ground truth being
 compared against. Models are semi-transparent so overlapping bodies stay
-readable. Open the URL it prints; the whole trial is on the viewer's timeline,
-to play, pause, step, slow down or scrub to any instant. Run it from a
-terminal: the viewer stays open until Enter. From another computer, forward
-its two ports over SSH, as for a run.
+readable. Open the URL it prints: its slider goes to any instant of the trial,
+and **Play** plays it at its own speed. Run it from a terminal: the viewer
+stays open until Enter. From another computer, forward its port over SSH, as
+for a run.
 
 Every modality keeps the same colour and label across the tables, the figures
 and the 3D view, so a colour means the same thing everywhere.

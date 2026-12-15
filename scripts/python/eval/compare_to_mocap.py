@@ -684,19 +684,19 @@ def write_plots(results, reference, out_dir, reference_label, colours):
 # Replay in the viewer
 # ---------------------------------------------------------------------------
 
-def replay(recording, results, reference, colours):
-    """Log every modality to a Rerun recording, on a timeline to play and scrub.
+def replay(page, results, reference, colours):
+    """Put every modality on a page, on a timeline to play and look back through.
 
     Every source is drawn as a posed human model, tinted with the colour it has
     everywhere else, the reference in near-black; its markers in the same
     colour; and its posture REBA score plotted. Each run is drawn on the body
     it solved on (``run_info.json``); the reference on the first run's, since
     its joint angles are the same degrees of freedom in the same order. Returns
-    the number of frames logged.
+    the timeline, or None when there is nothing to show.
     """
-    import rerun as rr
-    import rerun.blueprint as rrb
-    from rtcosmik.viewer.comfi_scene import ComfiScene
+    from rtcosmik.viewer.page import Body
+    from rtcosmik.viewer.run_view import add_plot, plot
+    from rtcosmik.viewer.timeline import Timeline
 
     sources = [("mocap", reference, REFERENCE_COLOUR)]
     for (label, data), colour in zip(results, colours):
@@ -705,34 +705,24 @@ def replay(recording, results, reference, colours):
                for _, d, _ in sources if d.get("markers")]
     if not lengths:
         print("  Nothing to display: no markers found.")
-        return 0
+        return None
     end = min(lengths)
-    fps = results[0][1].get("info", {}).get("fps") or FS
+    fps = float(results[0][1].get("info", {}).get("fps") or FS)
 
-    # Light backgrounds, so the reference reads dark here as in the figures.
-    light = [235, 237, 240]
-    recording.send_blueprint(rrb.Blueprint(rrb.Vertical(
-        rrb.Spatial3DView(origin="world", name="3D", background=light),
-        rrb.TimeSeriesView(origin="plots/reba", name="posture REBA score",
-                           background=rrb.archetypes.PlotBackground(color=light,
-                                                                    show_grid=False)),
-        row_shares=[3, 1]), collapse_panels=True))
-    scene = ComfiScene(recording)
     reference_info = results[0][1].get("info") or {}
     bodies = {}
     for label, data, colour in sources:
         info = reference_info if label == "mocap" else (data.get("info") or {})
         try:
             model, _, visual_model = build_human_model(info)
-            scene.add_body(label, model, visual_model, rgba=(*colour, MODEL_OPACITY))
+            body = Body(page.server.scene, f"/bodies/{label}", model, visual_model,
+                        rgba=(*colour, MODEL_OPACITY))
             # Only the reference's free flyer needs rotating into the model's root frame.
             root = (np.asarray(model.jointPlacements[1].rotation, dtype=float)
                     if label == "mocap" else None)
-            bodies[label] = (model, root)
+            bodies[label] = (body, root)
         except Exception as exc:
             print(f"  Could not build the model for {label}: {exc}")
-        recording.log(f"plots/reba/{label}", rr.SeriesLines(
-            colors=[[round(255 * c) for c in colour]], names=label), static=True)
 
     print(f"  {'modality':10}{'colour (RGB)':24}{'markers':>9}{'model':>8}{'lag':>7}")
     for label, data, colour in sources:
@@ -742,28 +732,46 @@ def replay(recording, results, reference, colours):
               f"{('yes' if label in bodies else 'no'):>8}"
               f"{(f'{lag:+d}' if lag is not None else '-'):>7}")
 
-    for frame in range(end):
-        recording.set_time("frame", sequence=frame)
-        recording.set_time("time", duration=frame / float(fps))
-        configurations = {}
-        for label, data, colour in sources:
-            markers = data.get("markers") or {}
-            if markers:
-                scene.set_markers(label, [markers[name][frame] for name in sorted(markers)],
-                                  (*colour, 1.0), radius=0.011)
-            values = data.get("joint_values")
-            if label in bodies and values is not None and frame < len(values):
-                model, to_root_frame = bodies[label]
+    def draw(frame, _):
+        with page.server.atomic():
+            for label, data, colour in sources:
+                markers = data.get("markers") or {}
+                if markers:
+                    page.set_points(label, [markers[name][frame] for name in sorted(markers)],
+                                    [round(255 * c) for c in colour], size=0.022)
+                values = data.get("joint_values")
+                if label not in bodies or values is None or frame >= len(values):
+                    continue
+                body, to_root_frame = bodies[label]
                 q = np.asarray(values[frame], dtype=float)
                 if to_root_frame is not None:
                     q = freeflyer_to_model_frame(q, to_root_frame)
-                if len(q) == model.nq and np.isfinite(q).all():
-                    configurations[label] = q
-            scores = data.get("reba")
-            if scores is not None and frame < len(scores) and np.isfinite(scores[frame, 0]):
-                recording.log(f"plots/reba/{label}", rr.Scalars(scores[frame, 0]))
-        scene.show(frame, configurations)
-    return end
+                if len(q) == body.model.nq and np.isfinite(q).all():
+                    body.pose(q)
+
+    # The page opens 3 m from the person.
+    markers = next(data["markers"] for _, data, _ in sources if data.get("markers"))
+    person = np.nanmean([values[0] for values in markers.values()], axis=0)
+    if np.isfinite(person).all():
+        page.server.initial_camera.position = tuple(person + [2.0, 2.0, 0.8])
+        page.server.initial_camera.look_at = tuple(person)
+
+    timeline = Timeline(page, fps, draw, follow=False)
+    for frame in range(end):
+        timeline.add(frame, None)
+    scored = [(label, data["reba"], colour) for label, data, colour in sources
+              if data.get("reba") is not None]
+    if scored:
+        scores = np.full((end, len(scored)), np.nan)
+        for column, (_, values, _) in enumerate(scored):
+            count = min(end, len(values))
+            scores[:count, column] = np.asarray(values)[:count, 0]
+        plot(add_plot(page.server.gui, "posture REBA score", [label for label, _, _ in scored],
+                      ["#%02x%02x%02x" % tuple(round(255 * c) for c in colour)
+                       for _, _, colour in scored], height=220),
+             np.arange(end) / fps, scores)
+    timeline.go(0)
+    return timeline
 
 
 # ---------------------------------------------------------------------------
@@ -852,25 +860,19 @@ def main():
         print(f"  {table}")
 
     if args.viewer:
-        import rerun as rr
-        from rtcosmik.viewer.server import flush_recording, keep_open, start_viewer
-        server = start_viewer(LOGGER)
-        if server is None:
+        from rtcosmik.viewer.page import Page, keep_open, start_page
+        page = start_page(Page, LOGGER)
+        if page is None:
             return 1
+        display = [(label, {**data, "markers": data["markers_raw"],
+                            "reba": data["reba_frames"]})
+                   for label, data in results]
+        print("\nViewer")
         try:
-            recording = rr.RecordingStream("rtcosmik")
-            recording.connect_grpc(server.grpc_url)
-            display = [(label, {**data, "markers": data["markers_raw"],
-                                "reba": data["reba_frames"]})
-                       for label, data in results]
-            print("\nViewer")
-            replay(recording, display, reference, colours)
-            sent = flush_recording(recording, LOGGER, timeout_sec=30.0)
-            keep_open(server)
-            if sent:
-                recording.disconnect()
+            if replay(page, display, reference, colours) is not None:
+                keep_open(page)
         finally:
-            server.close()
+            page.close()
     return 0
 
 
