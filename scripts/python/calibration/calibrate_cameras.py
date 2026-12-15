@@ -30,7 +30,7 @@ from rtcosmik.config_loader import settings
 from rtcosmik.camera.cam_utils import (
     intrinsics_path, load_cam_params, load_camera_manifest, select_live_cameras)
 from rtcosmik.calibration.checkerboard import (
-    PAIR_VIEWS_GOAL, ShotSelector, calibrate_intrinsics, calibrate_stereo_pair,
+    PAIR_VIEWS_GOAL, ShotSelector, board_bulge, calibrate_intrinsics, calibrate_stereo_pair,
     checkerboard_grid, count_shared_checkerboard_views, find_checkerboard)
 from rtcosmik.calibration.files import (
     foreign_world_poses, foreign_world_poses_message, remove_stereo_poses, save_camera_manifest,
@@ -196,14 +196,18 @@ def main():
     devices = {} if args.from_images else capture(root, cameras, pairs, args.images)
 
     print("\nIntrinsics")
+    boards = {}
     for camera_id in cameras:
         pattern = images_glob(args.images, camera_id)
         if not os.path.isdir(os.path.dirname(pattern)):
             raise SystemExit(f"no images for camera {camera_id}: {os.path.dirname(pattern)}")
-        reproj, mtx, dist = calibrate_intrinsics(pattern, show=not args.no_show)
+        reproj, mtx, dist, boards[camera_id] = calibrate_intrinsics(
+            pattern, show=not args.no_show)
         path = save_intrinsics(mtx, dist, reproj, camera_id, root)
         print(f"  camera_{camera_id}: reprojection {float(reproj):.4f} px -> "
               f"{os.path.relpath(path, root)}")
+        print(f"    the board bulges by {board_bulge(boards[camera_id]) * 1e3:.1f} mm "
+              f"(taken into account)")
 
     if pairs:
         print("\nStereo pairs")
@@ -221,7 +225,8 @@ def main():
         mtx_a, dist_a = load_cam_params(intrinsics_path(root, cam_a))
         mtx_b, dist_b = load_cam_params(intrinsics_path(root, cam_b))
         rmse, R, T = calibrate_stereo_pair(mtx_a, dist_a, mtx_b, dist_b,
-                                           pattern_a, pattern_b, show=not args.no_show)
+                                           pattern_a, pattern_b, show=not args.no_show,
+                                           board=(boards[cam_a] + boards[cam_b]) / 2)
         stereo.append((mtx_a, dist_a, mtx_b, dist_b, R, T, rmse, cam_a, cam_b))
         print(f"  camera_{cam_a} -> camera_{cam_b}: {shared}/{total} shared views, "
               f"rmse {float(rmse):.4f}, baseline {np.linalg.norm(T):.4f} m")

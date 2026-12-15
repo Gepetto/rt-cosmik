@@ -5,9 +5,11 @@ turned 20 degrees towards it, and both see the same ten board poses. The wand
 is test_world_frame's, pointed at the corners of a world frame placed about
 2 m in front of the cameras.
 """
+import functools
 import glob
 import importlib.util
 import os
+import re
 import sys
 import time
 
@@ -22,7 +24,8 @@ from rtcosmik.camera import cam_utils  # noqa: E402
 from rtcosmik.config_loader import settings  # noqa: E402
 
 from .test_checkerboard import (  # noqa: E402
-    BASELINE, HEIGHT, K, SQUARE, SQUARES, TOE_IN, WIDTH, board_poses, render, rot_y)
+    BASELINE, HEIGHT, K, SQUARE, SQUARES, TOE_IN, WIDTH, board_poses, render,
+    render_bowed, rot_y)
 from .test_world_frame import (  # noqa: E402
     MARKER_SIZE, TIP_OFFSET, render_marker, with_stray_marker)
 
@@ -50,7 +53,7 @@ def run_script(name, *arguments, live=False):
         sys.argv = argv
 
 
-def write_shots(images_root, hidden=()):
+def write_shots(images_root, hidden=(), render=render):
     """The rig's shots where calibrate_cameras.py reads them; ``hidden`` (camera, shot) show no board."""
     blank = np.full((HEIGHT, WIDTH, 3), 255, np.uint8)
     for camera_id, placement in PLACEMENTS.items():
@@ -113,6 +116,26 @@ def test_checkerboard_places_the_second_camera(two_cameras):
     assert np.linalg.norm(T) == pytest.approx(BASELINE, abs=0.005)
     assert np.allclose(-R.T @ T, [BASELINE, 0.0, 0.0], atol=0.02)
     assert np.allclose(R.T @ [0.0, 0.0, 1.0], [-np.sin(TOE_IN), 0.0, np.cos(TOE_IN)], atol=0.01)
+
+
+def test_a_bowed_board_calibrates_as_well_as_a_flat_one(rig, tmp_path, capsys):
+    # The lab's board bulges by 4 mm. Taken for flat, it moved the focal
+    # lengths by 2-4 % and the positions measured by 20 mm (median), with
+    # reprojection errors of 0.2 px that showed nothing.
+    images = write_shots(tmp_path / "images", render=functools.partial(render_bowed, 0.004))
+    root = str(tmp_path / "cam_params")
+    run_script("calibrate_cameras", "--cameras", "0", "2", "--cam-params", root, "--images", images)
+
+    mtxs, _, _, rotations, translations = cam_utils.load_camera_parameters(
+        root, camera_ids=[0, 2])
+    for mtx in mtxs:
+        assert mtx[0, 0] == pytest.approx(600.0, rel=0.005)
+        assert mtx[1, 1] == pytest.approx(600.0, rel=0.005)
+    R, T = np.asarray(rotations[1]), np.ravel(translations[1])
+    assert np.allclose(-R.T @ T, [BASELINE, 0.0, 0.0], atol=0.01)
+    # Said, so that a board that bends for good is replaced.
+    bulges = [float(mm) for mm in re.findall(r"bulges by ([0-9.]+) mm", capsys.readouterr().out)]
+    assert len(bulges) == 2 and np.allclose(bulges, 4.0, atol=1.0)
 
 
 def test_one_camera_gets_its_intrinsics_only(rig, tmp_path):

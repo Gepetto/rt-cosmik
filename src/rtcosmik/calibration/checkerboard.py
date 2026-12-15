@@ -44,8 +44,76 @@ def find_checkerboard(image, size, refine=True, fast=False):
     return corners
 
 
+def board_bulge(board):
+    """How far (m) a board's corners, as :func:`calibrate_intrinsics` finds them, spread off a plane."""
+    return float(np.ptp(board[:, 2]))
+
+
+def _board_deformations(objp):
+    """How a board departs from its grid, (4, N, 3): bent along x, along y and twisted
+    (1 at the edges), and its rows and columns not quite at a right angle."""
+    centred = objp.astype(float) - (objp.min(axis=0) + objp.max(axis=0)) / 2
+    x, y = centred[:, 0], centred[:, 1]
+    u, v = x / x.max(), y / y.max()
+    zero = np.zeros_like(x)
+    return np.stack([np.column_stack([zero, zero, bend]) for bend in (u * u, v * v, u * v)]
+                    + [np.column_stack([y, x, zero])])
+
+
+def _refine_with_board(objp, imgpoints, mtx, dist, rvecs, tvecs, iterations=15):
+    """``(rmse, matrix, distortion, board)``: a calibration solved again together with
+    the board's deformations, by Gauss-Newton from the flat board's solution."""
+    shapes = _board_deformations(objp)
+    views, rows, first_pose = len(imgpoints), 2 * len(objp), 9 + len(shapes)
+    camera = np.concatenate([[mtx[0, 0], mtx[1, 1], mtx[0, 2], mtx[1, 2]], dist.ravel()])
+    poses = np.hstack([np.reshape(rvecs, (views, 3)), np.reshape(tvecs, (views, 3))])
+    amounts = np.zeros(len(shapes))
+
+    def solution():
+        fx, fy, cx, cy = camera[:4]
+        return (np.array([[fx, 0.0, cx], [0.0, fy, cy], [0.0, 0.0, 1.0]]), camera[4:].copy(),
+                objp + np.tensordot(amounts, shapes, axes=1))
+
+    def errors(jacobian=None):
+        mtx, dist, board = solution()
+        error = np.empty(views * rows)
+        for view, (pose, seen) in enumerate(zip(poses, imgpoints)):
+            projected, by = cv.projectPoints(board, pose[:3], pose[3:], mtx, dist)
+            at = slice(view * rows, (view + 1) * rows)
+            error[at] = (seen - projected).ravel()
+            if jacobian is None:
+                continue
+            # by's columns: rotation, translation, focal lengths, centre, distortion.
+            jacobian[at, :9] = by[:, 6:15]
+            jacobian[at, first_pose + 6 * view:first_pose + 6 * view + 6] = by[:, :6]
+            R = cv.Rodrigues(pose[:3])[0]
+            for index, shape in enumerate(shapes):
+                moved = np.repeat(shape @ R.T, 2, axis=0)
+                jacobian[at, 9 + index] = (by[:, 3:6] * moved).sum(axis=1)
+        return error
+
+    for _ in range(iterations):
+        jacobian = np.zeros((views * rows, first_pose + 6 * views))
+        error = errors(jacobian)
+        scale = np.linalg.norm(jacobian, axis=0)
+        step = np.linalg.lstsq(jacobian / scale, error, rcond=None)[0] / scale
+        camera += step[:9]
+        amounts += step[9:first_pose]
+        poses += step[first_pose:].reshape(views, 6)
+        if np.abs(step[:4]).max() < 1e-3:      # px
+            break
+    rmse = float(np.sqrt(2 * np.mean(errors() ** 2)))
+    mtx, dist, board = solution()
+    return rmse, mtx, dist.reshape(1, -1), board.astype(np.float32)
+
+
 def calibrate_intrinsics(images_pattern, show=True):
-    """One camera's ``(reprojection error in px, matrix, distortion)`` from its board images."""
+    """One camera's ``(reprojection error in px, matrix, distortion, board)`` from its board images.
+
+    ``board`` (N, 3) is where the corners really are, in metres, estimated with
+    the camera: a large board is seldom flat, and taking a 4 mm bulge for flat
+    moves the focal length by 3 % with a reprojection error that stays low.
+    """
     images = read_image_folder(images_pattern)
     size, objp = checkerboard_grid()
 
@@ -66,9 +134,9 @@ def calibrate_intrinsics(images_pattern, show=True):
         raise ValueError(f"no checkerboard found in {images_pattern}")
 
     height, width = images[0].shape[:2]
-    rmse, mtx, dist, _, _ = cv.calibrateCamera(
+    _, mtx, dist, rvecs, tvecs = cv.calibrateCamera(
         objpoints, imgpoints, (width, height), None, None)
-    return rmse, mtx, dist
+    return _refine_with_board(objp, imgpoints, mtx, dist, rvecs, tvecs)
 
 
 def corners_consistently_ordered(corners1, corners2):
@@ -81,14 +149,19 @@ def corners_consistently_ordered(corners1, corners2):
 
 
 def calibrate_stereo_pair(mtx1, dist1, mtx2, dist2, images_pattern_1, images_pattern_2,
-                          show=True):
+                          show=True, board=None):
     """Pose of camera 2 relative to camera 1 from the shots both see, intrinsics held fixed.
+
+    ``board``: where its corners are (:func:`calibrate_intrinsics`), None for the
+    flat grid of the settings.
 
     Returns ``(rmse, R, T)`` in OpenCV's convention, ``p_2 = R @ p_1 + T``.
     """
     c1_images = read_image_folder(images_pattern_1)
     c2_images = read_image_folder(images_pattern_2)
     size, objp = checkerboard_grid()
+    if board is not None:
+        objp = board
 
     objpoints, imgpoints1, imgpoints2 = [], [], []
     for frame1, frame2 in zip(c1_images, c2_images):

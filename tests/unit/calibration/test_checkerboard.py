@@ -51,8 +51,32 @@ def render(board_R, board_T, camera_R=np.eye(3), camera_C=np.zeros(3)):
     T = camera_R.T @ (np.asarray(board_T) - camera_C)
     plane_to_image = K @ np.column_stack([R[:, 0], R[:, 1], T])
     texture_to_plane = np.array([[1 / scale, 0.0, -SQUARE], [0.0, 1 / scale, -SQUARE], [0.0, 0.0, 1.0]])
-    image = cv2.warpPerspective(texture, plane_to_image @ texture_to_plane, (WIDTH, HEIGHT),
-                                flags=cv2.INTER_AREA, borderValue=255)
+    # Drawn larger, then averaged down: a pixel sees an area, as a camera's does.
+    fine = 4
+    enlarge = np.array([[fine, 0.0, (fine - 1) / 2], [0.0, fine, (fine - 1) / 2], [0.0, 0.0, 1.0]])
+    image = cv2.warpPerspective(texture, enlarge @ plane_to_image @ texture_to_plane,
+                                (WIDTH * fine, HEIGHT * fine), borderValue=255)
+    image = cv2.resize(image, (WIDTH, HEIGHT), interpolation=cv2.INTER_AREA)
+    return cv2.cvtColor(image, cv2.COLOR_GRAY2BGR)
+
+
+def render_bowed(bulge, board_R, board_T, camera_R=np.eye(3), camera_C=np.zeros(3)):
+    """:func:`render`'s view of a board whose centre stands ``bulge`` (m) off its corners' plane."""
+    nx, ny = SQUARES
+    x, y = np.meshgrid(np.arange(nx + 1) - 1.0, np.arange(ny + 1) - 1.0)   # squares' corners
+    dome = (1 - (2 * x / (nx - 2) - 1) ** 2) * (1 - (2 * y / (ny - 2) - 1) ** 2)
+    dome[[0, -1]], dome[:, [0, -1]] = 0.0, 0.0       # outside the inner corners: flat
+    points = np.stack([x * SQUARE, y * SQUARE, bulge * dome], axis=-1)
+    projected = ((points @ board_R.T + board_T - camera_C) @ camera_R) @ K.T
+    fine = 4                                         # drawn larger, then averaged down
+    pixels = (projected[..., :2] / projected[..., 2:] + 0.5) * fine - 0.5
+    image = np.full((HEIGHT * fine, WIDTH * fine), 255, np.uint8)
+    for j in range(ny):
+        for i in range(nx):
+            if (i + j) % 2 == 0:
+                square = pixels[[j, j, j + 1, j + 1], [i, i + 1, i + 1, i]]
+                cv2.fillConvexPoly(image, np.round(square * 256).astype(np.int32), 0, shift=8)
+    image = cv2.resize(image, (WIDTH, HEIGHT), interpolation=cv2.INTER_AREA)
     return cv2.cvtColor(image, cv2.COLOR_GRAY2BGR)
 
 
@@ -98,12 +122,13 @@ def test_grid_is_the_inner_corners_one_square_apart():
 
 
 def test_intrinsics_recover_the_camera(shots):
-    reprojection, mtx, dist = cb.calibrate_intrinsics(shots[0], show=False)
+    reprojection, mtx, dist, board = cb.calibrate_intrinsics(shots[0], show=False)
     assert reprojection < 0.3
     assert mtx[0, 0] == pytest.approx(600.0, rel=0.02)
     assert mtx[1, 1] == pytest.approx(600.0, rel=0.02)
     assert mtx[0, 2] == pytest.approx(320.0, abs=10.0)
     assert mtx[1, 2] == pytest.approx(240.0, abs=10.0)
+    assert cb.board_bulge(board) < 0.001     # the rendered board is flat
 
 
 def test_stereo_pair_recovers_the_second_camera(shots):
