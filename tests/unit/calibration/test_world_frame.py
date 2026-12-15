@@ -171,6 +171,13 @@ def test_image_without_the_wand_is_an_error(wand, tmp_path):
         tips_in_one_camera(tmp_path / "*.png", expected=1)
 
 
+def test_a_wand_of_another_id_is_not_found_and_the_expected_id_named(wand, tmp_path, monkeypatch):
+    monkeypatch.setattr(wf.settings, "wand_marker_id", 20)  # the rendered marker's is 7
+    cv2.imwrite(str(tmp_path / "img_0.png"), render_marker([0, 0, 1.0], [1, 0, 0], [0, 1, 0]))
+    with pytest.raises(ValueError, match=r"wand not found \(marker 20\) in "):
+        tips_in_one_camera(tmp_path / "*.png", expected=1)
+
+
 def with_stray_marker(image, marker_id=3, side=80):
     """``image`` with another 4x4 marker in its top-left corner, as a tag on a wall."""
     image = image.copy()

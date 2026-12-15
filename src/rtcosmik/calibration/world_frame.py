@@ -37,6 +37,11 @@ def several_markers(ids):
     return ", ".join(str(i) for i in sorted(np.ravel(ids).tolist()))
 
 
+def expected_marker():
+    """``" (marker 20)"``, for a message that the wand is not seen; empty without an id set."""
+    return "" if settings.wand_marker_id is None else f" (marker {settings.wand_marker_id})"
+
+
 def marker_points():
     """The four corners of the wand's marker in its own frame (m), in ArUco's order."""
     half = settings.wand_marker_size / 2
@@ -130,7 +135,7 @@ def wand_corners_in_images(images_pattern, expected):
             raise ValueError(f"markers {several} in {name}: set wand_marker_id to the wand's")
         wand = wand_corners(corners, ids)
         if wand is None:
-            raise ValueError(f"wand not found in {name}")
+            raise ValueError(f"wand not found{expected_marker()} in {name}")
         found.append(np.asarray(wand, dtype=float).reshape(4, 2))
     return found
 

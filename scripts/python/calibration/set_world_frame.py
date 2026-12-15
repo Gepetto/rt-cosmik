@@ -34,8 +34,8 @@ from rtcosmik.camera.cam_utils import (
 from rtcosmik.calibration.files import (
     foreign_world_poses, foreign_world_poses_message, save_world_pose)
 from rtcosmik.calibration.world_frame import (
-    HOLD, WandHold, ground_frame, invert_pose, robot_frame, several_markers, wand_corners,
-    wand_corners_in_images, wand_detector, wand_pose_in_camera, wand_positions)
+    HOLD, WandHold, expected_marker, ground_frame, invert_pose, robot_frame, several_markers,
+    wand_corners, wand_corners_in_images, wand_detector, wand_pose_in_camera, wand_positions)
 
 CHECK_AXIS_LENGTH = 0.1  # m, axes drawn on the check image
 # px rms between the corners a camera saw and the marker all of them agree on:
@@ -95,7 +95,8 @@ def draw_capture(frames, camera_ids, detections, intrinsics, positions, saved, c
             draw_wand_overlay(shown, wand, *intrinsics[camera_id])
         else:
             several = several_markers(ids)
-            cv2.putText(shown, f"markers {several}: set wand_marker_id" if several else "no wand",
+            cv2.putText(shown, f"markers {several}: set wand_marker_id" if several
+                        else f"no wand{expected_marker()}",
                         (24, 130), cv2.FONT_HERSHEY_SIMPLEX, 1.4, (0, 0, 255), 3)
         tile = cv2.resize(shown, (640, 480), interpolation=cv2.INTER_NEAREST)
         cv2.putText(tile, f"cam {camera_id}", (12, 34), cv2.FONT_HERSHEY_SIMPLEX, 0.9, GREEN, 2)

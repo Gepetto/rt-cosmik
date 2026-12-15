@@ -204,7 +204,7 @@ class DefaultSettings:
     checkerboard_square_size: float = 0.108  # m
     wand_marker_size: float = 0.176  # m
     wand_tip_offset: tuple = (0.0, 0.271, 0.0)  # m
-    wand_marker_id: Optional[int] = None  # None: the only 4x4 marker in view
+    wand_marker_id: Optional[int] = 20  # None: the only 4x4 marker in view
 
     ### FILTER ###
     order: int = 4

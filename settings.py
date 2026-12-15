@@ -83,9 +83,9 @@ class Settings(DefaultSettings):
     # checkerboard_square_size = 0.108  # m
     # wand_marker_size = 0.176          # m, side of the wand's ArUco marker
     # wand_tip_offset = (0.0, 0.271, 0.0)  # m, the wand's tip in the marker's frame
-    # Any other 4x4 marker in view is ignored. None: the wand is the only one
-    # in view; with several, set the wand's id (set_world_frame.py names them).
-    wand_marker_id = 20               # or the id, 0 to 49
+    # The id of the wand's marker, 0 to 49: any other 4x4 marker in view is
+    # ignored. None: the wand is the only one in view, whatever its id.
+    # wand_marker_id = 20
 
     ### PERSON DETECTION #######################################################
     # The detector: fetch_models.sh downloads them all and builds the engines

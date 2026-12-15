@@ -49,7 +49,7 @@ the position of the tip follows from it.
 2. Fix a thin pointed stick behind the plate. It must leave from the *top* of
    the marker as printed, in line with its centre.
 3. Measure the side of the black square and the distance from its centre to the
-   tip, and set both in `settings.py`, in metres, with the marker's id:
+   tip. If they differ from these defaults, set them in `settings.py`, in metres:
 
 ```python
 wand_marker_size = 0.176
@@ -57,8 +57,9 @@ wand_tip_offset = (0.0, 0.271, 0.0)
 wand_marker_id = 20
 ```
 
-Set the id even when yours is the only marker in the room: patterns in the
-background are sometimes mistaken for a marker, and with an id they are ignored.
+Any marker of the 4x4 dictionary works, once `wand_marker_id` is its id. With
+`None`, the wand is the only marker in view, whatever its id; prefer the id, as
+patterns in the background are sometimes mistaken for a marker.
 
 ## 1. Show the checkerboard to the cameras
 
@@ -161,7 +162,7 @@ from them again, after correcting a dimension in `settings.py` for instance, and
 | What you see | What to do |
 |---|---|
 | "no wand" in a view | Turn the marker towards that camera, out of the shade, its white border uncovered. |
-| "set wand_marker_id" in a view | Several markers are in view: set the wand's id in `settings.py`. |
+| "no wand (marker 20)" though the wand is in plain view | Its marker has another id: set `wand_marker_id` in `settings.py`. |
 | A position was saved by mistake | Press `u`, and point at it again. |
 | The cameras disagree on where the wand is | A camera moved since the checkerboard: calibrate again. Or `wand_marker_size` is not the marker's. |
 | The axes are in the right place but turned | The positions were pointed at in another order: follow the figure. |

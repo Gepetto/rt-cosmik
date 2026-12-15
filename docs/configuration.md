@@ -71,7 +71,7 @@ Dimensions of the hardware used by the
 | `checkerboard_square_size` | `0.108` | Side of a square, in metres (under 1). |
 | `wand_marker_size` | `0.176` | Side of the wand's ArUco marker, from the 4x4 dictionary, in metres (under 1). |
 | `wand_tip_offset` | `(0.0, 0.271, 0.0)` | Wand tip in the marker's frame, in metres (under 2 m away): x to the marker's right, y up, z out of it. |
-| `wand_marker_id` | `None` | The id of the wand's marker in the 4x4 dictionary, 0 to 49; any other marker in view is ignored. `None`: the wand is the only 4x4 marker in view, and while several are, none is taken for it (`set_world_frame.py` names their ids). |
+| `wand_marker_id` | `20` | The id of the wand's marker in the 4x4 dictionary, 0 to 49; any other marker in view is ignored. `None`: the wand is the only 4x4 marker in view, whatever its id, and while several are, none is taken for it (`set_world_frame.py` names their ids). |
 
 ## Person
 
