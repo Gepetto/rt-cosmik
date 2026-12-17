@@ -43,6 +43,10 @@ ADD https://github.com/giaf/hpipm/archive/${ACADOS_HPIPM_REV}.tar.gz /acados-hpi
 ARG TERA_VERSION=0.2.0
 ADD https://github.com/acados/tera_renderer/releases/download/v${TERA_VERSION}/t_renderer-v${TERA_VERSION}-linux-amd64 /t_renderer
 
+# FAH, the hand estimator of hand_estimator = "fah", patched by docker/patches/fah.patch.
+ARG FAH_REV=4c0902aab99edc3d2d20f0faa95b255783dd3913
+ADD https://github.com/noahcao/FAH/archive/${FAH_REV}.tar.gz /fah.tar.gz
+
 FROM ghcr.io/astral-sh/uv:0.13.5 AS uv
 
 # The toolbox builds C/C++, but no CUDA kernels. Keep the CUDA runtime without
@@ -286,15 +290,50 @@ RUN --mount=type=cache,target=/root/.cache/uv \
         --no-deps -e "${ACADOS_SOURCE_DIR}/interfaces/acados_template" \
     && python -m pip check
 
+# FAH's TensorRT engines are built by fetch_fah.sh on the target GPU. Its fp16
+# conversion (nvidia-modelopt) needs a newer PyTorch than the pipeline's, so it
+# runs in an environment of its own, used for nothing else: the Python (3.11+)
+# and the CPU PyTorch it needs, and the pipeline's TensorRT, as an engine loads
+# only in the TensorRT that built it: its Python bindings, on the pipeline's
+# libraries (6 GB). FAH itself comes below.
+ARG FAH_BUILD_ENV=/opt/fah-build
+RUN --mount=type=cache,target=/root/.cache/uv \
+    UV_PYTHON_INSTALL_DIR=/opt/uv-python uv venv --python 3.12 "${FAH_BUILD_ENV}" \
+    && uv pip install --python "${FAH_BUILD_ENV}/bin/python" --link-mode=copy --torch-backend cpu \
+        "torch==2.11.0" "torchvision==0.26.0" "nvidia-modelopt[onnx]==0.49.0" "onnx==1.21.0" \
+        opencv-python-headless roma einops yacs omegaconf "timm==1.0.32" dill scipy pillow huggingface_hub \
+    && uv pip install --python "${FAH_BUILD_ENV}/bin/python" --link-mode=copy --no-deps \
+        "tensorrt-cu12==${TENSORRT_VERSION}" "tensorrt-cu12-bindings==${TENSORRT_VERSION}" \
+    && ln -s "$(python -c 'import os, tensorrt_libs; print(os.path.dirname(tensorrt_libs.__file__))')" \
+        "$("${FAH_BUILD_ENV}/bin/python" -c 'import sysconfig; print(sysconfig.get_paths()["purelib"])')/tensorrt_libs" \
+    && "${FAH_BUILD_ENV}/bin/python" -c "import torch, tensorrt; assert torch.__version__ == '2.11.0+cpu' and tensorrt.__version__ == '${TENSORRT_VERSION}'"
+
+# FAH at a pinned commit, patched (docker/patches/fah.patch) to run without
+# MANO and to export its pose network with this PyTorch (its detector exports in
+# the environment above); its requirements are in requirements.txt. A source
+# tree, as fah-build-trt runs its scripts, in both environments.
+COPY patches/fah.patch /opt/rt-cosmik/
+RUN --mount=type=bind,from=sources,source=/fah.tar.gz,target=/tmp/fah.tar.gz \
+    --mount=type=cache,target=/root/.cache/uv \
+    mkdir -p /opt/fah \
+    && tar -xzf /tmp/fah.tar.gz -C /opt/fah --strip-components=1 \
+    && git -C /opt/fah apply /opt/rt-cosmik/fah.patch \
+    && uv pip install --python "${VIRTUAL_ENV}/bin/python" --link-mode=copy \
+        -c /opt/rt-cosmik/constraints.txt --no-deps -e /opt/fah \
+    && uv pip install --python "${FAH_BUILD_ENV}/bin/python" --link-mode=copy --no-deps -e /opt/fah \
+    && python -m pip check \
+    && "${FAH_BUILD_ENV}/bin/python" -c "import fah, onnx, modelopt.onnx.autocast"
+
 # Native libraries use ldconfig; compilers and pkg-config already search
 # /usr/local. Preserve the CUDA image's own library environment unchanged.
 # Both the venv and ROS's system interpreter must load the compiled bindings.
-RUN python -c "import numpy, scipy.signal, casadi, eigenpy, hppfcl, pinocchio.casadi, acados_template, tensorrt, torch, torchaudio, onnxruntime; assert numpy.__version__ == '1.26.4'" \
+RUN python -c "import numpy, scipy.signal, casadi, eigenpy, hppfcl, pinocchio.casadi, acados_template, tensorrt, torch, torchaudio, onnxruntime, fah; assert numpy.__version__ == '1.26.4'" \
     && /usr/bin/python3 -c "import numpy, casadi, pinocchio.casadi, acados_template; assert numpy.__version__ == '1.26.4'"
 
 RUN --mount=type=bind,from=sources,target=/tmp/sources \
     mkdir -p /opt/manifest \
     && python -m pip freeze > /opt/manifest/pip_freeze.txt \
+    && uv pip freeze --python "${FAH_BUILD_ENV}/bin/python" > /opt/manifest/fah_build_freeze.txt \
     && dpkg-query -W > /opt/manifest/dpkg.txt \
     && apt-mark showmanual > /opt/manifest/apt_manual.txt \
     && sha256sum /tmp/sources/* > /opt/manifest/sources.sha256
