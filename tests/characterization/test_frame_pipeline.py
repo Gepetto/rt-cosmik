@@ -825,3 +825,51 @@ def test_a_posture_reba_follows_each_neutral_posture(stub_solver):
                                         "wrist", "score_a", "score_b", "reba", "risk"}
     assert again[0].status is FrameStatus.CALIBRATING
     assert [r.reba is None for r in again] == [True] * neutral + [False]
+
+
+# The hands (rtcosmik.hands): estimated after the fusion, from the views it used.
+
+class StubHands:
+    """Stands in for the hand stream: records what it is given."""
+
+    def __init__(self):
+        self.calls = []
+
+    def __call__(self, frames, views, fused_points, offline=()):
+        self.calls.append({"frames": frames, "views": views, "fused": fused_points,
+                           "offline": offline})
+        return f"hands of frame {len(self.calls)}"
+
+
+def test_the_hands_are_estimated_in_the_views_the_person_was_fused_from(stub_solver):
+    from rtcosmik.config_loader import settings
+    hands = StubHands()
+    views = [_seen(), _unseen(), _seen_by_one(), _seen_without(5)]
+    pipeline = FramePipeline(settings, _calibration(), front_end=RecordedFrontEnd(views),
+                             hands=hands)
+    images = [_image(), _image()]
+
+    results = [pipeline.process(images) for _ in views]
+
+    # Not when nobody was seen; on a LOST frame that saw the person, yes.
+    assert [r.hands for r in results] == ["hands of frame 1", None, "hands of frame 2",
+                                          "hands of frame 3"]
+    assert [c["offline"] for c in hands.calls] == [(), (1,), ()]
+    assert hands.calls[0]["frames"] == images and hands.calls[1]["views"] is views[2]
+    np.testing.assert_array_equal(hands.calls[2]["fused"], results[3].fused)
+    assert ["hands" in r.timings_ms for r in results] == [True, False, True, True]
+
+
+def test_without_a_hand_stream_there_are_no_hands(stub_solver):
+    pipeline = _pipeline([_seen()])
+    result = pipeline.process(None)
+    assert result.hands is None and "hands" not in result.timings_ms
+
+
+def test_fah_hands_without_fah_are_refused_before_the_front_end_loads(stub_solver, monkeypatch):
+    import sys
+    monkeypatch.setitem(sys.modules, "fah", None)       # not installed
+    import rtcosmik.front_end.estimator as estimator
+    monkeypatch.setattr(estimator, "EstimatorFrontEnd", lambda *a, **k: pytest.fail("loaded"))
+    with pytest.raises(RuntimeError, match="hand_estimator = 'fah' needs FAH"):
+        FramePipeline(_settings_with(hand_estimator="fah"), _calibration())

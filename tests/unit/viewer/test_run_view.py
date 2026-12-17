@@ -63,6 +63,23 @@ def test_the_slider_shows_an_earlier_frame_again(view):
     assert view.timeline._time.value == "0.03"
 
 
+def test_the_hands_are_shown_with_their_frame():
+    from rtcosmik.hands.stream import Hands
+    view = RunView(settings.joint_angles_names, FS)
+    try:
+        hands = np.full((42, 3), np.nan)
+        hands[21:] = [0.1, 0.2, 0.3]                # the left hand only
+        view.show(0, FrameResult(FrameStatus.LOST, hands=Hands(hands, np.array([0, 1]),
+                                                              np.full(2, np.nan))))
+        view.show(1, FrameResult(FrameStatus.LOST))
+        assert len(view._points["hands"][0].points) == 0
+
+        someone_moves(view.timeline, 0)
+        np.testing.assert_allclose(view._points["hands"][0].points, hands[21:], atol=1e-6)
+    finally:
+        view.close()
+
+
 def test_a_run_going_on_does_not_take_the_page_from_who_looks_back(view):
     someone_moves(view.timeline, 1)
     view.show(3, FrameResult(FrameStatus.LOST))

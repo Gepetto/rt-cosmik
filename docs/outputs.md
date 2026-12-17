@@ -89,6 +89,19 @@ The names follow the usual motion capture conventions (`ASI`: anterior superior
 iliac spine, `M...`: medial, `5MHD`: fifth metatarsal head, ...). They are
 points of NLF's body template, placed where these markers would be.
 
+With `hand_estimator = "fah"` ([Configuration](configuration.md#pose-estimation)),
+each hand's 21 joints follow, as `<name>_x`, `<name>_y`, `<name>_z` too:
+`RHAND_WRIST`, then `RTHUMB1` to `RTHUMB4`, `RINDEX1` to `RINDEX4`, `RMIDDLE1` to
+`RMIDDLE4`, `RRING1` to `RRING4` and `RPINKY1` to `RPINKY4`, from the palm (1) to
+the tip (4); then the left hand's, `LHAND_WRIST` to `LPINKY4`. They are
+[FAH](https://github.com/noahcao/FAH)'s joints, not filtered. Each hand FAH finds
+in a camera's image goes to the nearer of the person's wrists there, and one
+farther than two hand sizes from both is someone else's. A hand two or more
+cameras saw is triangulated; one only one camera saw keeps the shape FAH gave
+it, placed at the body's wrist (between `RWRI` and `RMWRI`, or `LWRI` and
+`LMWRI`). A hand no camera saw is `nan`. The hands are written on `lost` frames
+too when a camera saw the person.
+
 ## `reba.csv`
 
 The Rapid Entire Body Assessment (Hignett & McAtamney, 2000) of each frame's
@@ -128,6 +141,7 @@ Every file ends with the same columns, which say how each frame was estimated:
 | `pose_ms`, `yolo_ms`, `nlf_ms`, `reconstruct_ms`, `ik_ms` | The frame's processing times in ms: the whole pose estimation, its person detection (with `detection_trigger = "when_lost"`, near zero on frames where the boxes come from the keypoints), its NLF inference, the fusion, and the inverse kinematics; `nan` for a stage that did not run |
 | `time_0`, `time_1`, ... | Live runs only: when each camera's frame was grabbed, read from the computer's clock, in seconds since 1970-01-01 UTC; `nan` for an offline camera |
 | `person_changed` | Empty, or why the tracked person may have changed since the model was calibrated (someone tracked after 3 s with nobody, or body proportions off those calibrated), from the frame that warned until the next calibration (see [Live capture](live.md#when-the-person-changes)) |
+| `hands_ms`, `RHAND_views`, `RHAND_err_px`, `LHAND_views`, `LHAND_err_px` | With `hand_estimator = "fah"` only: the time the hands took in ms, FAH included (`nan` when no camera saw the person); then for each hand how many cameras saw it, and the mean distance in pixels between where they saw its joints and where its triangulated joints fall in their images (`nan` when fewer than two saw it). A large distance flags a doubtful hand, which is still written; a small one misses an error along the line between two cameras, which moves the hand in depth only |
 
 A held view is fused only next to a fresh one; a frame whose every view was held
 is lost (see [ADR-0007](https://github.com/Gepetto/rt-cosmik/blob/main/docs/adr/0007-observation-validity-contract.md)). Offline

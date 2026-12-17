@@ -85,6 +85,23 @@ def test_a_lost_person_is_not_left_on_the_page(view):
     assert all(handle.visible for handle in person_meshes(view))
 
 
+def test_the_hands_seen_are_drawn_beside_the_landmarks(view):
+    from rtcosmik.hands.stream import Hands
+    q, model = calibrated()
+    view.show(FrameResult(FrameStatus.CALIBRATING, markers=MARKERS, q=q, calibrated_model=model),
+              [IMAGE, IMAGE], START)
+    assert "hands" not in view._points              # a run without hands: as it was
+    hands = np.full((42, 3), np.nan)
+    hands[:21] = [0.3, 0.0, 1.0]                     # the right hand only
+    view.show(FrameResult(FrameStatus.TRACKING, markers=MARKERS, q=q,
+                          hands=Hands(hands, np.array([2, 0]), np.array([0.5, np.nan]))),
+              [IMAGE, IMAGE], START + 0.025)
+    np.testing.assert_allclose(view._points["hands"][0].points, hands[:21], atol=1e-6)
+
+    view.show(FrameResult(FrameStatus.LOST), [IMAGE, IMAGE], START + 0.05)
+    assert len(view._points["hands"][0].points) == 0
+
+
 def test_a_new_person_replaces_the_last(view):
     q, model = calibrated()
     for k in range(2):

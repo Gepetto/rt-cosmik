@@ -25,6 +25,7 @@ from rtcosmik.camera.camera import Camera
 from rtcosmik.camera.recordings import paired_images
 from rtcosmik.utils.mp_utils import create_camera_shared_ressources, run_session
 from rtcosmik.utils.VideoReader import OfflineVideoSource
+from rtcosmik.hands.stream import HAND_MARKERS
 from rtcosmik.saver.csv_saver import REBA_COLUMNS, CSVSaver, frame_rows, reba_row, status_header
 from rtcosmik.saver.hotkeys import TerminalHotkeys
 from rtcosmik.viewer.async_display import AsyncDisplay
@@ -254,12 +255,15 @@ def main(args):
             # Only once the run can start, so that a failed one leaves no files.
             # joint_angles.csv uses the reference mocap's column names so a trial's
             # estimate lines up with its ground truth without renaming anything.
+            # The hands' joints follow the landmarks (docs/outputs.md).
+            hands = settings.hand_estimator is not None
             if not args.no_save:
                 saver = CSVSaver(
                     str(out_dir),
-                    markers_header=['Frame'] + list(settings.marker_names),
+                    markers_header=['Frame'] + list(settings.marker_names)
+                    + (list(HAND_MARKERS) if hands else []),
                     joint_angles_header=list(settings.joint_angles_names),
-                    status_header=status_header(NUM_CAMERAS),
+                    status_header=status_header(NUM_CAMERAS, hands=hands),
                     reba_header=['Frame'] + list(REBA_COLUMNS),
                 )
                 LOGGER.info("Writing markers.csv, joint_angles.csv and reba.csv to %s", out_dir)
@@ -295,7 +299,7 @@ def main(args):
                 if saver is not None:
                     marker_row, angle_row, status_row = frame_rows(
                         result, settings.marker_names, settings.joint_angles_names,
-                        NUM_CAMERAS)
+                        NUM_CAMERAS, hands=hands)
                     saver.save_markers(OrderedDict(
                         [("Frame", frames_read), *marker_row.items(), *status_row.items()]))
                     saver.save_joint_angles(OrderedDict(

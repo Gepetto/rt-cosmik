@@ -10,7 +10,7 @@ import numpy as np
 from viser import uplot
 
 from rtcosmik.viewer.comfi_scene import Room
-from rtcosmik.viewer.live_view import LANDMARKS_RGB
+from rtcosmik.viewer.live_view import HANDS_RGB, HANDS_SIZE, LANDMARKS_RGB, hand_points
 from rtcosmik.viewer.page import JPEG_QUALITY, Body, Page, finite_points
 from rtcosmik.viewer.timeline import Timeline
 
@@ -58,6 +58,7 @@ class _State:
     markers: np.ndarray
     reba: float
     images: dict        # camera index -> JPEG, the newest at that frame
+    hands: np.ndarray = None    # (42, 3), or None for a frame without hands
 
 
 class RunView(Page):
@@ -112,7 +113,8 @@ class RunView(Page):
         seconds = frame / self.fs
         if images is not None and seconds >= self._images_due:
             self._images_due = seconds + 1.0 / IMAGES_PER_S - 0.5 / self.fs
-            points = [finite_points(result.markers, LANDMARKS_RGB)]
+            points = [finite_points(result.markers, LANDMARKS_RGB),
+                      finite_points(hand_points(result.hands), HANDS_RGB)]
             self._newest = {index: _jpeg(self.with_points(index, image, points))
                             for index, image in enumerate(images) if image is not None}
         reba = np.nan if result.reba is None else float(result.reba["reba"])
@@ -122,7 +124,7 @@ class RunView(Page):
         self._angles.append(np.full(self._joints, np.nan) if result.q is None
                             else np.degrees(np.asarray(result.q[7:], dtype=float)))
         self.timeline.add(frame, _State(result.status.name.lower(), result.q, result.markers,
-                                        reba, self._newest))
+                                        reba, self._newest, hand_points(result.hands)))
         if time.monotonic() - self._plotted > PLOT_PERIOD:
             self.draw_plots()
 
@@ -135,6 +137,9 @@ class RunView(Page):
             if self.person is not None:
                 self.person.pose(state.q)
             self.set_points("landmarks", state.markers, LANDMARKS_RGB)
+            # Once a frame had hands; a run without them shows what it did before.
+            if state.hands is not None or "hands" in self._points:
+                self.set_points("hands", state.hands, HANDS_RGB, HANDS_SIZE)
             self.room.show(frame)
         if state.images is not self._shown:
             self._shown = state.images

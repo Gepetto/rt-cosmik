@@ -13,6 +13,7 @@ when ``SAVE_VID`` is on.
 import logging
 from collections import OrderedDict
 
+from rtcosmik.hands.stream import HAND_MARKERS
 from rtcosmik.saver.csv_saver import REBA_COLUMNS, CSVSaver, frame_rows, reba_row, status_header
 
 LOGGER = logging.getLogger(__name__)
@@ -27,7 +28,8 @@ class Recorder:
     Args:
         settings: the RT-COSMIK settings object. ``SAVE_CSV`` enables the CSV
             output, ``record_hotkeys`` the keyboard toggle, and
-            ``record_on_start`` whether recording begins immediately.
+            ``record_on_start`` whether recording begins immediately, and
+            ``hand_estimator`` whether the hands are recorded too.
         num_cameras: how many per-camera frame counters to record.
         saving_flag: optional shared ``Value`` the session's parent toggles
             from the keyboard; None keeps the recorder's own state.
@@ -47,6 +49,7 @@ class Recorder:
         self.hotkeys_active = False
         self._csv = None
         self._counter_names = [f"Frame_{i}" for i in range(num_cameras)]
+        self._hands = getattr(settings, "hand_estimator", None) is not None
         self.rows = 0
 
         if self.saving_flag is not None:
@@ -59,10 +62,12 @@ class Recorder:
         if self.settings.SAVE_CSV:
             self._csv = CSVSaver(
                 self.settings.SAVE_DIR,
-                markers_header=self._counter_names + list(self.settings.marker_names),
+                markers_header=self._counter_names + list(self.settings.marker_names)
+                + (list(HAND_MARKERS) if self._hands else []),
                 joint_angles_header=self._counter_names
                 + list(self.settings.joint_angles_names),
-                status_header=status_header(self.num_cameras, timestamps=True),
+                status_header=status_header(self.num_cameras, timestamps=True,
+                                            hands=self._hands),
                 reba_header=self._counter_names + list(REBA_COLUMNS),
             )
             self.logger.info(f"[REC] writing CSV to {self.settings.SAVE_DIR}")
@@ -166,7 +171,7 @@ class Recorder:
 
         markers, angles, status = frame_rows(
             result, self.settings.marker_names, self.settings.joint_angles_names,
-            self.num_cameras, timestamps)
+            self.num_cameras, timestamps, hands=self._hands)
         counters = list(zip(self._counter_names, frame_counters))
         self._csv.save_markers(OrderedDict([*counters, *markers.items(), *status.items()]))
         self._csv.save_joint_angles(OrderedDict([*counters, *angles.items(), *status.items()]))

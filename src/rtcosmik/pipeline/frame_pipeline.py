@@ -32,6 +32,7 @@ from rtcosmik.filtering.iir import MarkerFilter
 from rtcosmik.human_model.collision_body import fit_collision_body, surface_points
 from rtcosmik.pipeline.solver import HumanSolver
 from rtcosmik.fusion import FUSION_RULES, Fusion
+from rtcosmik.hands.stream import HandStream
 
 LOGGER = logging.getLogger(__name__)
 
@@ -122,7 +123,8 @@ class FrameResult:
         q: the IK configuration; on the CALIBRATING frame, the one calibration
             returned.
         timings_ms: ``"pose"`` (front end, with its own breakdown keys),
-            ``"reconstruct"`` (fusion) and, when the IK ran, ``"ik"``.
+            ``"reconstruct"`` (fusion), when the hands were estimated
+            ``"hands"``, and when the IK ran ``"ik"``.
         valid_views: how many cameras' 3D poses went into the fusion; 0 when
             no view saw anyone.
         fused_views: those cameras, in reference order.
@@ -155,6 +157,9 @@ class FrameResult:
             frames, on the first ``NEUTRAL_SECONDS`` of tracked frames from
             each calibration, which give the person's neutral posture, and
             when ``settings.marker_names`` lacks a landmark it reads.
+        hands: the frame's :class:`~rtcosmik.hands.stream.Hands` when the
+            pipeline estimates hands (FramePipeline's ``hands``) and a view
+            saw the person, LOST frames included; else None.
     """
     status: FrameStatus
     fused: Optional[np.ndarray] = None
@@ -172,6 +177,7 @@ class FrameResult:
     collision_body: Optional[object] = None
     calibrated_model: Optional[CalibratedModel] = None
     reba: Optional[dict] = None
+    hands: Optional[object] = None
 
 
 class FramePipeline:
@@ -190,16 +196,22 @@ class FramePipeline:
             :attr:`collision_body`). The front end must locate the surface:
             :class:`~rtcosmik.front_end.estimator.EstimatorFrontEnd` with
             ``surface``, which None builds.
+        hands: estimates the person's hands in each frame (``FrameResult.hands``):
+            a callable ``(frames, views, fused_points, offline) -> Hands`` as
+            :class:`~rtcosmik.hands.stream.HandStream` is. None builds that on
+            FAH when ``settings.hand_estimator`` is ``"fah"``; otherwise no hands.
 
     Raises:
         ValueError: ``settings.fusion`` is not one of
             :data:`~rtcosmik.fusion.FUSION_RULES`, or a
             One-Euro parameter is out of range; ``collision_body`` with a front
             end that does not locate the surface.
+        RuntimeError: ``settings.hand_estimator`` is ``"fah"`` and FAH is not
+            installed.
     """
 
     def __init__(self, settings, calibration, subject=None, front_end=None, logger=None,
-                 collision_body=False):
+                 collision_body=False, hands=None):
         # Checked first: a mistyped rule must fail at startup, not after the
         # models have loaded or on the first frame.
         if settings.fusion not in FUSION_RULES:
@@ -215,6 +227,12 @@ class FramePipeline:
         if collision_body and front_end is not None and not callable(getattr(front_end, "surface", None)):
             raise ValueError("collision_body needs a front end that locates the surface "
                              "(EstimatorFrontEnd(..., surface=True))")
+        if hands is None and settings.hand_estimator == "fah":
+            # Imported here too, and before the front end loads: FAH is
+            # optional, and missing it must not cost the front end's loading.
+            from rtcosmik.hands.fah import FAHEstimator
+            hands = HandStream(calibration, settings.marker_names, FAHEstimator(settings.fah_dir))
+        self._hands = hands
         if not front_end:
             # Imported here so FramePipeline itself loads without the GPU stack.
             from rtcosmik.front_end.estimator import EstimatorFrontEnd
@@ -344,6 +362,14 @@ class FramePipeline:
         fused = self._fusion(views, offline)
         timings["reconstruct"] = (time.perf_counter() - t_pose) * 1e3
         held, fused_views, missing = fused.held, fused.views, fused.missing
+        hands = None
+        if self._hands is not None and fused_views:
+            t_hands = time.perf_counter()
+            # In the views the person was fused from only: the others may show
+            # someone else's hands, or none, or a black image.
+            hands = self._hands(frames, views, fused.points, offline=tuple(
+                c for c in range(self.calibration.num_cameras) if c not in fused_views))
+            timings["hands"] = (time.perf_counter() - t_hands) * 1e3
         if not fused_views:
             self._lost += 1
             return FrameResult(FrameStatus.LOST, timings_ms=timings,
@@ -358,7 +384,7 @@ class FramePipeline:
                                consecutive_lost=self._lost, missing=missing,
                                held_views=held, offline_views=offline,
                                person_changed=self._person_changed,
-                               collision_body=self.collision_body)
+                               collision_body=self.collision_body, hands=hands)
         gap, self._lost = self._lost, 0
         if gap and self._calibrated:
             # Restart the filter from this frame (see the docstring).
@@ -405,7 +431,7 @@ class FramePipeline:
                            restarted=restarted, held_views=held,
                            offline_views=offline, person_changed=self._person_changed,
                            collision_body=self.collision_body,
-                           calibrated_model=calibrated_model, reba=reba)
+                           calibrated_model=calibrated_model, reba=reba, hands=hands)
 
     def _sample_surface(self, status, q, offline, timings):
         """Sample the person's surface on this tracked frame, and fit their

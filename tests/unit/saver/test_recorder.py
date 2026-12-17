@@ -117,6 +117,24 @@ def test_every_processed_frame_is_recorded_with_its_status_and_time():
             ("nan", "nan", ""), ("nan", "nan", ""), ("2", "2", "low")]
 
 
+def test_with_hands_on_their_joints_and_status_are_recorded():
+    from rtcosmik.hands.stream import Hands
+    with tempfile.TemporaryDirectory() as d:
+        settings = make_settings(d, record_on_start=True, hand_estimator="fah")
+        with Recorder(settings, num_cameras=2) as rec:
+            tracked = frame()
+            tracked.hands = Hands(np.full((42, 3), 0.5), np.array([2, 1]),
+                                  np.array([0.75, np.nan]))
+            rec.record([3, 3], STAMPS, tracked)
+            rec.record([4, 4], STAMPS, frame(FrameStatus.LOST))
+        markers = rows(os.path.join(d, "markers.csv"))
+        assert [(r["RASI_x"], r["RHAND_WRIST_x"], r["LPINKY4_z"]) for r in markers] == [
+            ("1.0", "0.5", "0.5"), ("nan", "nan", "nan")]
+        assert [(r["RHAND_views"], r["RHAND_err_px"], r["LHAND_views"]) for r in markers] == [
+            ("2", "0.75", "1"), ("0", "nan", "0")]
+        assert rows(os.path.join(d, "joint_angles.csv"))[0]["LHAND_err_px"] == "nan"
+
+
 def test_no_csv_when_saving_is_off():
     with tempfile.TemporaryDirectory() as d:
         with Recorder(make_settings(d, SAVE_CSV=False, record_on_start=True),

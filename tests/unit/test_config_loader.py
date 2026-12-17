@@ -101,7 +101,8 @@ def test_settings_py_lists_every_setting_with_its_default(tmp_path):
 def test_settings_py_names_every_choice(name):
     entry = {listed: entry for listed, entry, _ in _listed()[1]}[name]
     for choice in config_loader.CHOICES[name]:
-        assert (str(choice) if isinstance(choice, bool) else f'"{choice}"') in entry, choice
+        assert (str(choice) if isinstance(choice, bool) or choice is None
+                else f'"{choice}"') in entry, choice
 
 
 @pytest.mark.parametrize("doc, least", [("docs/configuration.md", 40), ("README.md", 10)])
@@ -229,6 +230,7 @@ ALLOWED = {
     "preset": ("standard", "budget"),
     "pose_estimator": ("nlf", "instanthmr"),
     "instanthmr_model": ("medium-commercial", "medium"),
+    "hand_estimator": (None, "fah"),
 }
 
 #: A realistic mistake for each of them.
@@ -248,6 +250,7 @@ MISTAKES = {
     "preset": "fast",
     "pose_estimator": "InstantHMR",
     "instanthmr_model": "medium_commercial",
+    "hand_estimator": "FAH",
 }
 
 

@@ -53,6 +53,7 @@ CHOICES = {
     "preset": tuple(PRESETS),
     "pose_estimator": ("nlf", "instanthmr"),
     "instanthmr_model": ("medium-commercial", "medium"),
+    "hand_estimator": (None, "fah"),
 }
 
 #: The model's articulated joints, the names ``locked_joints`` may use, in the
@@ -222,6 +223,9 @@ class DefaultSettings:
     pose_estimator: str = "nlf"
     instanthmr_model: str = "medium-commercial"
     instanthmr_dir: str = field(init=False, default=None)  # computed: weights/instanthmr
+    # No hands, or "fah": FAH's 21 joints per hand beside the body (rtcosmik.hands).
+    hand_estimator: Optional[str] = None
+    fah_dir: str = field(init=False, default=None)  # computed: weights/fah
     fusion: str = "invvar"
     # Benchmark engines, not checkpoints: the ranking inverts (4 cameras,
     # batch 4, 640: as .pt yolo11n 12.5 ms, yolov10n 14.9 ms; as .engine yolo11n
@@ -336,6 +340,8 @@ class DefaultSettings:
             self.nlf_engine_path = str(Path(self.nlf_path).with_suffix(".engine"))
         if self.instanthmr_dir is None:
             self.instanthmr_dir = str(root / "weights" / "instanthmr")
+        if self.fah_dir is None:
+            self.fah_dir = str(root / "weights" / "fah")
         if self.yolo_path is None:
             self.yolo_path = str(root / "weights" / "yolo" / f"{self.yolo_model}.engine")
         if self.dt is None:

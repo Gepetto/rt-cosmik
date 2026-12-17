@@ -117,6 +117,8 @@ save per frame: [Throughput](throughput.md).
 | `pose_estimator` | `"nlf"` | What estimates the landmarks in each view, after the same detection: `"nlf"`; or `"instanthmr"`, [InstantHMR](https://github.com/Naturalpad-studio/InstantHMR), whose files `scripts/bash/fetch_instanthmr.sh` downloads ([installation](installation.md#instanthmr)). InstantHMR gives no uncertainties, so the views are averaged, a view holding nobody is not dropped, and the detector runs on every frame whatever `detection_trigger` asks. The live pipeline, offline runs and the ROS 2 node all follow it; placing the cameras from a walking person uses NLF. |
 | `instanthmr_model` | `"medium-commercial"` | InstantHMR's model: `"medium-commercial"`; or `"medium"`, for non-commercial use only. |
 | `instanthmr_dir` | *computed*: `weights/instanthmr` | InstantHMR's files. |
+| `hand_estimator` | `None` | The hands: `None`, no hands; or `"fah"`, each hand's 21 joints from [FAH](https://github.com/noahcao/FAH) (FAH-S, on TensorRT engines built for this GPU, about 5 ms an image), in the cameras the person was fused from. They are written after the landmarks in `markers.csv` ([Outputs](outputs.md#markerscsv)) and drawn in the viewer; the landmarks, the inverse kinematics and the joint angles do not change. FAH's weights are for non-commercial research only. |
+| `fah_dir` | *computed*: `weights/fah` | FAH's files: `weights/`, with its TensorRT engines in `weights/trt/`, and `sam-3d-body-dinov3/`. |
 
 ## Fusion
 

@@ -6,6 +6,14 @@ import numpy as np
 from rtcosmik.viewer.page import Body, Page
 
 LANDMARKS_RGB = (230, 38, 38)
+#: The hands' joints (FrameResult.hands): smaller than the landmarks, being a
+#: few centimetres apart.
+HANDS_RGB, HANDS_SIZE = (38, 120, 230), 0.01
+
+
+def hand_points(hands):
+    """A frame's hand joints, (42, 3) in the world frame, or None without hands."""
+    return None if hands is None else hands.points
 
 
 class LivePage(Page):
@@ -70,4 +78,7 @@ class LiveView(LivePage):
             if self.person is not None:
                 self.person.pose(result.q)
             self.set_points("landmarks", result.markers, LANDMARKS_RGB)
+            # Once a frame had hands; a run without them shows what it did before.
+            if result.hands is not None or "hands" in self._points:
+                self.set_points("hands", hand_points(result.hands), HANDS_RGB, HANDS_SIZE)
         self.show_images(images, captured)
