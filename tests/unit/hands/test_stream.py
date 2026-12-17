@@ -1,0 +1,202 @@
+"""The hand stream: FAH's hands in each view, as the tracked person's hands in the world."""
+import cv2
+import numpy as np
+import pytest
+
+from rtcosmik.calibration import Calibration
+from rtcosmik.front_end import Views
+from rtcosmik.hands.stream import HAND_MARKERS, HandStream
+
+K = np.array([[700.0, 0.0, 640.0], [0.0, 700.0, 360.0], [0.0, 0.0, 1.0]])
+QUARTER = np.array([[0.0, -1.0, 0.0], [1.0, 0.0, 0.0], [0.0, 0.0, 1.0]])
+BODY = ["C7", "RWRI", "RMWRI", "LWRI", "LMWRI"]
+
+# A right-hand-like set of 21 joints around its wrist (OpenPose order), in metres:
+# five rays from the wrist, four joints each, 9-19 cm long.
+RAYS = np.array([[0.035, -0.03, 0.0], [0.02, -0.09, 0.0], [0.0, -0.095, 0.0],
+                 [-0.018, -0.09, 0.0], [-0.034, -0.08, 0.0]])
+SHAPE = np.vstack([np.zeros(3)] + [ray * (0.6 + 0.4 * k) for ray in RAYS for k in range(4)])
+
+
+def _rig(distortion=(0.0, 0.0, 0.0, 0.0, 0.0)):
+    """Two cameras 0.8 m apart, the second turned 15 deg towards the first's axis
+    3 m ahead, and a world frame that is neither."""
+    turn = cv2.Rodrigues(np.array([0.0, np.radians(15.0), 0.0]))[0]
+    projections = [np.hstack([np.eye(3), np.zeros((3, 1))]),
+                   np.hstack([turn, [[-0.8], [0.0], [0.1]]])]
+    return Calibration(intrinsics=[K, K], projections=np.asarray(projections),
+                       world_R=QUARTER, world_T=np.array([0.3, -0.2, 1.0]),
+                       distortions=[np.array(distortion)] * 2)
+
+
+def _in_camera(calibration, camera, world):
+    reference = (np.asarray(world) - calibration.world_T) @ calibration.world_R
+    P = calibration.projections[camera]
+    return reference @ P[:, :3].T + P[:, 3]
+
+
+def _pixels(calibration, camera, world, lens=True):
+    """Where ``world`` points land in ``camera``'s image: through its lens, as
+    an image detector sees them, or on the ideal pinhole, as NLF gives them."""
+    points = _in_camera(calibration, camera, world)
+    distortion = calibration.distortions[camera] if lens else np.zeros(5)
+    pixels, _ = cv2.projectPoints(points, np.zeros(3), np.zeros(3), K, distortion)
+    return pixels[:, 0, :]
+
+
+def _body(calibration, cameras=(0, 1)):
+    """A person 3 m in front of the rig with the right wrist at RIGHT, the left
+    at LEFT: their world landmarks, and the views that saw them."""
+    world = np.array([[0.3, -0.7, 3.6], RIGHT + [0.0, 0.02, 0.0], RIGHT - [0.0, 0.02, 0.0],
+                      LEFT + [0.0, 0.02, 0.0], LEFT - [0.0, 0.02, 0.0]])
+    keypoints = [_pixels(calibration, c, world, lens=False) if c in cameras else None
+                 for c in range(calibration.num_cameras)]
+    poses = [_in_camera(calibration, c, world) if c in cameras else None
+             for c in range(calibration.num_cameras)]
+    return world, Views(keypoints, poses, None, list(cameras))
+
+
+def _fah_hand(calibration, camera, world, is_right=True, score=0.9):
+    """FAH's output for a hand whose joints are at ``world``."""
+    joints2d = _pixels(calibration, camera, world)
+    low, high = joints2d.min(axis=0), joints2d.max(axis=0)
+    return {"is_right": is_right, "score": score, "bbox": np.concatenate([low, high]),
+            "joints2d": joints2d, "joints3d": _in_camera(calibration, camera, world)}
+
+
+class FakeFAH:
+    """FAH's place: frame i (here just the camera index) gives hands[i]."""
+
+    def __init__(self, hands):
+        self.hands, self.calls = hands, []
+
+    def __call__(self, image, K):
+        self.calls.append(image)
+        return self.hands[image]
+
+
+# The wrists' midpoints in the world, whose z is the reference camera's depth
+# axis 1 m behind it: the person is about 3 m in front of the rig.
+RIGHT = np.array([0.2, -0.4, 4.0])
+LEFT = np.array([0.2, -1.0, 4.0])
+
+
+def _right_hand():
+    return RIGHT + SHAPE
+
+
+def test_a_hand_two_views_see_is_triangulated_into_the_world():
+    calibration = _rig()
+    world, views = _body(calibration)
+    hand = _right_hand()
+    fah = FakeFAH([[_fah_hand(calibration, c, hand)] for c in range(2)])
+
+    hands = HandStream(calibration, BODY, fah)([0, 1], views, world)
+
+    right = hands.points[:21]
+    np.testing.assert_allclose(right, hand, atol=1e-6)
+    assert hands.views.tolist() == [2, 0]
+    assert hands.err_px[0] < 1e-3
+    assert np.isnan(hands.points[21:]).all() and np.isnan(hands.err_px[1])
+    assert len(HAND_MARKERS) == 42 and HAND_MARKERS[0] == "RHAND_WRIST"
+
+
+def _left_hand():
+    return LEFT + SHAPE * [-1.0, 1.0, 1.0]
+
+
+def test_each_hand_takes_the_side_of_the_body_wrist_it_is_at_whatever_fah_says():
+    calibration = _rig()
+    world, views = _body(calibration)
+    right, left = _right_hand(), _left_hand()
+    # Camera 1's FAH swaps left and right.
+    fah = FakeFAH([[_fah_hand(calibration, 0, right, True), _fah_hand(calibration, 0, left, False)],
+                   [_fah_hand(calibration, 1, right, False), _fah_hand(calibration, 1, left, True)]])
+
+    hands = HandStream(calibration, BODY, fah)([0, 1], views, world)
+
+    np.testing.assert_allclose(hands.points[:21], right, atol=1e-6)
+    np.testing.assert_allclose(hands.points[21:], left, atol=1e-6)
+    assert hands.views.tolist() == [2, 2]
+
+
+def test_a_hand_far_from_the_persons_wrists_is_someone_elses():
+    calibration = _rig()
+    world, views = _body(calibration)
+    stranger = RIGHT + [1.0, 0.0, 0.0] + SHAPE
+    fah = FakeFAH([[_fah_hand(calibration, c, stranger, True, score=0.99)] for c in range(2)])
+
+    hands = HandStream(calibration, BODY, fah)([0, 1], views, world)
+
+    assert hands.views.tolist() == [0, 0]
+    assert np.isnan(hands.points).all()
+
+
+def test_a_view_that_did_not_see_the_person_gives_no_hand():
+    calibration = _rig()
+    world, views = _body(calibration, cameras=(0,))
+    fah = FakeFAH([[_fah_hand(calibration, c, _right_hand())] for c in range(2)])
+
+    hands = HandStream(calibration, BODY, fah)([0, 1], views, world)
+
+    assert hands.views.tolist() == [1, 0]
+
+
+def test_a_hand_one_view_sees_keeps_its_shape_at_the_body_wrist():
+    calibration = _rig()
+    world, views = _body(calibration)
+    seen = _fah_hand(calibration, 1, _right_hand())
+    # FAH's own 3D, too close to the camera by 18 % and so too small by as much.
+    seen["joints3d"] = 0.82 * seen["joints3d"]
+    fah = FakeFAH([[], [seen]])
+
+    hands = HandStream(calibration, BODY, fah)([0, 1], views, world)
+
+    # The wrist where the body's is (the midpoint of RWRI and RMWRI), the
+    # fingers as FAH shaped them, turned from camera 1 into the world.
+    np.testing.assert_allclose(hands.points[:21], RIGHT + 0.82 * SHAPE, atol=1e-9)
+    assert hands.views.tolist() == [1, 0] and np.isnan(hands.err_px).all()
+
+
+def test_an_offline_camera_gives_no_hand():
+    calibration = _rig()
+    world, views = _body(calibration)
+    fah = FakeFAH([[_fah_hand(calibration, c, _right_hand())] for c in range(2)])
+
+    hands = HandStream(calibration, BODY, fah)([0, 1], views, world, offline=(0,))
+
+    assert hands.views.tolist() == [1, 0] and fah.calls == [1]
+
+
+def test_views_that_disagree_still_give_the_hand_with_their_disagreement():
+    calibration = _rig()
+    world, views = _body(calibration)
+    off = _fah_hand(calibration, 1, _right_hand())
+    # Across the epipolar lines: along them (horizontal here) a shift only moves
+    # the hand in depth, and the views would still agree.
+    off["joints2d"] = off["joints2d"] + [0.0, 20.0]
+    fah = FakeFAH([[_fah_hand(calibration, 0, _right_hand())], [off]])
+
+    hands = HandStream(calibration, BODY, fah)([0, 1], views, world)
+
+    assert np.isfinite(hands.points[:21]).all()
+    assert hands.views[0] == 2 and hands.err_px[0] > 5.0
+
+
+def test_landmarks_without_the_wrists_are_refused():
+    with pytest.raises(ValueError, match="hands need the wrist landmarks.*lacks RMWRI"):
+        HandStream(_rig(), ["C7", "RWRI", "LWRI", "LMWRI"], FakeFAH([[], []]))
+
+
+def test_hands_seen_through_a_lens_land_where_they_are():
+    # The rig's webcams bend straight lines about this much (calibration of 2026-12-15).
+    calibration = _rig(distortion=(0.16, -0.34, 0.0, 0.0, 0.2))
+    world, views = _body(calibration)
+    right, left = _right_hand(), _left_hand()
+    fah = FakeFAH([[_fah_hand(calibration, c, right), _fah_hand(calibration, c, left, False)]
+                   for c in range(2)])
+
+    hands = HandStream(calibration, BODY, fah)([0, 1], views, world)
+
+    np.testing.assert_allclose(hands.points, np.vstack([right, left]), atol=1e-6)
+    assert (hands.err_px < 1e-3).all()
