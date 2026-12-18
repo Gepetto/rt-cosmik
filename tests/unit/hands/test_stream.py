@@ -113,13 +113,26 @@ def _left_hand():
     return LEFT + SHAPE * [-1.0, 1.0, 1.0]
 
 
-def test_each_hand_takes_the_side_of_the_body_wrist_it_is_at_whatever_fah_says():
+def _mirror_image(hand):
+    """The other reading of the same image FAH may give: the hand's joints, each
+    on its ray from the camera, their depths reflected about the wrist's, as the
+    other side's hand (a right hand facing the camera looks like a left hand
+    facing away)."""
+    joints = np.asarray(hand["joints3d"], dtype=float)
+    depth = 2 * joints[0, 2] - joints[:, 2]
+    return dict(hand, is_right=not hand["is_right"],
+                joints3d=np.c_[joints[:, :2] / joints[:, 2:] * depth[:, None], depth])
+
+
+def test_a_hand_fah_takes_for_the_other_one_is_read_as_the_hand_of_the_wrist_it_is_at():
+    # Camera 1's FAH takes each hand for the other one, and gives its mirror
+    # image: the body's wrist tells which hand it is, and so how to read it.
     calibration = _rig()
     world, views = _body(calibration)
     right, left = _right_hand(), _left_hand()
-    # Camera 1's FAH swaps left and right.
     fah = FakeFAH([[_fah_hand(calibration, 0, right, True), _fah_hand(calibration, 0, left, False)],
-                   [_fah_hand(calibration, 1, right, False), _fah_hand(calibration, 1, left, True)]])
+                   [_mirror_image(_fah_hand(calibration, 1, right, True)),
+                    _mirror_image(_fah_hand(calibration, 1, left, False))]])
 
     hands = HandStream(calibration, BODY, fah)([0, 1], views, world)
 

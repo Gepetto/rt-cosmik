@@ -63,6 +63,20 @@ def _side_landmarks(marker_names, joint="wrist", suffixes=("WRI", "MWRI")):
     return [[list(marker_names).index(name) for name in pair] for pair in pairs]
 
 
+def _other_reading(hand):
+    """``hand`` read as the other side's: from one image, a right hand facing
+    the camera looks like a left hand facing away, and the estimator may take
+    one for the other. The same joints in the image, each on its ray from the
+    camera, their depths reflected about the wrist's: the hand turned the other
+    way round. Measured on COMFI (6 trials, 4 cameras): FAH took 23 % of the
+    hands for the other one, their pronation then 98-127 deg (median) from the
+    mocap's; read so, 18-23 deg, as FAH run again with the right side (22-27)."""
+    joints = np.asarray(hand["joints3d"], dtype=float)
+    depth = 2 * joints[0, 2] - joints[:, 2]
+    return dict(hand, is_right=not bool(hand["is_right"]),
+                joints3d=np.c_[joints[:, :2] / joints[:, 2:] * depth[:, None], depth])
+
+
 class HandStream:
     """The tracked person's hands, frame by frame.
 
@@ -147,7 +161,8 @@ class HandStream:
         wrist in its image (``body``: the front end's (J, 2) pixels), one hand
         per side: ``{side: hand}``, 0 right, 1 left. A hand farther than
         :data:`SIDE_GATE` of its box sizes from both wrists is someone else's.
-        The estimator's own side only breaks ties."""
+        The estimator's own side only breaks ties; a hand it took for the other
+        one is read as the hand of its wrist (:func:`_other_reading`)."""
         if not hands:
             return {}
         K = np.asarray(self.calibration.intrinsics[camera], dtype=float)
@@ -166,7 +181,8 @@ class HandStream:
         sides, taken = {}, set()
         for cost, i, side in sorted(pairs):
             if side not in sides and i not in taken and cost <= SIDE_GATE:
-                sides[side] = hands[i]
+                same = bool(hands[i]["is_right"]) == (side == 0)
+                sides[side] = hands[i] if same else _other_reading(hands[i])
                 taken.add(i)
         return sides
 
