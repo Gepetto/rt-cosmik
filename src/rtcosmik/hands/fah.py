@@ -22,10 +22,11 @@ class FAHEstimator:
     the camera's frame, as :class:`~rtcosmik.hands.stream.HandStream` reads it.
 
     Args:
-        fah_dir: FAH's files (``settings.fah_dir``), laid out as FAH's own home
-            (``FAH_HOME``): ``weights/`` (``fah-s/``, ``shared/``) with the
-            TensorRT engines built for this GPU in ``weights/trt/``,
-            ``sam-3d-body-dinov3/``, and ``mano/`` while FAH still asks for it.
+        fah_dir: FAH's files (``settings.fah_dir``, scripts/bash/fetch_fah.sh),
+            laid out as FAH's own home (``FAH_HOME``): ``weights/`` (``fah-s/``,
+            ``shared/``) with the TensorRT engines built for this GPU in
+            ``weights/trt/``, and ``sam-3d-body-dinov3/``; MANO (``mano/``)
+            is used when there, not needed.
 
     Raises:
         RuntimeError: FAH is not installed.
@@ -44,7 +45,7 @@ class FAHEstimator:
         for engine in (f"{MODEL}-pose-fp16.engine", f"detector-{DETECTOR_SIZE}-fp16.engine"):
             if not os.path.isfile(os.path.join(engines, engine)):
                 raise FileNotFoundError(f"FAH's TensorRT engine {engine} is not in {engines}: "
-                                        f"build it on this GPU with fah-build-trt")
+                                        f"scripts/bash/fetch_fah.sh builds it on this GPU")
         mano = os.path.join(fah_dir, "mano")
         # Image mode: no state from one call to the next, so one model serves
         # every camera. Joints only: no mesh, nor FAH's MANO head.

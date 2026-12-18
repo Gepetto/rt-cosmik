@@ -125,7 +125,8 @@ class Settings(DefaultSettings):
     # instanthmr_dir = None             # None: weights/instanthmr
     # None, or "fah": each hand's 21 joints from FAH (FAH-S on TensorRT) in the
     # views that saw the person, written after the body's in markers.csv. Its
-    # files: fah_dir. The FAH weights are for non-commercial research only.
+    # files: scripts/bash/fetch_fah.sh, into fah_dir. The FAH weights are for
+    # non-commercial research only.
     # hand_estimator = None             # None or "fah"
     # fah_dir = None                    # None: weights/fah
     # How the views' landmarks are combined: "invvar" weights each view by

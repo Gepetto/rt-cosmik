@@ -118,7 +118,7 @@ save per frame: [Throughput](throughput.md).
 | `instanthmr_model` | `"medium-commercial"` | InstantHMR's model: `"medium-commercial"`; or `"medium"`, for non-commercial use only. |
 | `instanthmr_dir` | *computed*: `weights/instanthmr` | InstantHMR's files. |
 | `hand_estimator` | `None` | The hands: `None`, no hands; or `"fah"`, each hand's 21 joints from [FAH](https://github.com/noahcao/FAH) (FAH-S, on TensorRT engines built for this GPU, about 5 ms an image), in the cameras the person was fused from. They are written after the landmarks in `markers.csv` ([Outputs](outputs.md#markerscsv)) and drawn in the viewer; the landmarks, the inverse kinematics and the joint angles do not change. FAH's weights are for non-commercial research only. |
-| `fah_dir` | *computed*: `weights/fah` | FAH's files: `weights/`, with its TensorRT engines in `weights/trt/`, and `sam-3d-body-dinov3/`. |
+| `fah_dir` | *computed*: `weights/fah` | FAH's files, from `scripts/bash/fetch_fah.sh` ([installation](installation.md#fah-hands)): `weights/`, with its TensorRT engines in `weights/trt/`, and `sam-3d-body-dinov3/`. |
 
 ## Fusion
 

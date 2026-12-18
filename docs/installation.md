@@ -90,6 +90,7 @@ the ROS overlay. TensorRT changes also require regenerating detector engines.
 | Pinocchio | 3.9.0, with CasADi and collision support |
 | example-robot-data | commit `9c202b1` (provides the human model) |
 | acados | commit `8e1a6f8` (v0.5.4-20) |
+| FAH (`hand_estimator = "fah"`) | commit `4c0902a`, patched by `docker/patches/fah.patch`; its engine builder's environment `/opt/fah-build`: Python 3.12, PyTorch 2.11 (CPU), nvidia-modelopt 0.49, the image's TensorRT |
 
 Eigenpy and HPP-FCL come from the ROS Humble APT repository. Pinocchio 3.9
 requires the older HPP-FCL interface, which the ROS coal package does not
@@ -231,6 +232,36 @@ ONNX Runtime (`onnxruntime-gpu`, in the Docker image; natively,
 installed, else on CUDA, slower, as the log says. The first run builds its
 TensorRT engine for the GPU, about 2.5 minutes, and keeps it in
 `weights/instanthmr/trt_cache/`.
+
+### FAH (hands)
+
+`hand_estimator = "fah"` adds each hand's 21 joints, from
+[FAH](https://github.com/noahcao/FAH). FAH is in the Docker image, patched to
+run without MANO; its files are downloaded and its engines built on request, in
+the container, with the GPU:
+
+```bash
+scripts/bash/fetch_fah.sh     # --calib-images DIR: calibrate the engines on your own images
+```
+
+This writes into `weights/fah/` (`fah_dir`) FAH-S, its hand detector and its
+hand verifier, from a pinned revision, each checked against its sha256; SAM 3D
+Body's model configuration, which this repository carries
+(`src/rtcosmik/hands/third_party/`); and MHR's body model, from MHR's release.
+It then builds FAH's two TensorRT engines for this GPU, in
+`weights/fah/weights/trt/`, in a few minutes: their fp16 conversion is
+calibrated on frames of the COMFI sample (`scripts/bash/fetch_sample.sh`), or
+on the images with hands of `--calib-images DIR`. The conversion needs a newer
+PyTorch than the pipeline's, so it runs in an environment of its own in the
+image, `/opt/fah-build`, with the pipeline's TensorRT. The engines are kept
+while they match the weights, TensorRT and the GPU; after a change, running
+the script again rebuilds them. Without them, `hand_estimator = "fah"` is
+refused at startup, naming this script.
+
+The FAH weights, and the engines built from them, are for research and
+non-commercial use only ([FAH's weights licence](https://github.com/noahcao/FAH/blob/4c0902aab99edc3d2d20f0faa95b255783dd3913/WEIGHTS_LICENSE)).
+SAM 3D Body's configuration comes under the SAM License
+(`src/rtcosmik/hands/third_party/LICENSE.sam`), MHR under the Apache License 2.0.
 
 ## Inverse kinematics solver
 

@@ -82,7 +82,7 @@ def unpacked(tmp_path):
     return root
 
 
-@pytest.mark.parametrize("script", ["fetch_models.sh", "fetch_instanthmr.sh"])
+@pytest.mark.parametrize("script", ["fetch_models.sh", "fetch_instanthmr.sh", "fetch_fah.sh"])
 def test_the_scripts_find_their_repository_without_git(unpacked, script):
     run = subprocess.run(["bash", str(unpacked / "scripts" / "bash" / script), "--help"],
                          capture_output=True, text=True, env={**os.environ, "WEIGHTS_DIR": ""})
@@ -90,8 +90,9 @@ def test_the_scripts_find_their_repository_without_git(unpacked, script):
     assert f"{unpacked}/weights" in run.stdout
 
 
-def test_an_unknown_option_is_refused_with_the_usage(unpacked):
-    run = subprocess.run(["bash", str(unpacked / "scripts" / "bash" / "fetch_instanthmr.sh"), "--bogus"],
+@pytest.mark.parametrize("script", ["fetch_instanthmr.sh", "fetch_fah.sh"])
+def test_an_unknown_option_is_refused_with_the_usage(unpacked, script):
+    run = subprocess.run(["bash", str(unpacked / "scripts" / "bash" / script), "--bogus"],
                          capture_output=True, text=True)
     assert run.returncode == 2 and run.stderr.startswith("usage:")
 
