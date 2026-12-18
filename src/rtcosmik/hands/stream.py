@@ -215,13 +215,15 @@ class HandFilter:
         """Forget the hands' past, as when the body's filter restarts."""
         self._filters = [None, None]
 
-    def __call__(self, hands, fused, markers):
+    def __call__(self, hands, fused, markers, advance=1):
         """One frame's :class:`Hands`, their points low-passed.
 
         Args:
             hands: the frame's hands, as :class:`HandStream` gives them.
             fused: (J, 3) the frame's fused landmarks.
             markers: (J, 3) the same, filtered: the body the hands go with.
+            advance: the camera frames since the previous call, as the body's
+                filter takes them (:class:`~rtcosmik.filtering.iir.MarkerFilter`).
         """
         points = np.array(hands.points, dtype=float)
         for side, wrist in enumerate(self._wrists):
@@ -231,5 +233,6 @@ class HandFilter:
                 continue
             if self._filters[side] is None:
                 self._filters[side] = MarkerFilter(JOINTS, self._settings)
-            joints[:] = markers[wrist].mean(axis=0) + self._filters[side](joints - fused[wrist].mean(axis=0))
+            joints[:] = markers[wrist].mean(axis=0) + self._filters[side](
+                joints - fused[wrist].mean(axis=0), advance)
         return hands._replace(points=points)

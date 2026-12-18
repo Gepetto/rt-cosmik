@@ -273,7 +273,7 @@ def test_the_filter_never_sees_a_frame_with_a_missing_landmark(stub_solver, monk
         def __init__(self, *args):
             pass
 
-        def __call__(self, frame):
+        def __call__(self, frame, advance=1):
             filtered.append(np.array(frame))
             return np.asarray(frame, dtype=float)
 
@@ -899,6 +899,28 @@ def test_the_hands_move_in_step_with_the_body(stub_solver):
                                        rtol=0, atol=1e-9, err_msg=f"frame {frame}")
     # The body's filter lags the moving person: on it is not on the fused wrist.
     assert np.abs(results[-1].markers - results[-1].fused).max() > 0.1
+
+
+def test_a_loop_that_processes_one_camera_frame_in_three_lags_no_more(stub_solver):
+    # Live, the loop falls behind the cameras: stepping once per processed
+    # frame, the landmark filter lagged 2.4x longer at 16.4 Hz.
+    from rtcosmik.config_loader import settings
+    offsets = np.arange(30) / FS                                    # 1 m/s
+    every = FramePipeline(settings, _calibration(), hands=HandsOnTheWrist(settings.marker_names),
+                          front_end=RecordedFrontEnd([_seen_at(o) for o in offsets]))
+    thirds = FramePipeline(settings, _calibration(), hands=HandsOnTheWrist(settings.marker_names),
+                           front_end=RecordedFrontEnd([_seen_at(o) for o in offsets[::3]]))
+    wrist = [settings.marker_names.index(name) for name in ("RWRI", "RMWRI")]
+
+    expected = [every.process(None) for _ in offsets][::3]
+    results = [thirds.process(None, advance=1 if k == 0 else 3) for k in range(len(expected))]
+
+    for frame, (result, reference) in enumerate(zip(results, expected)):
+        np.testing.assert_allclose(result.markers, reference.markers, rtol=0, atol=1e-6,
+                                   err_msg=f"frame {frame}")
+        np.testing.assert_allclose(result.hands.points[:21],
+                                   result.markers[wrist].mean(axis=0) + HandsOnTheWrist.SHAPE,
+                                   rtol=0, atol=1e-9, err_msg=f"frame {frame}")
 
 
 def test_without_a_hand_stream_there_are_no_hands(stub_solver):

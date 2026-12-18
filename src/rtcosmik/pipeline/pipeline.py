@@ -186,7 +186,7 @@ class PipelineProcess(Process):
                     if self.recalibrate_event is not None and self.recalibrate_event.is_set():
                         self.recalibrate_event.clear()
                         pipeline.recalibrate()
-                    result = pipeline.process(frames)
+                    result = pipeline.process(frames, frame_set.advance or 1)
                     frame_ms = result.timings_ms
                     # Every processed frame is recorded, LOST ones too: their
                     # row places the gap in time (docs/outputs.md).

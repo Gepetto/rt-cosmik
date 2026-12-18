@@ -144,6 +144,14 @@ tune it, start with `one_euro_beta = 0` and lower `one_euro_min_cutoff` until a
 still person stops jittering, then raise `one_euro_beta` until fast movements
 stop lagging.
 
+Both filters step once per camera frame, at `fs`. When a live run falls behind
+the cameras and processes only one frame in two or three, they still step
+through the frames it missed, taking each one on the straight line between the
+frames around it. Their cutoff and lag stay as set: the 10 Hz Butterworth lags
+about 33 ms at 16 Hz as at 40 Hz, where stepping only on the processed frames
+lagged 80 ms. Motion faster than half the processed rate (8 Hz at 16 Hz) is
+lost when the frames are skipped, whichever filter runs.
+
 ## Inverse kinematics
 
 | Setting | Default | Meaning |

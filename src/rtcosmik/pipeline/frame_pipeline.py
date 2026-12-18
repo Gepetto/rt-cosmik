@@ -303,8 +303,15 @@ class FramePipeline:
         self._calibrated_frame = None
         self._logger.info("[IK] recalibrating on the next frame the person is tracked in")
 
-    def process(self, frames):
+    def process(self, frames, advance=1):
         """Run one synchronized set of frames (one per camera, in reference order).
+
+        ``advance``: how many camera frames (at ``settings.fs``) went by since
+        the previous call, 1 when the loop keeps up with the cameras. The
+        landmark filters step once per camera frame, the missed ones included
+        (:class:`~rtcosmik.filtering.iir.MarkerFilter`): a loop that falls
+        behind does not make them lag more. After a gap they restart from the
+        returning frame, whatever ``advance`` is.
 
         On the first fused frame after a gap (one or more LOST frames), once
         calibrated, the filter restarts from that frame, whatever the gap's
@@ -399,9 +406,9 @@ class FramePipeline:
                 self._hand_filter.restart()
 
         # One frame in, one filtered frame out: the filter is stateful.
-        markers = self._filter(fused.points)
+        markers = self._filter(fused.points, advance)
         if hands is not None:
-            hands = self._hand_filter(hands, fused.points, markers)
+            hands = self._hand_filter(hands, fused.points, markers, advance)
         mks_dict = dict(zip(self.settings.marker_names, markers))
 
         t_ik = time.perf_counter()

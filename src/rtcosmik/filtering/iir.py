@@ -117,6 +117,12 @@ class MarkerFilter:
 
     No frame buffer is needed here: ``HumanSolver.solve`` takes a single frame
     and the moving-horizon IK keeps its own window internally.
+
+    Both filters are designed for one frame every ``1 / settings.fs``: a loop
+    that falls behind the cameras says how many camera frames went by
+    (``advance`` of :meth:`__call__`), and the filter steps once per camera
+    frame. Stepping once per processed frame instead, at 16.4 Hz the 10 Hz
+    Butterworth lagged 80 ms instead of 33.
     """
 
     def __init__(self, marker_count, settings):
@@ -125,6 +131,7 @@ class MarkerFilter:
         names = list(getattr(settings, "marker_names", ()))
         self._names = names if len(names) == marker_count else None
         self.iir = self.one_euro = None
+        self._last = None
         if settings.filter_type == "one_euro":
             self.one_euro = OneEuro(settings.fs, settings.one_euro_min_cutoff,
                                     settings.one_euro_beta)
@@ -134,8 +141,12 @@ class MarkerFilter:
         self.iir.add_filter(order=settings.order, cutoff=settings.cutoff_freq,
                             filter_type=settings.filter_type)
 
-    def __call__(self, frame):
+    def __call__(self, frame, advance=1):
         """One ``(marker_count, 3)`` frame in, one filtered frame out.
+
+        ``advance``: how many camera frames (at ``settings.fs``) went by since
+        the previous call, 1 when none was missed. The missed ones are filtered
+        as the straight line from the previous frame to this one, then this one.
 
         The first call seeds the filter state from that frame, so the output
         starts at the signal rather than ramping up from zero. The filter keeps
@@ -152,7 +163,12 @@ class MarkerFilter:
             named = [self._names[i] for i in bad] if self._names else bad.tolist()
             raise ValueError(f"landmarks {named} are not finite: the filter takes complete "
                              "frames (skip a frame with a missing landmark)")
+        steps = [rows] if self._last is None or advance <= 1 else [
+            self._last + (rows - self._last) * k / advance for k in range(1, advance + 1)]
+        self._last = rows.copy()
         if self.one_euro is not None:
-            return self.one_euro(frame)
-        flat = np.asarray(frame, dtype=float).reshape(1, self.channels)
-        return self.iir.filter(flat).reshape(self.marker_count, 3)
+            for step in steps:
+                out = self.one_euro(step)
+            return out
+        flat = np.stack(steps).reshape(len(steps), self.channels)
+        return self.iir.filter(flat)[-1].reshape(self.marker_count, 3)
