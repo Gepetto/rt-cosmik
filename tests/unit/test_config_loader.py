@@ -231,6 +231,7 @@ ALLOWED = {
     "pose_estimator": ("nlf", "instanthmr"),
     "instanthmr_model": ("medium-commercial", "medium"),
     "hand_estimator": (None, "fah"),
+    "hand_boxes": ("detector", "body"),
 }
 
 #: A realistic mistake for each of them.
@@ -251,6 +252,7 @@ MISTAKES = {
     "pose_estimator": "InstantHMR",
     "instanthmr_model": "medium_commercial",
     "hand_estimator": "FAH",
+    "hand_boxes": "forearms",
 }
 
 
@@ -360,6 +362,7 @@ def test_a_preset_sets_its_settings(monkeypatch, tmp_path):
     _use_settings_file(monkeypatch, tmp_path, "settings.py", _changes_text('preset = "budget"'))
     loaded = load_settings()
     assert (loaded.preset, loaded.detection_trigger, loaded.N) == ("budget", "when_lost", 2)
+    assert loaded.hand_boxes == "body"         # no hand detector
     # What the preset does not name keeps its default.
     assert (loaded.fusion, loaded.mhe_profile) == ("invvar", "realtime")
 
@@ -381,6 +384,18 @@ def test_instanthmr_runs_the_detector_on_every_frame_and_says_so(monkeypatch, tm
     assert load_settings().detection_trigger == "every_frame"
     assert ("  detection_trigger = 'every_frame', not 'when_lost': InstantHMR cannot tell "
             "when a view loses the person\n") in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("asked", ['preset = "budget"', 'hand_boxes = "body"'])
+def test_with_instanthmr_fah_finds_the_hands_with_its_detector_and_says_so(monkeypatch, tmp_path, capsys,
+                                                                          asked):
+    # InstantHMR gives no uncertainty to tell which hands a view sees: at the
+    # end of every forearm, FAH would find a hand, there or not.
+    _use_settings_file(monkeypatch, tmp_path, "settings.py", _changes_text(
+        asked, 'pose_estimator = "instanthmr"', 'hand_estimator = "fah"'))
+    assert load_settings().hand_boxes == "detector"
+    assert ("  hand_boxes = 'detector', not 'body': InstantHMR cannot tell which hands "
+            "a view sees\n") in capsys.readouterr().err
 
 
 def test_a_preset_given_when_loading_replaces_the_files(monkeypatch, tmp_path):
@@ -406,6 +421,7 @@ def test_the_message_says_what_the_preset_set(monkeypatch, tmp_path, capsys):
     assert capsys.readouterr().err == (
         f"RT-COSMIK settings from {path}: the defaults, except:\n"
         "  preset = 'budget' (default 'standard')\n"
+        "  hand_boxes = 'body' (default 'detector', set by the preset 'budget')\n"
         "  detection_trigger = 'when_lost' (default 'every_frame', set by the preset 'budget')\n"
         "  N = 5 (default 10)\n")
 

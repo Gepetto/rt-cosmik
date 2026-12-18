@@ -48,7 +48,7 @@ such as `cam_calib_path = "/data/rig/calibration"`.
 
 | Setting | Default | Meaning |
 |---|---|---|
-| `preset` | `"standard"` | Settings chosen together for a machine: `"standard"`, the defaults; or `"budget"`, the fastest, which sets `detection_trigger = "when_lost"` and `N = 2`. A line of `settings.py` still wins over the preset; the startup message says what the preset set. Measured cost of each: [Throughput](throughput.md#presets). |
+| `preset` | `"standard"` | Settings chosen together for a machine: `"standard"`, the defaults; or `"budget"`, the fastest, which sets `detection_trigger = "when_lost"`, `N = 2` and, for the hands, `hand_boxes = "body"`. A line of `settings.py` still wins over the preset; the startup message says what the preset set. Measured cost of each: [Throughput](throughput.md#presets). |
 
 ## Cameras
 
@@ -119,6 +119,7 @@ save per frame: [Throughput](throughput.md).
 | `instanthmr_dir` | *computed*: `weights/instanthmr` | InstantHMR's files. |
 | `hand_estimator` | `None` | The hands: `None`, no hands; or `"fah"`, each hand's 21 joints from [FAH](https://github.com/noahcao/FAH) (FAH-S, on TensorRT engines built for this GPU, about 5 ms an image), in the cameras the person was fused from. They are written after the landmarks in `markers.csv` ([Outputs](outputs.md#markerscsv)) and drawn in the viewer; the landmarks, the inverse kinematics and the joint angles do not change. FAH's weights are for non-commercial research only. |
 | `fah_dir` | *computed*: `weights/fah` | FAH's files, from `scripts/bash/fetch_fah.sh` ([installation](installation.md#fah-hands)): `weights/`, with its TensorRT engines in `weights/trt/`, and `sam-3d-body-dinov3/`. |
+| `hand_boxes` | `"detector"` | Where FAH looks for the hands: `"detector"`, with its hand detector on each image; or `"body"` (the `"budget"` preset), in a box at the end of each forearm, by FAH's own rule from a body (a square 0.75 forearm wide, centred 0.35 forearm beyond the wrist), without the detector. The hand step then takes about half the time, and the cameras that see a hand agree on it slightly less ([Throughput](throughput.md#presets)). FAH finds a hand in any box it is given, so a view where NLF is unsure of a hand (hidden, out of the image) is not given its forearm. InstantHMR gives no uncertainty: with it FAH uses its detector whatever `hand_boxes` asks, and the startup message says so. |
 
 ## Fusion
 

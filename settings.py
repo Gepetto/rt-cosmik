@@ -21,7 +21,8 @@ class Settings(DefaultSettings):
     #   "standard": the defaults; 58 frame sets per second.
     #   "budget": the fastest, for a GPU or CPU that cannot keep up:
     #     detection_trigger = "when_lost" and N = 2; 124 frame sets per second,
-    #     the same joint angles, 15-25 % more jitter from frame to frame.
+    #     the same joint angles, 15-25 % more jitter from frame to frame. With
+    #     hands, hand_boxes = "body": no hand detector.
     # preset = "standard"               # "standard" or "budget"
 
     ### EACH SESSION ###########################################################
@@ -129,6 +130,12 @@ class Settings(DefaultSettings):
     # non-commercial research only.
     # hand_estimator = None             # None or "fah"
     # fah_dir = None                    # None: weights/fah
+    # Where FAH looks for the hands: "detector", with its hand detector; or
+    # "body", in boxes at the end of the body's forearms, without the detector:
+    # about 10 ms less per frame with two cameras, the views agreeing slightly
+    # less, a hand NLF is unsure of in a view not looked for there
+    # (docs/throughput.md, "Presets").
+    # hand_boxes = "detector"           # "detector" or "body"
     # How the views' landmarks are combined: "invvar" weights each view by
     # NLF's inverse variance, "mean" is their plain mean, and "median" their
     # median per axis, which resists one outlying view out of three or more.

@@ -234,7 +234,8 @@ class FramePipeline:
             # Imported here too, and before the front end loads: FAH is
             # optional, and missing it must not cost the front end's loading.
             from rtcosmik.hands.fah import FAHEstimator
-            hands = HandStream(calibration, settings.marker_names, FAHEstimator(settings.fah_dir))
+            hands = HandStream(calibration, settings.marker_names,
+                               FAHEstimator(settings.fah_dir, settings.hand_boxes))
         self._hands = hands
         self._hand_filter = None if hands is None else HandFilter(settings.marker_names, settings)
         if not front_end:

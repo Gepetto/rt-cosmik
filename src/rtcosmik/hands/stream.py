@@ -23,6 +23,15 @@ JOINTS = 21
 #: How far a hand's wrist may be from the tracked person's wrist in an image, in
 #: the hand's own box sizes, to be theirs: farther, it is someone else's.
 SIDE_GATE = 2.0
+#: The most uncertainty NLF may give a hand in a view (m, the mean of its THU,
+#: MID and PIN landmarks there) for the estimator to be given its forearm: a
+#: view NLF is less sure of does not see the hand (hidden, out of the image),
+#: and FAH, given the box at the end of the forearm, would find one there all
+#: the same. Measured on a lab recording of two cameras (1603 frames): set on its
+#: first half (0.127) to keep 95 % of the hands FAH's detector found there, it
+#: kept all of those of the second half and left out 63 % of the forearms
+#: whose hand the detector did not find.
+HAND_SEEN = 0.125
 
 
 class Hands(NamedTuple):
@@ -39,19 +48,19 @@ class Hands(NamedTuple):
     err_px: np.ndarray
 
 
-def _wrist_landmarks(marker_names):
-    """Each side's (right, left) two wrist landmarks, as indices into
-    ``marker_names``: a hand's wrist is their midpoint.
+def _side_landmarks(marker_names, joint="wrist", suffixes=("WRI", "MWRI")):
+    """Each side's (right, left) landmarks of ``joint``, as indices into
+    ``marker_names``: a wrist or an elbow is the midpoint of its two.
 
     Raises:
         ValueError: ``marker_names`` lacks one; the error names it.
     """
-    wrists = [[side + name for name in ("WRI", "MWRI")] for side in "RL"]
-    lacking = [name for pair in wrists for name in pair if name not in marker_names]
+    pairs = [[side + name for name in suffixes] for side in "RL"]
+    lacking = [name for pair in pairs for name in pair if name not in marker_names]
     if lacking:
-        raise ValueError(f"hands need the wrist landmarks {sum(wrists, [])}; "
+        raise ValueError(f"hands need the {joint} landmarks {sum(pairs, [])}; "
                          f"marker_names lacks {', '.join(lacking)}")
-    return [[list(marker_names).index(name) for name in pair] for pair in wrists]
+    return [[list(marker_names).index(name) for name in pair] for pair in pairs]
 
 
 class HandStream:
@@ -60,10 +69,16 @@ class HandStream:
     Args:
         calibration: the rig's :class:`~rtcosmik.calibration.Calibration`.
         marker_names: the body landmarks the front end gives, in order.
-        estimator: a callable ``(image, K) -> hands`` for one camera's image
-            and intrinsics, each hand a mapping with ``is_right``, ``score``,
-            ``bbox`` (x0, y0, x1, y1 px), ``joints2d`` (21, 2) px in the image
-            and ``joints3d`` (21, 3) m in the camera's frame, as FAH gives them.
+        estimator: a callable ``(image, K, arms) -> hands`` for one camera's
+            image and intrinsics, each hand a mapping with ``is_right``,
+            ``score``, ``bbox`` (x0, y0, x1, y1 px), ``joints2d`` (21, 2) px in
+            the image and ``joints3d`` (21, 3) m in the camera's frame, as FAH
+            gives them. ``arms``: the person's forearms in that image, where it
+            may look for the hands: per side (right, then left) a mapping with
+            ``is_right``, ``wrist`` and ``elbow`` (px in the image as the lens
+            bent it; the midpoints of the two landmarks of each); a forearm
+            whose hand NLF is unsure of in that view (:data:`HAND_SEEN`) is left
+            out. A front end without uncertainties leaves none out.
     """
 
     def __init__(self, calibration, marker_names, estimator):
@@ -72,7 +87,9 @@ class HandStream:
         cameras = calibration.num_cameras
         self._distortions = (calibration.distortions if calibration.distortions is not None
                              else [np.zeros(5)] * cameras)
-        self._wrists = _wrist_landmarks(marker_names)
+        self._wrists = _side_landmarks(marker_names)
+        self._elbows = _side_landmarks(marker_names, "elbow", ("ELB", "MELB"))
+        self._hands = _side_landmarks(marker_names, "hand", ("THU", "MID", "PIN"))
 
     def __call__(self, frames, views, fused_points, offline=()):
         """The :class:`Hands` of one frame set.
@@ -90,7 +107,8 @@ class HandStream:
             # hands it sees: they may be someone else's. Not run at all.
             if c in offline or views.keypoints[c] is None:
                 continue
-            hands = self.estimator(frames[c], self.calibration.intrinsics[c])
+            hands = self.estimator(frames[c], self.calibration.intrinsics[c], self._arms(
+                c, views.keypoints[c], None if views.uncertainties is None else views.uncertainties[c]))
             seen[c] = self._sides(c, hands, views.keypoints[c])
         points = np.full((2 * JOINTS, 3), np.nan)
         counts = np.zeros(2, dtype=int)
@@ -106,6 +124,23 @@ class HandStream:
                     hand["joints2d"], dtype=float), axis=1).mean() for c, hand in observed.items()])
             points[side * JOINTS:(side + 1) * JOINTS] = joints
         return Hands(points, counts, err_px)
+
+    def _arms(self, camera, body, uncertainty=None):
+        """The forearms in camera ``camera``'s image (``body``: the front end's
+        (J, 2) pixels, on the ideal pinhole), through its lens, of the hands
+        that view sees (``uncertainty``: the front end's (J,) of it; None: all
+        of them): see :class:`HandStream`'s ``estimator``."""
+        body = np.asarray(body, dtype=float)
+        K = np.asarray(self.calibration.intrinsics[camera], dtype=float)
+        ends = np.array([body[landmarks].mean(axis=0) for side in range(2)
+                         for landmarks in (self._wrists[side], self._elbows[side])])
+        rays = np.c_[(ends - K[:2, 2]) / [K[0, 0], K[1, 1]], np.ones(len(ends))]
+        pixels, _ = cv2.projectPoints(rays, np.zeros(3), np.zeros(3), K,
+                                      np.asarray(self._distortions[camera], dtype=float))
+        pixels = pixels[:, 0, :]
+        return [{"is_right": side == 0, "wrist": pixels[2 * side], "elbow": pixels[2 * side + 1]}
+                for side in range(2) if uncertainty is None
+                or np.asarray(uncertainty, dtype=float)[self._hands[side]].mean() <= HAND_SEEN]
 
     def _sides(self, camera, hands, body):
         """Camera ``camera``'s hands, each given to the side of the nearest body
@@ -207,7 +242,7 @@ class HandFilter:
     """
 
     def __init__(self, marker_names, settings):
-        self._wrists = _wrist_landmarks(marker_names)
+        self._wrists = _side_landmarks(marker_names)
         self._settings = settings
         self.restart()
 

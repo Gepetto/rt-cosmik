@@ -9,7 +9,8 @@ from rtcosmik.hands.stream import HAND_MARKERS, HandStream
 
 K = np.array([[700.0, 0.0, 640.0], [0.0, 700.0, 360.0], [0.0, 0.0, 1.0]])
 QUARTER = np.array([[0.0, -1.0, 0.0], [1.0, 0.0, 0.0], [0.0, 0.0, 1.0]])
-BODY = ["C7", "RWRI", "RMWRI", "LWRI", "LMWRI"]
+BODY = ["C7", "RWRI", "RMWRI", "LWRI", "LMWRI", "RTHU", "RMID", "RPIN", "LTHU", "LMID", "LPIN",
+        "RELB", "RMELB", "LELB", "LMELB"]
 
 # A right-hand-like set of 21 joints around its wrist (OpenPose order), in metres:
 # five rays from the wrist, four joints each, 9-19 cm long.
@@ -46,9 +47,14 @@ def _pixels(calibration, camera, world, lens=True):
 
 def _body(calibration, cameras=(0, 1)):
     """A person 3 m in front of the rig with the right wrist at RIGHT, the left
-    at LEFT: their world landmarks, and the views that saw them."""
+    at LEFT, the hands beyond them, the elbows 27 cm from them: their world
+    landmarks (BODY), and the views that saw them."""
+    elbows = [RIGHT + FOREARM, LEFT + FOREARM]
     world = np.array([[0.3, -0.7, 3.6], RIGHT + [0.0, 0.02, 0.0], RIGHT - [0.0, 0.02, 0.0],
-                      LEFT + [0.0, 0.02, 0.0], LEFT - [0.0, 0.02, 0.0]])
+                      LEFT + [0.0, 0.02, 0.0], LEFT - [0.0, 0.02, 0.0],
+                      *(wrist - FOREARM * k for wrist in (RIGHT, LEFT) for k in (0.3, 0.6, 0.5)),
+                      elbows[0] + [0.0, 0.03, 0.0], elbows[0] - [0.0, 0.03, 0.0],
+                      elbows[1] + [0.0, 0.03, 0.0], elbows[1] - [0.0, 0.03, 0.0]])
     keypoints = [_pixels(calibration, c, world, lens=False) if c in cameras else None
                  for c in range(calibration.num_cameras)]
     poses = [_in_camera(calibration, c, world) if c in cameras else None
@@ -68,10 +74,11 @@ class FakeFAH:
     """FAH's place: frame i (here just the camera index) gives hands[i]."""
 
     def __init__(self, hands):
-        self.hands, self.calls = hands, []
+        self.hands, self.calls, self.arms = hands, [], []
 
-    def __call__(self, image, K):
+    def __call__(self, image, K, arms):
         self.calls.append(image)
+        self.arms.append(arms)
         return self.hands[image]
 
 
@@ -79,6 +86,7 @@ class FakeFAH:
 # axis 1 m behind it: the person is about 3 m in front of the rig.
 RIGHT = np.array([0.2, -0.4, 4.0])
 LEFT = np.array([0.2, -1.0, 4.0])
+FOREARM = np.array([0.25, 0.0, 0.1])     # from the wrist to the elbow
 
 
 def _right_hand():
@@ -217,6 +225,50 @@ def test_a_hand_is_where_fah_saw_it_in_the_image_at_the_body_wrists_depth():
 def test_landmarks_without_the_wrists_are_refused():
     with pytest.raises(ValueError, match="hands need the wrist landmarks.*lacks RMWRI"):
         HandStream(_rig(), ["C7", "RWRI", "LWRI", "LMWRI"], FakeFAH([[], []]))
+
+
+def test_landmarks_without_the_elbows_are_refused():
+    with pytest.raises(ValueError, match="hands need the elbow landmarks.*lacks LMELB"):
+        HandStream(_rig(), BODY[:-1], FakeFAH([[], []]))
+
+
+def test_landmarks_without_the_hands_are_refused():
+    with pytest.raises(ValueError, match="hands need the hand landmarks.*lacks LPIN"):
+        HandStream(_rig(), [name for name in BODY if name != "LPIN"], FakeFAH([[], []]))
+
+
+def test_a_hand_nlf_is_unsure_of_in_a_view_is_not_looked_for_at_its_forearm_there():
+    # NLF is unsure of a hand that view does not see (hidden, out of the image),
+    # where FAH, given the box at the end of the forearm, would find one anyway.
+    calibration = _rig()
+    world, views = _body(calibration)
+    uncertainties = np.full((2, len(BODY)), 0.05)
+    uncertainties[0, [BODY.index(name) for name in ("RTHU", "RMID", "RPIN")]] = 0.2
+    fah = FakeFAH([[], []])
+
+    HandStream(calibration, BODY, fah)([0, 1], views._replace(uncertainties=uncertainties), world)
+
+    assert [[arm["is_right"] for arm in arms] for arms in fah.arms] == [[False], [True, False]]
+
+
+def test_the_estimator_is_given_each_views_forearms_where_they_are_in_its_image():
+    # A hand lies at the end of its forearm: the estimator may look for it
+    # there (hand_boxes = "body"). NLF's keypoints are on the ideal pinhole;
+    # the estimator works on the image as the lens bent it.
+    calibration = _rig(distortion=(0.16, -0.34, 0.0, 0.0, 0.2))
+    world, views = _body(calibration)
+    fah = FakeFAH([[], []])
+
+    HandStream(calibration, BODY, fah)([0, 1], views, world)
+
+    # Each joint is the midpoint of its two landmarks in the image: a hair
+    # (under 0.05 px here) off where the midpoint between them in space lands.
+    for camera, arms in enumerate(fah.arms):
+        assert [arm["is_right"] for arm in arms] == [True, False]
+        for arm, wrist in zip(arms, (RIGHT, LEFT)):
+            np.testing.assert_allclose(arm["wrist"], _pixels(calibration, camera, wrist[None])[0], atol=0.05)
+            np.testing.assert_allclose(arm["elbow"], _pixels(calibration, camera, (wrist + FOREARM)[None])[0],
+                                       atol=0.05)
 
 
 def test_hands_seen_through_a_lens_land_where_they_are():

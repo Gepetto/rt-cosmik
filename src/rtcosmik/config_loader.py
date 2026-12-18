@@ -27,10 +27,13 @@ LOGGER = logging.getLogger(__name__)
 #: configuration: on the sample replayed live (4 cameras at 40 fps, RTX 4500 Ada)
 #: 124 frame sets per second against the defaults' 58, and on 36 COMFI trials the
 #: same joint angles (-0.05 deg on average, no trial worse by more than 0.22 deg)
-#: and markers (+0.3 mm), with 15-25 % more frame-to-frame jitter.
+#: and markers (+0.3 mm), with 15-25 % more frame-to-frame jitter. With hands,
+#: it finds them from the body's forearms instead of a hand detector: about 10
+#: ms less per frame with two cameras (half the hand step), the hand's views
+#: agreeing about 1.3 px less, a hand NLF is unsure of in a view not looked for there.
 PRESETS = {
     "standard": {},
-    "budget": {"detection_trigger": "when_lost", "N": 2},
+    "budget": {"detection_trigger": "when_lost", "N": 2, "hand_boxes": "body"},
 }
 
 #: Settings that take one of a fixed set of values; any other value is refused
@@ -54,6 +57,7 @@ CHOICES = {
     "pose_estimator": ("nlf", "instanthmr"),
     "instanthmr_model": ("medium-commercial", "medium"),
     "hand_estimator": (None, "fah"),
+    "hand_boxes": ("detector", "body"),
 }
 
 #: The model's articulated joints, the names ``locked_joints`` may use, in the
@@ -226,6 +230,7 @@ class DefaultSettings:
     # No hands, or "fah": FAH's 21 joints per hand beside the body (rtcosmik.hands).
     hand_estimator: Optional[str] = None
     fah_dir: str = field(init=False, default=None)  # computed: weights/fah
+    hand_boxes: str = "detector"
     fusion: str = "invvar"
     # Benchmark engines, not checkpoints: the ranking inverts (4 cameras,
     # batch 4, 640: as .pt yolo11n 12.5 ms, yolov10n 14.9 ms; as .engine yolo11n
@@ -512,12 +517,21 @@ def _overrule(loaded):
     """Set what runs where another setting overrules a value, and say what each
     became: InstantHMR gives no uncertainty to tell when a view loses the person
     (front_end.estimator), so its detector runs on every frame; with "when_lost",
-    a view the person left would be fused as seen until the end of the run."""
+    a view the person left would be fused as seen until the end of the run. Nor
+    can it tell which hands a view sees (hands.stream.HAND_SEEN), so FAH finds
+    them with its detector; with "body", it would find a hand at the end of
+    every forearm, there or not."""
+    overruled = []
     if loaded.pose_estimator == "instanthmr" and loaded.detection_trigger == "when_lost":
         loaded.detection_trigger = "every_frame"
-        return ["detection_trigger = 'every_frame', not 'when_lost': InstantHMR cannot tell "
-                "when a view loses the person"]
-    return []
+        overruled.append("detection_trigger = 'every_frame', not 'when_lost': InstantHMR cannot tell "
+                         "when a view loses the person")
+    if (loaded.pose_estimator == "instanthmr" and loaded.hand_estimator == "fah"
+            and loaded.hand_boxes == "body"):
+        loaded.hand_boxes = "detector"
+        overruled.append("hand_boxes = 'detector', not 'body': InstantHMR cannot tell which hands "
+                         "a view sees")
+    return overruled
 
 
 def _with_preset(settings_class, preset):

@@ -69,6 +69,16 @@ more than 0.22 deg. Its inverse kinematics fits 2 frames at a time instead of
 to the next in the joint angles (6 trials). `scripts/python/core/run_ocp_codegen.py`
 generates the solver of both presets, so switching needs nothing more.
 
+With hands (`hand_estimator = "fah"`), `"budget"` also sets `hand_boxes = "body"`:
+FAH looks for each hand at the end of its forearm instead of running its hand
+detector. On a lab recording of two 1280 x 720 cameras (1516 frame sets, the two
+ways in turn on each, the GPU above), the hands took 10.0 ms per frame instead of
+21.3 (p90 15.7 instead of 30.3). Where both saw a hand in two cameras, the
+cameras agreed on its joints within 4.9 px instead of 3.5 (right hand) and 5.1
+instead of 3.9 (left): the forearm's box fits the hand more loosely than the
+detector's. The right hand was seen in 1262 frames instead of 1321, the left in
+1483 instead of 1450.
+
 ## Pose estimator
 
 `pose_estimator = "instanthmr"` estimates the landmarks with InstantHMR instead

@@ -95,7 +95,10 @@ each hand's 21 joints follow, as `<name>_x`, `<name>_y`, `<name>_z` too:
 `RMIDDLE4`, `RRING1` to `RRING4` and `RPINKY1` to `RPINKY4`, from the palm (1) to
 the tip (4); then the left hand's, `LHAND_WRIST` to `LPINKY4`. They are
 [FAH](https://github.com/noahcao/FAH)'s joints, low-passed with the landmarks
-and in step with them ([Filtering](configuration.md#filtering)). Each hand FAH finds
+and in step with them ([Filtering](configuration.md#filtering)). With
+`hand_boxes = "body"`, FAH looks for each hand at the end of its forearm only,
+and not in a camera where NLF is unsure of that hand
+([Configuration](configuration.md#pose-estimation)). Each hand FAH finds
 in a camera's image goes to the nearer of the person's wrists there, and one
 farther than two hand sizes from both is someone else's. A hand keeps the 3D
 shape FAH gave it, averaged over the cameras that saw it, and is placed where
