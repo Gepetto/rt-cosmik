@@ -85,7 +85,7 @@ def _right_hand():
     return RIGHT + SHAPE
 
 
-def test_a_hand_two_views_see_is_triangulated_into_the_world():
+def test_a_hand_two_views_see_is_placed_in_the_world():
     calibration = _rig()
     world, views = _body(calibration)
     hand = _right_hand()
@@ -152,8 +152,8 @@ def test_a_hand_one_view_sees_keeps_its_shape_at_the_body_wrist():
 
     hands = HandStream(calibration, BODY, fah)([0, 1], views, world)
 
-    # The wrist where the body's is (the midpoint of RWRI and RMWRI), the
-    # fingers as FAH shaped them, turned from camera 1 into the world.
+    # The wrist where FAH saw it, here the body's (the midpoint of RWRI and
+    # RMWRI), the fingers as FAH shaped them, turned from camera 1 into the world.
     np.testing.assert_allclose(hands.points[:21], RIGHT + 0.82 * SHAPE, atol=1e-9)
     assert hands.views.tolist() == [1, 0] and np.isnan(hands.err_px).all()
 
@@ -172,8 +172,7 @@ def test_views_that_disagree_still_give_the_hand_with_their_disagreement():
     calibration = _rig()
     world, views = _body(calibration)
     off = _fah_hand(calibration, 1, _right_hand())
-    # Across the epipolar lines: along them (horizontal here) a shift only moves
-    # the hand in depth, and the views would still agree.
+    # Camera 1 sees the hand 20 px lower than camera 0 does.
     off["joints2d"] = off["joints2d"] + [0.0, 20.0]
     fah = FakeFAH([[_fah_hand(calibration, 0, _right_hand())], [off]])
 
@@ -181,6 +180,38 @@ def test_views_that_disagree_still_give_the_hand_with_their_disagreement():
 
     assert np.isfinite(hands.points[:21]).all()
     assert hands.views[0] == 2 and hands.err_px[0] > 5.0
+
+
+def test_fingertips_two_views_misplace_along_their_epipolar_lines_keep_the_hands_shape():
+    # Triangulated, a joint shifted along the epipolar lines (horizontal here)
+    # moves in depth only: a fingertip stretched its bone by centimetres, and
+    # the views still agreed.
+    calibration = _rig()
+    world, views = _body(calibration)
+    off = _fah_hand(calibration, 1, _right_hand())
+    off["joints2d"][[4, 8, 12, 16, 20]] += [6.0, 0.0]
+    fah = FakeFAH([[_fah_hand(calibration, 0, _right_hand())], [off]])
+
+    hands = HandStream(calibration, BODY, fah)([0, 1], views, world)
+
+    np.testing.assert_allclose(hands.points[:21], _right_hand(), atol=1e-6)
+
+
+def test_a_hand_is_where_fah_saw_it_in_the_image_at_the_body_wrists_depth():
+    # FAH's wrist is not the body's: its joint lies inside the hand, a few cm
+    # from the midpoint of the styloids (RWRI, RMWRI), which NLF also places
+    # less sharply in the image than FAH places the hand.
+    calibration = _rig()
+    world, views = _body(calibration)
+    wrist = RIGHT + [0.03, 0.02, 0.05]
+    fah = FakeFAH([[], [_fah_hand(calibration, 1, wrist + SHAPE)]])
+
+    hands = HandStream(calibration, BODY, fah)([0, 1], views, world)
+
+    placed = hands.points[:21]
+    np.testing.assert_allclose(_pixels(calibration, 1, placed[:1]), _pixels(calibration, 1, wrist[None]), atol=1e-6)
+    assert _in_camera(calibration, 1, placed[0])[2] == pytest.approx(_in_camera(calibration, 1, RIGHT)[2])
+    np.testing.assert_allclose(placed - placed[0], SHAPE, atol=1e-9)
 
 
 def test_landmarks_without_the_wrists_are_refused():

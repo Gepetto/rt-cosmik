@@ -12,7 +12,6 @@ import cv2
 import numpy as np
 
 from rtcosmik.filtering.iir import MarkerFilter
-from rtcosmik.fusion import triangulate_points
 
 #: The hand estimator's 21 joints per hand, in its (OpenPose) order: the wrist,
 #: then each digit from the palm (1) to the tip (4); the right hand, then the left.
@@ -33,8 +32,7 @@ class Hands(NamedTuple):
     left's (:data:`HAND_MARKERS`), NaN for a hand no view saw. ``views``: (2,)
     how many views saw the right and the left hand. ``err_px``: (2,) the mean
     distance, in pixels, between where those views saw each hand's joints and
-    where its triangulated joints land in them; NaN for a hand fewer than two
-    views saw.
+    where its joints land in them; NaN for a hand fewer than two views saw.
     """
     points: np.ndarray
     views: np.ndarray
@@ -100,12 +98,12 @@ class HandStream:
         for side in range(2):
             observed = {c: seen[c][side] for c in range(cameras) if side in seen[c]}
             counts[side] = len(observed)
-            if len(observed) >= 2:
-                joints, err_px[side] = self._triangulate(observed)
-            elif observed:
-                joints = self._anchor(*observed.items(), fused_points[self._wrists[side]])
-            else:
+            if not observed:
                 continue
+            joints = self._place(observed, fused_points[self._wrists[side]])
+            if len(observed) >= 2:
+                err_px[side] = np.mean([np.linalg.norm(self._project(c, joints) - np.asarray(
+                    hand["joints2d"], dtype=float), axis=1).mean() for c, hand in observed.items()])
             points[side * JOINTS:(side + 1) * JOINTS] = joints
         return Hands(points, counts, err_px)
 
@@ -137,44 +135,56 @@ class HandStream:
                 taken.add(i)
         return sides
 
-    def _anchor(self, seen, body_wrist):
-        """A hand one view saw, ``(camera, hand)``: the estimator's 3D shape of
-        it, from its wrist, turned from that camera into the world and placed at
-        the body's wrist (the midpoint of ``body_wrist``, the side's two fused
-        wrist landmarks): FAH's own depth of a hand this small in the image
-        reads about a fifth too close; the body's wrist does not. NaN when the
-        body's wrist was not fused."""
-        camera, hand = seen
-        calibration = self.calibration
-        to_world = (np.asarray(calibration.world_R, dtype=float).reshape(3, 3)
-                    @ np.asarray(calibration.projections[camera], dtype=float)[:, :3].T)
-        joints = np.asarray(hand["joints3d"], dtype=float)
-        return np.asarray(body_wrist, dtype=float).mean(axis=0) + (joints - joints[0]) @ to_world.T
+    def _place(self, observed, body_wrist):
+        """A hand the views in ``observed`` (``{camera: hand}``) saw, in the world.
 
-    def _triangulate(self, observed):
-        """One hand's joints from the views that saw it, in the world frame, and
-        their mean reprojection error in those views, through each camera's lens."""
-        cameras = self.calibration.num_cameras
-        keypoints = [np.asarray(observed[c]["joints2d"], dtype=float) if c in observed else None
-                     for c in range(cameras)]
-        # Each view weighted by the estimator's confidence in that hand.
-        sigma = np.full((cameras, JOINTS), np.nan)
-        for c, hand in observed.items():
-            sigma[c] = 1.0 / max(float(hand["score"]), 1e-3)
-        joints = triangulate_points(keypoints, self.calibration, self._distortions, JOINTS,
-                                    uncertainties=sigma).points
-        errors = [np.linalg.norm(self._project(c, joints) - keypoints[c], axis=1).mean()
-                  for c in observed]
-        return joints, float(np.mean(errors))
+        Its shape is the estimator's 3D one, from its wrist: each view's turned
+        from that camera into the world, averaged, weighted by the estimator's
+        score. Its wrist is where those views saw it in their images, at the
+        body's depth: in each camera, on the ray through the estimator's wrist,
+        as deep as the body's wrist (the midpoint of ``body_wrist``, the side's
+        two fused wrist landmarks); averaged likewise. The estimator's own depth
+        of a hand this small reads about a fifth too close, and joints two views
+        triangulate move in depth along their epipolar lines, unseen in how well
+        the views agree: the fingers stretched. NaN when the body's wrist was
+        not fused.
+        """
+        body = np.asarray(body_wrist, dtype=float).mean(axis=0)
+        weights = [max(float(hand["score"]), 1e-3) for hand in observed.values()]
+        shapes, wrists = [], []
+        for camera, hand in observed.items():
+            to_world = (np.asarray(self.calibration.world_R, dtype=float).reshape(3, 3)
+                        @ np.asarray(self.calibration.projections[camera], dtype=float)[:, :3].T)
+            joints = np.asarray(hand["joints3d"], dtype=float)
+            shapes.append((joints - joints[0]) @ to_world.T)
+            ray = cv2.undistortPoints(
+                np.asarray(hand["joints2d"][0], dtype=float).reshape(1, 1, 2),
+                np.asarray(self.calibration.intrinsics[camera], dtype=float),
+                np.asarray(self._distortions[camera], dtype=float))[0, 0]
+            depth = self._in_camera(camera, body[None])[0, 2]
+            wrists.append(self._to_world(camera, np.append(ray, 1.0)[None] * depth)[0])
+        return np.average(wrists, axis=0, weights=weights) + np.average(shapes, axis=0, weights=weights)
 
-    def _project(self, camera, world):
-        """Where ``world`` points land in ``camera``'s image, through its lens."""
+    def _in_camera(self, camera, world):
+        """``world`` points in ``camera``'s frame."""
         calibration = self.calibration
         reference = (world - np.asarray(calibration.world_T).reshape(3)) @ np.asarray(
             calibration.world_R).reshape(3, 3)
         P = np.asarray(calibration.projections[camera])
-        pixels, _ = cv2.projectPoints(reference @ P[:, :3].T + P[:, 3], np.zeros(3), np.zeros(3),
-                                      np.asarray(calibration.intrinsics[camera], dtype=float),
+        return reference @ P[:, :3].T + P[:, 3]
+
+    def _to_world(self, camera, points):
+        """``camera``-frame ``points`` in the world."""
+        calibration = self.calibration
+        P = np.asarray(calibration.projections[camera], dtype=float)
+        reference = (points - P[:, 3]) @ P[:, :3]
+        return reference @ np.asarray(calibration.world_R, dtype=float).reshape(3, 3).T + np.asarray(
+            calibration.world_T, dtype=float).reshape(3)
+
+    def _project(self, camera, world):
+        """Where ``world`` points land in ``camera``'s image, through its lens."""
+        pixels, _ = cv2.projectPoints(self._in_camera(camera, world), np.zeros(3), np.zeros(3),
+                                      np.asarray(self.calibration.intrinsics[camera], dtype=float),
                                       np.asarray(self._distortions[camera], dtype=float))
         return pixels[:, 0, :]
 
