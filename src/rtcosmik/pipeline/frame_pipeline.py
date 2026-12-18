@@ -32,7 +32,7 @@ from rtcosmik.filtering.iir import MarkerFilter
 from rtcosmik.human_model.collision_body import fit_collision_body, surface_points
 from rtcosmik.pipeline.solver import HumanSolver
 from rtcosmik.fusion import FUSION_RULES, Fusion
-from rtcosmik.hands.stream import HandStream
+from rtcosmik.hands.stream import HandFilter, HandStream
 
 LOGGER = logging.getLogger(__name__)
 
@@ -159,7 +159,10 @@ class FrameResult:
             when ``settings.marker_names`` lacks a landmark it reads.
         hands: the frame's :class:`~rtcosmik.hands.stream.Hands` when the
             pipeline estimates hands (FramePipeline's ``hands``) and a view
-            saw the person, LOST frames included; else None.
+            saw the person, LOST frames included; else None. Low-passed with
+            the landmarks, in step with them
+            (:class:`~rtcosmik.hands.stream.HandFilter`); on LOST frames, which
+            are not filtered, as estimated.
     """
     status: FrameStatus
     fused: Optional[np.ndarray] = None
@@ -233,6 +236,7 @@ class FramePipeline:
             from rtcosmik.hands.fah import FAHEstimator
             hands = HandStream(calibration, settings.marker_names, FAHEstimator(settings.fah_dir))
         self._hands = hands
+        self._hand_filter = None if hands is None else HandFilter(settings.marker_names, settings)
         if not front_end:
             # Imported here so FramePipeline itself loads without the GPU stack.
             from rtcosmik.front_end.estimator import EstimatorFrontEnd
@@ -288,6 +292,8 @@ class FramePipeline:
         """
         self._calibrated = False
         self._filter = MarkerFilter(len(self.settings.marker_names), self.settings)
+        if self._hand_filter is not None:
+            self._hand_filter.restart()
         self._proportions.clear()
         self._reference = None
         self._proportions_warned = None
@@ -389,9 +395,13 @@ class FramePipeline:
         if gap and self._calibrated:
             # Restart the filter from this frame (see the docstring).
             self._filter = MarkerFilter(len(self.settings.marker_names), self.settings)
+            if self._hand_filter is not None:
+                self._hand_filter.restart()
 
         # One frame in, one filtered frame out: the filter is stateful.
         markers = self._filter(fused.points)
+        if hands is not None:
+            hands = self._hand_filter(hands, fused.points, markers)
         mks_dict = dict(zip(self.settings.marker_names, markers))
 
         t_ik = time.perf_counter()

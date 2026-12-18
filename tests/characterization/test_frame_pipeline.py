@@ -17,6 +17,7 @@ from test_pipeline_characterization import Q_ATOL
 from rtcosmik.front_end import Views
 from rtcosmik.fusion import Fusion
 from rtcosmik.calibration import Calibration
+from rtcosmik.hands.stream import Hands
 from rtcosmik.pipeline.frame_pipeline import CalibratedModel, FramePipeline, FrameStatus
 
 
@@ -830,7 +831,8 @@ def test_a_posture_reba_follows_each_neutral_posture(stub_solver):
 # The hands (rtcosmik.hands): estimated after the fusion, from the views it used.
 
 class StubHands:
-    """Stands in for the hand stream: records what it is given."""
+    """Stands in for the hand stream: records what it is given; the hands of
+    its n-th call, unseen, say n in ``views``."""
 
     def __init__(self):
         self.calls = []
@@ -838,7 +840,7 @@ class StubHands:
     def __call__(self, frames, views, fused_points, offline=()):
         self.calls.append({"frames": frames, "views": views, "fused": fused_points,
                            "offline": offline})
-        return f"hands of frame {len(self.calls)}"
+        return Hands(np.full((42, 3), np.nan), np.array([len(self.calls), 0]), np.full(2, np.nan))
 
 
 def test_the_hands_are_estimated_in_the_views_the_person_was_fused_from(stub_solver):
@@ -852,12 +854,51 @@ def test_the_hands_are_estimated_in_the_views_the_person_was_fused_from(stub_sol
     results = [pipeline.process(images) for _ in views]
 
     # Not when nobody was seen; on a LOST frame that saw the person, yes.
-    assert [r.hands for r in results] == ["hands of frame 1", None, "hands of frame 2",
-                                          "hands of frame 3"]
+    assert [None if r.hands is None else r.hands.views[0] for r in results] == [1, None, 2, 3]
     assert [c["offline"] for c in hands.calls] == [(), (1,), ()]
     assert hands.calls[0]["frames"] == images and hands.calls[1]["views"] is views[2]
     np.testing.assert_array_equal(hands.calls[2]["fused"], results[3].fused)
     assert ["hands" in r.timings_ms for r in results] == [True, False, True, True]
+
+
+class HandsOnTheWrist:
+    """A right hand on the body's fused wrist, its joints a fixed shape around
+    it; unseen on the calls in ``unseen`` (counted from 1). No left hand."""
+    SHAPE = np.arange(21 * 3, dtype=float).reshape(21, 3) * 1e-3
+
+    def __init__(self, marker_names, unseen=()):
+        self._wrist = [list(marker_names).index(name) for name in ("RWRI", "RMWRI")]
+        self._unseen, self._calls = set(unseen), 0
+
+    def __call__(self, frames, views, fused_points, offline=()):
+        self._calls += 1
+        points = np.full((42, 3), np.nan)
+        if self._calls not in self._unseen:
+            points[:21] = fused_points[self._wrist].mean(axis=0) + self.SHAPE
+        return Hands(points, np.array([2, 0]), np.array([0.5, np.nan]))
+
+
+def test_the_hands_move_in_step_with_the_body(stub_solver):
+    # The body's landmarks are low-passed: hands that were not would lead it.
+    from rtcosmik.config_loader import settings
+    offsets = [0.0, 0.05, 0.2, 0.45, 0.8, 1.2, 1.6, 2.0]           # speeding up
+    hands = HandsOnTheWrist(settings.marker_names, unseen={4})     # back on frame 5
+    pipeline = FramePipeline(settings, _calibration(), hands=hands,
+                             front_end=RecordedFrontEnd([_seen_at(o) for o in offsets]))
+    wrist = [settings.marker_names.index(name) for name in ("RWRI", "RMWRI")]
+
+    results = [pipeline.process(None) for _ in offsets]
+
+    for frame, result in enumerate(results, start=1):
+        right, left = result.hands.points[:21], result.hands.points[21:]
+        assert np.isnan(left).all()
+        if frame == 4:
+            assert np.isnan(right).all()
+        else:
+            np.testing.assert_allclose(right, result.markers[wrist].mean(axis=0) + HandsOnTheWrist.SHAPE,
+                                       rtol=0, atol=1e-9, err_msg=f"frame {frame}")
+    # The body's filter lags the moving person: on it is not on the fused wrist.
+    assert np.abs(results[-1].markers - results[-1].fused).max() > 0.1
 
 
 def test_without_a_hand_stream_there_are_no_hands(stub_solver):

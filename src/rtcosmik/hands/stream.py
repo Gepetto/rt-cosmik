@@ -3,13 +3,15 @@
 :class:`HandStream` takes the hands an estimator (FAH) finds in each view and
 makes them the tracked person's right and left hands in the world frame: 21
 joints each (:data:`HAND_MARKERS`), with how many views saw each hand and how
-well those views agree.
+well those views agree. :class:`HandFilter` low-passes them as the body's
+landmarks are, in step with them.
 """
 from typing import NamedTuple
 
 import cv2
 import numpy as np
 
+from rtcosmik.filtering.iir import MarkerFilter
 from rtcosmik.fusion import triangulate_points
 
 #: The hand estimator's 21 joints per hand, in its (OpenPose) order: the wrist,
@@ -39,6 +41,21 @@ class Hands(NamedTuple):
     err_px: np.ndarray
 
 
+def _wrist_landmarks(marker_names):
+    """Each side's (right, left) two wrist landmarks, as indices into
+    ``marker_names``: a hand's wrist is their midpoint.
+
+    Raises:
+        ValueError: ``marker_names`` lacks one; the error names it.
+    """
+    wrists = [[side + name for name in ("WRI", "MWRI")] for side in "RL"]
+    lacking = [name for pair in wrists for name in pair if name not in marker_names]
+    if lacking:
+        raise ValueError(f"hands need the wrist landmarks {sum(wrists, [])}; "
+                         f"marker_names lacks {', '.join(lacking)}")
+    return [[list(marker_names).index(name) for name in pair] for pair in wrists]
+
+
 class HandStream:
     """The tracked person's hands, frame by frame.
 
@@ -57,13 +74,7 @@ class HandStream:
         cameras = calibration.num_cameras
         self._distortions = (calibration.distortions if calibration.distortions is not None
                              else [np.zeros(5)] * cameras)
-        # Each side's wrist landmarks: the hand's wrist is their midpoint.
-        wrists = [[side + name for name in ("WRI", "MWRI")] for side in "RL"]
-        lacking = [name for pair in wrists for name in pair if name not in marker_names]
-        if lacking:
-            raise ValueError(f"hands need the wrist landmarks {sum(wrists, [])}; "
-                             f"marker_names lacks {', '.join(lacking)}")
-        self._wrists = [[list(marker_names).index(name) for name in pair] for pair in wrists]
+        self._wrists = _wrist_landmarks(marker_names)
 
     def __call__(self, frames, views, fused_points, offline=()):
         """The :class:`Hands` of one frame set.
@@ -166,3 +177,49 @@ class HandStream:
                                       np.asarray(calibration.intrinsics[camera], dtype=float),
                                       np.asarray(self._distortions[camera], dtype=float))
         return pixels[:, 0, :]
+
+
+class HandFilter:
+    """The hands, low-passed as the body's landmarks are, and in step with them.
+
+    The body's landmarks go through a :class:`~rtcosmik.filtering.iir.MarkerFilter`
+    before they are written, drawn and fitted, and lag the person by its delay:
+    hands that did not would lead the body. Each hand is placed at its side's
+    filtered wrist (the midpoint of the two filtered wrist landmarks), plus its
+    own offset from the fused wrist through a filter of the same settings,
+    started on the frame the hand is seen again. The low-pass filter being
+    linear, that is the hand filtered as the body is, and a hand seen again is
+    in step with the body from its first frame back.
+
+    Args:
+        marker_names: the body landmarks, in order, the wrists among them.
+        settings: the filter's settings, the body's.
+    """
+
+    def __init__(self, marker_names, settings):
+        self._wrists = _wrist_landmarks(marker_names)
+        self._settings = settings
+        self.restart()
+
+    def restart(self):
+        """Forget the hands' past, as when the body's filter restarts."""
+        self._filters = [None, None]
+
+    def __call__(self, hands, fused, markers):
+        """One frame's :class:`Hands`, their points low-passed.
+
+        Args:
+            hands: the frame's hands, as :class:`HandStream` gives them.
+            fused: (J, 3) the frame's fused landmarks.
+            markers: (J, 3) the same, filtered: the body the hands go with.
+        """
+        points = np.array(hands.points, dtype=float)
+        for side, wrist in enumerate(self._wrists):
+            joints = points[side * JOINTS:(side + 1) * JOINTS]
+            if not np.isfinite(joints).all():          # unseen: starts again when seen
+                self._filters[side] = None
+                continue
+            if self._filters[side] is None:
+                self._filters[side] = MarkerFilter(JOINTS, self._settings)
+            joints[:] = markers[wrist].mean(axis=0) + self._filters[side](joints - fused[wrist].mean(axis=0))
+        return hands._replace(points=points)

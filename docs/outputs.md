@@ -94,13 +94,14 @@ each hand's 21 joints follow, as `<name>_x`, `<name>_y`, `<name>_z` too:
 `RHAND_WRIST`, then `RTHUMB1` to `RTHUMB4`, `RINDEX1` to `RINDEX4`, `RMIDDLE1` to
 `RMIDDLE4`, `RRING1` to `RRING4` and `RPINKY1` to `RPINKY4`, from the palm (1) to
 the tip (4); then the left hand's, `LHAND_WRIST` to `LPINKY4`. They are
-[FAH](https://github.com/noahcao/FAH)'s joints, not filtered. Each hand FAH finds
+[FAH](https://github.com/noahcao/FAH)'s joints, low-passed with the landmarks
+and in step with them ([Filtering](configuration.md#filtering)). Each hand FAH finds
 in a camera's image goes to the nearer of the person's wrists there, and one
 farther than two hand sizes from both is someone else's. A hand two or more
 cameras saw is triangulated; one only one camera saw keeps the shape FAH gave
 it, placed at the body's wrist (between `RWRI` and `RMWRI`, or `LWRI` and
 `LMWRI`). A hand no camera saw is `nan`. The hands are written on `lost` frames
-too when a camera saw the person.
+too when a camera saw the person, as estimated: those frames are not filtered.
 
 ## `reba.csv`
 
