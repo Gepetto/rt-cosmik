@@ -16,7 +16,10 @@ differ), from the settings with each preset in turn, so switching presets needs
 nothing more; ``--preset`` limits it to one. Artefacts land under
 ``<repo>/ocp/<backend>/<profile>/N<N>/`` (override the root with
 RTCOSMIK_OCP_DIR), each beside an ``ocp_manifest.json`` recording exactly what
-it was generated from. The pipeline refuses to load an artefact whose manifest does not match the
+it was generated from. When the settings estimate hands (``hand_estimator``),
+the model with the hands' chains gets its own acados solvers too, under
+``ocp/hands/``, generated and checked like the body's.
+The pipeline refuses to load an artefact whose manifest does not match the
 running configuration, because the alternative is a solver that runs happily on
 the wrong skeleton.
 
@@ -41,14 +44,16 @@ if str(SRC_ROOT) not in sys.path:
     sys.path.insert(0, str(SRC_ROOT))
 
 from rtcosmik.config_loader import PRESETS, load_settings, settings as configured
+from rtcosmik.hands.stream import HAND_MARKERS
 from rtcosmik.ik import ocp_model
 from rtcosmik.ik.ik import RT_SWIKA_ACADOS, RT_SWIKA_FATROP
 
 
-def structural_model(settings):
-    """The model to generate from: right structure, placeholder numbers."""
-    model = ocp_model.build_structural_model(settings)
-    keys = list(settings.marker_names)
+def structural_model(settings, hands=False):
+    """The model to generate from: right structure, placeholder numbers;
+    ``hands``, with the hands' chains and their markers."""
+    model = ocp_model.build_structural_model(settings, hands=hands)
+    keys = list(settings.marker_names) + (list(HAND_MARKERS) if hands else [])
     missing = [k for k in keys if not model.existFrame(k)]
     if missing:
         raise SystemExit(
@@ -74,8 +79,9 @@ def current_description(settings, model, keys, backend, profile):
                               joint_ids, frame_ids, solver_options=options)
 
 
-def artefacts(variants, backends, profiles):
-    """Each artefact to generate once: ``(settings, backend, profile, label)``.
+def artefacts(variants, backends, profiles, hands=False):
+    """Each artefact to generate once: ``(settings, backend, profile, label)``;
+    ``hands``, the model with the hands' chains.
 
     Presets that give the same horizon share their artefact.
     """
@@ -83,19 +89,19 @@ def artefacts(variants, backends, profiles):
     for settings in variants:
         for backend in backends:
             for profile in profiles:
-                directory = ocp_model.backend_dir(backend, settings, profile)
+                directory = ocp_model.backend_dir(backend, settings, profile, hands=hands)
                 if directory not in seen:
                     seen.add(directory)
                     found.append((settings, backend, profile,
-                                  f"{backend}/{profile}/N{settings.N}"))
+                                  f"{'hands/' if hands else ''}{backend}/{profile}/N{settings.N}"))
     return found
 
 
-def do_check(todo, model, keys):
+def do_check(todo, model, keys, hands=False):
     """Report whether each artefact matches the configuration."""
     stale = []
     for settings, backend, profile, label in todo:
-        directory = ocp_model.backend_dir(backend, settings, profile)
+        directory = ocp_model.backend_dir(backend, settings, profile, hands=hands)
         try:
             ocp_model.check_manifest(
                 directory, current_description(settings, model, keys, backend, profile),
@@ -130,8 +136,8 @@ def generate_fatrop(settings, model, keys, profile):
     return directory
 
 
-def generate_acados(settings, model, keys, profile):
-    directory = ocp_model.backend_dir("acados", settings, profile)
+def generate_acados(settings, model, keys, profile, hands=False):
+    directory = ocp_model.backend_dir("acados", settings, profile, hands=hands)
     options = {**RT_SWIKA_ACADOS.DEFAULT_SOLVER_OPTIONS,
                **ocp_model.profile_options("acados", profile)}
     os.makedirs(directory, exist_ok=True)
@@ -173,19 +179,25 @@ def main():
     presets = list(PRESETS) if args.preset == "all" else [args.preset]
     variants = [load_settings(preset=preset) for preset in presets]
     todo = artefacts(variants, backends, profiles)
+    # The hands' IK runs on acados only.
+    hand_todo = (artefacts(variants, ["acados"], profiles, hands=True)
+                 if variants[0].hand_estimator is not None and "acados" in backends else [])
 
     print("Structural model: topology only, no subject data needed")
     model, keys = structural_model(variants[0])
-    for settings, backend, profile, label in todo:
-        digest = ocp_model.fingerprint(
-            current_description(settings, model, keys, backend, profile))
-        print(f"  {label}: {digest[:16]}... "
-              f"{ocp_model.profile_options(backend, profile)}")
+    hand_model, hand_keys = structural_model(variants[0], hands=True) if hand_todo else (None, [])
+    for group, group_model, group_keys in ((todo, model, keys), (hand_todo, hand_model, hand_keys)):
+        for settings, backend, profile, label in group:
+            digest = ocp_model.fingerprint(
+                current_description(settings, group_model, group_keys, backend, profile))
+            print(f"  {label}: {digest[:16]}... "
+                  f"{ocp_model.profile_options(backend, profile)}")
     print(f"  artefacts under {ocp_model.artifact_root(variants[0])}\n")
 
     if args.check:
         print("Checking:")
-        stale = do_check(todo, model, keys)
+        stale = (do_check(todo, model, keys)
+                 + (do_check(hand_todo, hand_model, hand_keys, hands=True) if hand_todo else []))
         if stale:
             print(f"\nStale: {', '.join(stale)}. Regenerate before running.")
             return 1
@@ -198,6 +210,14 @@ def main():
             directory = (generate_fatrop(settings, model, keys, profile)
                          if backend == "fatrop"
                          else generate_acados(settings, model, keys, profile))
+        except ImportError as exc:
+            print(f"  skipped: {exc}")
+            continue
+        print(f"  manifest written to {directory}\n")
+    for settings, _, profile, label in hand_todo:
+        print(f"{label}:")
+        try:
+            directory = generate_acados(settings, hand_model, hand_keys, profile, hands=True)
         except ImportError as exc:
             print(f"  skipped: {exc}")
             continue

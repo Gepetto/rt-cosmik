@@ -132,6 +132,27 @@ def _thumb_neutral():
     return _BUCHHOLZ @ buchholz @ _BUCHHOLZ.T
 
 
+#: The hand's length per height (m/m) of example-robot-data's human model, its
+#: hand segment's, by gender.
+HAND_LENGTH_PER_HEIGHT = {"f": 0.0989, "m": 0.1014}
+#: The hand's breadth per length at which the CT study's two tables agree: its
+#: index MCP (Table 3: -0.264 breadths, 0.461 lengths) is then the 0.476
+#: lengths from the wrist of Table 2.
+BREADTH_PER_LENGTH = 0.47
+
+
+def with_hands(model, height, gender):
+    """A copy of the body ``model`` with both hands' chains, sized for a person
+    of this ``height`` (m) and ``gender`` (``"f"``, otherwise male) until their
+    own hands size them (:func:`scale_hand_chains`).
+
+    The one place a model gets its hands, for the solver and the generated OCP
+    alike; a body model that comes with them would only need its hand markers.
+    """
+    length = HAND_LENGTH_PER_HEIGHT["f" if gender == "f" else "m"] * height
+    return add_hand_chains(model, default_hand_lengths(length, BREADTH_PER_LENGTH * length))
+
+
 def add_hand_chains(model, lengths):
     """A copy of the body ``model`` with both hands' chains, sized by ``lengths``
     (:func:`default_hand_lengths`; :func:`scale_hand_chains` resizes them)."""
@@ -179,6 +200,25 @@ def scale_hand_chains(model, lengths):
                 model.jointPlacements[model.getJointId(f"{side}_{digit.lower()}_{joint}")] = placement
             model.frames[model.getFrameId(f"{prefix}{digit}4")].placement = _along(bones[2])
     return model
+
+
+def joint_indices(model, names):
+    """Where the joints ``names`` sit in ``model``'s configuration and velocity:
+    ``(iq, iv)``, index arrays in the order of ``names``.
+
+    By name, so that a model ordering its joints otherwise reads the same:
+    :func:`add_hand_chains` appends the hands' joints after the body's, a model
+    with hands loaded from a URDF puts each hand's right after its wrist.
+
+    Raises:
+        ValueError: ``model`` has no joint of one of ``names``; the error names it.
+    """
+    unknown = [name for name in names if not model.existJointName(name)]
+    if unknown:
+        raise ValueError(f"the model has no joint {', '.join(unknown)}")
+    joints = [model.joints[model.getJointId(name)] for name in names]
+    return (np.concatenate([np.arange(j.idx_q, j.idx_q + j.nq) for j in joints]),
+            np.concatenate([np.arange(j.idx_v, j.idx_v + j.nv) for j in joints]))
 
 
 def _along(length):

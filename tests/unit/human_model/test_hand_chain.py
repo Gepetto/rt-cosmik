@@ -10,7 +10,8 @@ import pytest
 
 from rtcosmik.hands.stream import HAND_MARKERS
 from rtcosmik.human_model.hand_chain import (HAND_JOINTS, add_hand_chains, default_hand_lengths,
-                                             hand_lengths_from_markers, scale_hand_chains)
+                                             hand_lengths_from_markers, joint_indices,
+                                             scale_hand_chains)
 
 HAND_LENGTH, HAND_BREADTH = 0.19, 0.086
 
@@ -237,3 +238,43 @@ def test_no_complete_frame_gives_no_lengths():
     seen = np.full((3, 21, 3), np.nan)
     with pytest.raises(ValueError):
         hand_lengths_from_markers(seen, "right")
+
+
+def _depth_first(model):
+    """``model`` rebuilt in the order a URDF loads in, depth first: each hand's
+    joints right after its wrist, the body's other joints after them."""
+    copy, ids = pin.Model(), {0: 0}
+
+    def add(parent):
+        for child in (j for j in range(1, model.njoints) if model.parents[j] == parent):
+            span = slice(model.idx_qs[child], model.idx_qs[child] + model.nqs[child])
+            spin = slice(model.idx_vs[child], model.idx_vs[child] + model.nvs[child])
+            ids[child] = copy.addJoint(ids[parent], model.joints[child], model.jointPlacements[child],
+                                       model.names[child], model.effortLimit[spin],
+                                       model.velocityLimit[spin], model.lowerPositionLimit[span],
+                                       model.upperPositionLimit[span])
+            add(child)
+    add(0)
+    return copy
+
+
+def test_joints_are_found_by_name_in_any_order(model):
+    # A model with hands from a URDF orders its joints otherwise: the same
+    # values, placed by name, pose it the same.
+    other = _depth_first(model)
+    assert other.idx_qs[other.getJointId(HAND_JOINTS[0])] == other.idx_qs[other.getJointId("right_wrist_X")] + 1
+    names = list(model.names)[1:]
+    q = pin.neutral(model)
+    q[7:] = np.random.default_rng(3).uniform(model.lowerPositionLimit[7:], model.upperPositionLimit[7:])
+    moved = pin.neutral(other)
+    moved[joint_indices(other, names)[0]] = q[joint_indices(model, names)[0]]
+    data, other_data = model.createData(), other.createData()
+    pin.forwardKinematics(model, data, q)
+    pin.forwardKinematics(other, other_data, moved)
+    for name in names:
+        assert np.allclose(data.oMi[model.getJointId(name)].homogeneous,
+                           other_data.oMi[other.getJointId(name)].homogeneous, atol=1e-12)
+    iq, iv = joint_indices(model, HAND_JOINTS)
+    assert len(iq) == len(iv) == len(HAND_JOINTS)
+    with pytest.raises(ValueError, match="right_wrist_W"):
+        joint_indices(model, ["right_wrist_W"])

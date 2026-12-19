@@ -658,7 +658,8 @@ class RT_SWIKA_ACADOS:
                           + w1 ||x_k - X0||^2          (soft arrival, every node)
                           + w2 ||u_k||^2
                     m_i = 1 for a tracked marker, 0 for one weighted out
-                    (set_tracked_markers)
+                    (set_tracked_markers), times node k's factor for marker i
+                    (set_node_marker_weights; 1 when unset)
         bounds    : lower <= q_k[7:] <= upper          (freeflyer skipped)
         output    : q at the most-recent node (k = N-1)
 
@@ -718,6 +719,8 @@ class RT_SWIKA_ACADOS:
         self._nmc = 3 * self._n_markers
         # Set into the weight matrix at runtime, so a subset needs no regeneration.
         self._marker_weights = np.ones(self._n_markers)
+        # Each node's own factor on them (set_node_marker_weights), or None.
+        self._node_weights = None
 
         # Subject-dependent geometry becomes a solver parameter, so one generated
         # artefact serves every person. Defaults come from the model passed in, so
@@ -775,6 +778,23 @@ class RT_SWIKA_ACADOS:
         solve applies the subset.
         """
         self._marker_weights = _marker_weights(self._keys_to_track, markers)
+        self._w_cache = None
+
+    def set_node_marker_weights(self, weights):
+        """Weigh each marker at each node apart, with no recompile: ``weights``
+        (N, markers), node k's row multiplying the tracked markers' weights
+        (:meth:`set_tracked_markers`) at node k, the oldest first; None weighs
+        every node alike again. The next solve applies them.
+
+        Raises:
+            ValueError: ``weights`` is not one row per node, one column per marker.
+        """
+        if weights is not None:
+            weights = np.asarray(weights, dtype=float)
+            if weights.shape != (self._N, self._n_markers):
+                raise ValueError(f"node weights of shape {weights.shape}: the OCP has "
+                                 f"{self._N} nodes and {self._n_markers} markers")
+        self._node_weights = weights
         self._w_cache = None
 
     def set_model_params(self, calibrated_model):
@@ -978,16 +998,14 @@ class RT_SWIKA_ACADOS:
         w0, w1, w2 = w[0], w[1], w[2]
 
         # Update cost weights only when they change (constant in the pipeline);
-        # set_tracked_markers clears the cache.
+        # set_tracked_markers and set_node_marker_weights clear the cache.
         if self._w_cache is None or not np.array_equal(w, self._w_cache):
-            W = self._build_block_weight(w0, w1, w2, self._nmc, self._nx, self._nu,
-                                         marker_weights=self._marker_weights)
-            W_e = self._build_block_weight(w0, w1, w2, self._nmc, self._nx, self._nu,
-                                           terminal=True,
-                                           marker_weights=self._marker_weights)
-            for k in range(self._Nh):
-                self._ocp_solver.cost_set(k, "W", W)
-            self._ocp_solver.cost_set(self._Nh, "W", W_e)
+            for k in range(self._N):
+                markers = (self._marker_weights if self._node_weights is None
+                           else self._marker_weights * self._node_weights[k])
+                self._ocp_solver.cost_set(k, "W", self._build_block_weight(
+                    w0, w1, w2, self._nmc, self._nx, self._nu,
+                    terminal=k == self._Nh, marker_weights=markers))
             self._w_cache = w.copy()
 
         # Warm start from the incoming trajectory (pipeline carries previous solution).

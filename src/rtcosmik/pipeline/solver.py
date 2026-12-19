@@ -16,6 +16,8 @@ import numpy as np
 import pinocchio as pin
 import example_robot_data as robex
 
+from rtcosmik.hands.stream import HAND_MARKERS
+from rtcosmik.human_model.hand_chain import HAND_JOINTS, joint_indices, with_hands
 from rtcosmik.human_model.model_utils import (
     scale_human_model, mks_registration, recalibrate_marker_frames_in_joint_space,
     apply_joint_locks, unobserved_joints)
@@ -53,9 +55,25 @@ class HumanSolver:
         weight: subject weight in kg, defaulting to ``settings.human_weight``
             when that exists.
         logger: optional logger.
+        hands: fit the hands' joints too, on the acados MHE: each frame's
+            markers may then hold the hand markers
+            (:data:`~rtcosmik.hands.stream.HAND_MARKERS`), NaN or absent for a
+            hand not seen; a hand's markers count at the horizon's nodes whose
+            frame had all 21 of its joints. The IK then runs on the body model with
+            the hands' chains (:attr:`hand_model`); the configuration returned
+            stays the body's (:attr:`model`), the fingers' angles go to
+            :attr:`fingers`. The body is calibrated as without hands.
+
+    Raises:
+        ValueError: ``hands`` without the acados MHE.
     """
 
-    def __init__(self, settings, gender=None, height=None, weight=None, logger=None):
+    def __init__(self, settings, gender=None, height=None, weight=None, logger=None,
+                 hands=False):
+        if hands and (settings.ik_type != "mhe" or settings.mhe_backend != "acados"):
+            raise ValueError("the hands' IK runs on the acados MHE: ik_type 'mhe' and "
+                             f"mhe_backend 'acados', not {settings.ik_type!r} and "
+                             f"{settings.mhe_backend!r}")
         self.settings = settings
         self.gender = gender if gender is not None else settings.human_gender
         self.height = height if height is not None else settings.human_height
@@ -70,6 +88,11 @@ class HumanSolver:
         self.visual_model = None
         self.collision_model = None
         self.calibrated = False
+        self.hands = hands
+        # With hands, once calibrated: the model the IK runs on, and the latest
+        # finger angles (HAND_JOINTS' order; a hand not seen keeps its last).
+        self.hand_model = None
+        self.fingers = None
 
         self._ik = None
         self._reseed = None
@@ -116,6 +139,7 @@ class HumanSolver:
             raise ValueError(
                 "Invalid ik type, should be sbs (sample by sample) or mhe "
                 "(moving horizon estimation)")
+        self.hand_model = None                    # the body is calibrated without hands
         human = robex.human.HumanLoader(
             height=self.height, weight=self.weight, gender=self.gender).robot
         self.model = human.model
@@ -147,6 +171,8 @@ class HumanSolver:
             self._init_sbs(q, mks_dict)
         else:
             self._ik = self._build_mhe_solver()
+        if self.hands:
+            self._enter_hands(mks_dict, np.zeros(len(HAND_JOINTS)))
         self._reseed = self._branch_reseed()
 
         self.data = self.model.createData()
@@ -189,11 +215,13 @@ class HumanSolver:
             x, u = self._seed_ik.solve(self._x, self._u, measurements, self._x[:, -1],
                                        settings.cost_weights, settings.dt)
             self._x, self._u = np.array(x), np.array(u)
+        if self.hand_model is not None:           # the fingers as the gap left them
+            self._enter_hands(mks_dict, self.fingers)
         # A shoulder held before the gap is not held after it.
         self._reseed = self._branch_reseed()
         if self._reseed is not None:
             self._reseed(self._x, self._u)
-        q = np.array(self._x[:self.model.nq, -1]).flatten()
+        q = self._newest()
         if settings.ik_type == "sbs":
             self._init_sbs(q, mks_dict)
         return q
@@ -254,7 +282,46 @@ class HumanSolver:
         """A new shoulder branch re-seed, or None when settings.shoulder_reseed is off."""
         if not self.settings.shoulder_reseed:
             return None
-        return BranchReseed(self.model, round(HOLD_SECONDS * self.settings.fs))
+        return BranchReseed(self._state_model, round(HOLD_SECONDS * self.settings.fs))
+
+    @property
+    def _state_model(self):
+        """The model of the horizon's state: with the hands' chains once they are fitted."""
+        return self.model if self.hand_model is None else self.hand_model
+
+    def _enter_hands(self, frame, fingers):
+        """Move the horizon onto :attr:`hand_model`: the body's state at the body's
+        joints, the fingers at ``fingers`` and still, every node's markers ``frame``'s."""
+        model, nodes = self.hand_model, self.settings.N
+        # The first-frame fit leaves CasADi matrices.
+        body_x, body_u = np.array(self._x, dtype=float), np.array(self._u, dtype=float)
+        self._x = np.zeros((model.nq + model.nv, nodes))
+        self._x[self._body_iq] = body_x[:self.model.nq]
+        self._x[model.nq + self._body_iv] = body_x[self.model.nq:]
+        self._x[self._finger_iq] = np.asarray(fingers, dtype=float)[:, None]
+        self._u = np.zeros((model.nv, nodes))
+        self._u[self._body_iv] = body_u
+        self._window = deque([self._with_hand_markers(frame)] * nodes, maxlen=nodes)
+        self._node_weights = None
+        self.fingers = np.array(fingers, dtype=float)
+
+    @staticmethod
+    def _with_hand_markers(frame):
+        """``frame`` with every hand marker, NaN for those it lacks."""
+        return {**frame, **{name: np.asarray(frame.get(name, np.full(3, np.nan)), dtype=float)
+                            for name in HAND_MARKERS}}
+
+    def _weigh_hands(self):
+        """Weigh each hand's markers 1 at the nodes whose frame had all its joints,
+        0 at the others."""
+        seen = np.array([[all(np.isfinite(frame[name]).all() for name in names)
+                          for names in self._hand_sides] for frame in self._window])
+        weights = np.ones((len(self._window), len(self._ik.markers)))
+        for side, columns in enumerate(self._hand_columns):
+            weights[:, columns] = seen[:, side:side + 1]
+        if self._node_weights is None or not np.array_equal(weights, self._node_weights):
+            self._ik.set_node_marker_weights(weights)
+            self._node_weights = weights
 
     def _init_sbs(self, q, mks_dict):
         omega = {key: 1 for key in self.settings.keys_to_track_list}
@@ -276,10 +343,21 @@ class HumanSolver:
         the old behaviour.
         """
         settings = self.settings
-        directory = ocp_model.backend_dir(settings.mhe_backend, settings)
+        if self.hands:
+            self.hand_model = with_hands(self.model, self.height, self.gender)
+            self._body_iq, self._body_iv = joint_indices(self.hand_model, list(self.model.names)[1:])
+            self._finger_iq = joint_indices(self.hand_model, HAND_JOINTS)[0]
+        directory = ocp_model.backend_dir(settings.mhe_backend, settings, hands=self.hands)
         solver, source = self._resolve_mhe_solver(directory)
         # Built for every estimated marker; the others are weighted out.
-        solver.set_tracked_markers(settings.keys_to_track_list)
+        solver.set_tracked_markers(list(settings.keys_to_track_list)
+                                   + (list(HAND_MARKERS) if self.hands else []))
+        if self.hands:
+            self._hand_sides = [[name for name in HAND_MARKERS if name[0] == side] for side in "RL"]
+            self._hand_columns = [[solver.markers.index(name) for name in names]
+                                  for names in self._hand_sides]
+            self._hand_rows = np.concatenate([3 * solver.markers.index(name) + np.arange(3)
+                                              for name in HAND_MARKERS])
         self._log_mhe_configuration(solver, source)
         return solver
 
@@ -290,25 +368,26 @@ class HumanSolver:
         generated one serves any ``keys_to_track_list``.
         """
         settings = self.settings
-        keys = list(settings.marker_names)
+        model = self._state_model
+        keys = list(settings.marker_names) + (list(HAND_MARKERS) if self.hands else [])
         options = ocp_model.profile_options(settings.mhe_backend,
                                             settings.mhe_profile)
 
         if settings.mhe_backend == "acados":
             try:
                 solver = RT_SWIKA_ACADOS(
-                    self.model, keys, settings.N, settings.dt, build=False,
+                    model, keys, settings.N, settings.dt, build=False,
                     export_dir=directory,
                     acados_source_dir=settings.acados_source_dir,
                     solver_options=options)
-                solver.set_model_params(self.model)
+                solver.set_model_params(model)
                 return solver, f"pre-generated, reused from {directory}"
             except (RuntimeError, FileNotFoundError, OSError) as exc:
                 self.logger.warning(
                     f"[WARN] Generating the acados OCP for this subject ({exc}). "
                     "Run scripts/python/core/run_ocp_codegen.py to avoid this.")
             solver = RT_SWIKA_ACADOS(
-                self.model, keys, settings.N, settings.dt,
+                model, keys, settings.N, settings.dt,
                 export_dir=directory,
                 acados_source_dir=settings.acados_source_dir,
                 solver_options=options)
@@ -383,7 +462,7 @@ class HumanSolver:
             f"({(settings.N - 1) * settings.dt:.3f} s window)"
             + ("   [dt baked in]" if backend == "acados" else "   [dt is a runtime input]"),
             f"iterations: {self._describe_iterations(solver)}",
-            f"model     : nq={self.model.nq} nv={self.model.nv}, "
+            f"model     : nq={self._state_model.nq} nv={self._state_model.nv}, "
             f"{len(settings.keys_to_track_list)} of {len(solver.markers)} markers tracked, "
             f"{getattr(solver, 'n_params', '?')} geometry parameters",
             f"cost      : markers={weights[0]:g} state={weights[1]:g} "
@@ -396,13 +475,18 @@ class HumanSolver:
 
     def _solve_mhe(self, mks_dict, append=True):
         settings = self.settings
+        hands = self.hand_model is not None
         if append:
-            self._window.append(mks_dict)
+            self._window.append(self._with_hand_markers(mks_dict) if hands else mks_dict)
+        if hands:
+            self._weigh_hands()
         # The markers of the OCP in use: the tracked ones for the first-frame
         # fit, every estimated one for the steady solver, which weights them.
         measurements = np.array([
             np.hstack([frame[marker] for marker in self._ik.markers])
             for frame in self._window]).T
+        if hands:                                 # weighed 0 where missing, but numbers
+            measurements[self._hand_rows] = np.nan_to_num(measurements[self._hand_rows])
 
         self._x, self._u = self._ik.solve(
             self._x, self._u, measurements, self._x[:, -1],
@@ -413,5 +497,14 @@ class HumanSolver:
             self._reseed(self._x, self._u)
 
         q = pin.neutral(self.model)
-        q[:] = np.array(self._x[:self.model.nq, -1]).flatten()
+        q[:] = self._newest()
         return q
+
+    def _newest(self):
+        """The body's configuration at the horizon's newest node; with hands, the
+        fingers' angles there go to :attr:`fingers`."""
+        state = np.array(self._x[:self._state_model.nq, -1], dtype=float).flatten()
+        if self.hand_model is None:
+            return state
+        self.fingers = state[self._finger_iq]
+        return state[self._body_iq]

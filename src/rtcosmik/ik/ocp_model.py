@@ -229,13 +229,14 @@ def artifact_root(settings=None):
     return os.path.join(base, "ocp")
 
 
-def backend_dir(backend, settings=None, profile=None, horizon=None):
+def backend_dir(backend, settings=None, profile=None, horizon=None, hands=False):
     """Artefact directory for one backend, speed/accuracy profile and horizon.
 
     The profile and the horizon ``N`` are part of the path because both are
     baked into the generated code (``nlp_solver_type``, ``qp_solver`` and
     ``globalization``; the shooting nodes): each is a different artefact, not a
     runtime option, and keeping them apart lets the presets' horizons coexist.
+    ``hands``: the model with the hands' chains, under ``hands/``.
 
     Raises:
         ValueError: neither ``horizon`` nor ``settings`` gives the horizon.
@@ -246,7 +247,8 @@ def backend_dir(backend, settings=None, profile=None, horizon=None):
         horizon = getattr(settings, "N", None)
     if horizon is None:
         raise ValueError("backend_dir needs the horizon N: pass settings or horizon")
-    return os.path.join(artifact_root(settings), backend, profile or "realtime", f"N{int(horizon)}")
+    return os.path.join(artifact_root(settings), *(["hands"] if hands else []), backend,
+                        profile or "realtime", f"N{int(horizon)}")
 
 
 def write_manifest(directory, description, backend, extra=None):
@@ -341,7 +343,7 @@ def register_marker_frames(model):
     return model
 
 
-def build_structural_model(settings, gender=None, height=None, weight=None):
+def build_structural_model(settings, gender=None, height=None, weight=None, hands=False):
     """The model an OCP is generated from: correct structure, no real numbers.
 
     Only the topology, joint types, rotations and the frame set reach the
@@ -352,7 +354,9 @@ def build_structural_model(settings, gender=None, height=None, weight=None):
 
     So this deliberately skips ``scale_human_model`` and ``mks_registration``:
     both exist to compute translations, and both would need a marker capture to
-    do it. Nothing about a real person is needed, or wanted, here.
+    do it. Nothing about a real person is needed, or wanted, here. ``hands``:
+    with the hands' chains (:func:`~rtcosmik.human_model.hand_chain.with_hands`),
+    whose lengths are translations too.
     """
     import example_robot_data as robex
 
@@ -362,4 +366,8 @@ def build_structural_model(settings, gender=None, height=None, weight=None):
 
     model = robex.human.HumanLoader(height=height, weight=weight,
                                     gender=gender).robot.model
-    return register_marker_frames(model)
+    model = register_marker_frames(model)
+    if hands:
+        from rtcosmik.human_model.hand_chain import with_hands
+        model = with_hands(model, height, gender)
+    return model
