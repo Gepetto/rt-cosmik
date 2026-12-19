@@ -10,7 +10,7 @@ import pytest
 
 from rtcosmik.hands.stream import HAND_MARKERS
 from rtcosmik.human_model.hand_chain import (HAND_JOINTS, add_hand_chains, default_hand_lengths,
-                                             scale_hand_chains)
+                                             hand_lengths_from_markers, scale_hand_chains)
 
 HAND_LENGTH, HAND_BREADTH = 0.19, 0.086
 
@@ -193,3 +193,47 @@ def test_the_default_hand_is_the_ct_studys():
     assert np.linalg.norm(hand["MIDDLE"][0]) == pytest.approx(0.458 * length)
     across = np.linalg.norm(hand["PINKY"][0] - hand["INDEX"][0])
     assert across == pytest.approx(np.linalg.norm([(0.403 + 0.264) * breadth, (0.461 - 0.380) * length, 0.054 * length]))
+
+
+def _seen(model, side, prefix, postures=10, seed=1):
+    """``side``'s 21 marker positions (n, 21, 3) in the world, the body and the
+    hand in random postures within their limits, the body anywhere."""
+    rng = np.random.default_rng(seed)
+    names = [name for name in HAND_MARKERS if name.startswith(prefix)]
+    frames = []
+    for _ in range(postures):
+        q = pin.neutral(model)
+        q[7:] = rng.uniform(model.lowerPositionLimit[7:], model.upperPositionLimit[7:])
+        q[:3] = rng.uniform(-1, 1, 3)
+        q[3:7] = pin.Quaternion(pin.utils.rotate("z", rng.uniform(-3, 3)) @ pin.utils.rotate("x", rng.uniform(-3, 3))).coeffs()
+        data = _frames(model, q)
+        frames.append([data.oMf[model.getFrameId(name)].translation for name in names])
+    return np.array(frames)
+
+
+def _same(lengths, expected):
+    return all(np.allclose(lengths[d][0], expected[d][0]) and np.allclose(lengths[d][1], expected[d][1])
+               for d in DIGITS)
+
+
+@pytest.mark.parametrize("side, prefix", [("right", "R"), ("left", "L")])
+def test_a_hands_lengths_come_back_from_its_markers_in_any_posture(body, side, prefix):
+    given = default_hand_lengths(0.17, 0.08)
+    seen = _seen(add_hand_chains(body, given), side, prefix)
+    assert _same(hand_lengths_from_markers(seen, side), given)
+
+
+@pytest.mark.parametrize("side, prefix", [("right", "R"), ("left", "L")])
+def test_frames_with_a_missing_joint_are_left_out_and_a_few_stretched_ones_do_not_count(body, side, prefix):
+    given = default_hand_lengths(0.17, 0.08)
+    seen = _seen(add_hand_chains(body, given), side, prefix, postures=13)
+    seen[:3] = seen[:3, :1] + 1.3 * (seen[:3] - seen[:3, :1])  # stretched about the wrist
+    missing = seen[:2].copy()
+    missing[:, 7] = np.nan
+    assert _same(hand_lengths_from_markers(np.concatenate([seen, missing]), side), given)
+
+
+def test_no_complete_frame_gives_no_lengths():
+    seen = np.full((3, 21, 3), np.nan)
+    with pytest.raises(ValueError):
+        hand_lengths_from_markers(seen, "right")

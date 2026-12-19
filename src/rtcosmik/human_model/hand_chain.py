@@ -74,13 +74,53 @@ def default_hand_lengths(hand_length, hand_breadth):
     for digit in FINGERS:
         ulnar, distal, dorsal = (k * size[unit] for k, unit in DIGIT_BASES[digit])
         bases[digit] = np.array([-dorsal, -distal, -ulnar])
-    proximal = -bases["MIDDLE"] / np.linalg.norm(bases["MIDDLE"])
-    normal = np.cross(bases["INDEX"], bases["PINKY"])
-    palmar = normal - normal @ proximal * proximal
-    palmar /= np.linalg.norm(palmar)
-    frame = np.column_stack([palmar, proximal, np.cross(palmar, proximal)])
+    frame = _palm_frame(bases["INDEX"], bases["MIDDLE"], bases["PINKY"])
     return {digit: (frame.T @ bases[digit], tuple(k * hand_length for k in DIGIT_BONES[digit]))
             for digit in FINGERS}
+
+
+#: Each digit's joints among the estimator's 21 a hand (the wrist first).
+_DIGIT_MARKERS = {digit: [1 + 4 * k + j for j in range(4)] for k, digit in enumerate(FINGERS)}
+
+
+def hand_lengths_from_markers(hands, side):
+    """The lengths (:func:`scale_hand_chains`) of the ``side`` hand seen in
+    ``hands``: (n, 21, 3), its joints in the estimator's order, frame by frame,
+    in any frame (a camera's, the world).
+
+    As :func:`default_hand_lengths` gives them, a left hand mirrored to a right
+    one: each link's length and each digit's first joint in the hand's frame,
+    their medians over the frames that have all the hand's joints. Raises
+    ValueError when none does.
+    """
+    if side not in ("right", "left"):
+        raise ValueError(f"side {side!r}: 'right' or 'left'")
+    hands = np.asarray(hands, dtype=float)
+    hands = hands[np.isfinite(hands).all(axis=(1, 2))]
+    if not len(hands):
+        raise ValueError("no frame has all of the hand's joints")
+    if side == "left":
+        hands = hands @ _MIRROR  # a left hand's mirror image is a right hand
+    first = {digit: [] for digit in FINGERS}
+    for joints in hands - hands[:, :1]:
+        frame = _palm_frame(*(joints[_DIGIT_MARKERS[digit][0]] for digit in ("INDEX", "MIDDLE", "PINKY")))
+        for digit in FINGERS:
+            first[digit].append(frame.T @ joints[_DIGIT_MARKERS[digit][0]])
+    links = {digit: np.linalg.norm(np.diff(hands[:, _DIGIT_MARKERS[digit]], axis=1), axis=2)
+             for digit in FINGERS}
+    return {digit: (np.median(first[digit], axis=0), tuple(np.median(links[digit], axis=0)))
+            for digit in FINGERS}
+
+
+def _palm_frame(index, middle, pinky):
+    """A right hand's frame, from its index, middle and little fingers' MCPs
+    (from the wrist): Y from the middle finger's MCP to the wrist, X from the
+    palm plane (the wrist and the index and little fingers' MCPs), palmar."""
+    proximal = -middle / np.linalg.norm(middle)
+    normal = np.cross(index, pinky)
+    palmar = normal - normal @ proximal * proximal
+    palmar /= np.linalg.norm(palmar)
+    return np.column_stack([palmar, proximal, np.cross(palmar, proximal)])
 
 
 def _thumb_neutral():
