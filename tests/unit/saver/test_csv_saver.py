@@ -226,3 +226,35 @@ def test_a_frame_without_a_posture_reba_gives_nan_and_no_risk_level():
 
 if __name__ == "__main__":
     unittest.main()
+
+
+def test_the_fingers_angles_follow_the_bodys_nan_for_a_hand_not_seen():
+    fingers = np.arange(40.0)
+    fingers[20:] = np.nan                                # the left hand not seen
+    result = FrameResult(FrameStatus.TRACKING, markers=np.zeros((3, 3)), q=np.array([0.5, 0.25]),
+                         missing=np.zeros(3, bool), fingers=fingers)
+
+    _, angles, _ = frame_rows(result, MARKERS, JOINTS, 1, hands=True)
+
+    names, values = list(angles), list(angles.values())
+    assert len(names) == len(JOINTS) + 40
+    assert names[:len(JOINTS)] == list(JOINTS)
+    assert names[len(JOINTS):len(JOINTS) + 4] == [
+        "Right_Thumb_CMC_Flexion_Extension[rad]", "Right_Thumb_CMC_Abduction_Adduction[rad]",
+        "Right_Thumb_MCP_Flexion_Extension[rad]", "Right_Thumb_IP_Flexion_Extension[rad]"]
+    assert names[len(JOINTS) + 4:len(JOINTS) + 8] == [
+        "Right_Index_MCP_Flexion_Extension[rad]", "Right_Index_MCP_Abduction_Adduction[rad]",
+        "Right_Index_PIP_Flexion_Extension[rad]", "Right_Index_DIP_Flexion_Extension[rad]"]
+    assert names[-1] == "Left_Pinky_DIP_Flexion_Extension[rad]"
+    assert values[:len(JOINTS) + 20] == [0.5, 0.25] + list(range(20))
+    assert np.isnan(values[len(JOINTS) + 20:]).all()
+    assert list(frame_rows(result, MARKERS, JOINTS, 1)[1]) == list(JOINTS)   # hands off
+
+
+def test_a_frame_without_fingers_gives_nan_finger_angles():
+    for result in (FrameResult(FrameStatus.LOST, consecutive_lost=1),
+                   FrameResult(FrameStatus.TRACKING, markers=np.zeros((3, 3)), q=np.zeros(2),
+                               missing=np.zeros(3, bool))):
+        _, angles, _ = frame_rows(result, MARKERS, JOINTS, 1, hands=True)
+        assert len(angles) == len(JOINTS) + 40
+        assert np.isnan(list(angles.values())[len(JOINTS):]).all()

@@ -131,17 +131,22 @@ class StubSolver:
     # A calibration scales these (HumanSolver's); FrameResult.calibrated_model holds them.
     model = data = visual_model = collision_model = None
 
-    def __init__(self, *args, **kwargs):
+    def __init__(self, *args, hands=False, **kwargs):
         self.calls = []
         self.residual_checks = 0
+        # With hands, the markers it was given, and finger angles to give back.
+        self.hands, self.frames = hands, []
+        self.fingers = np.arange(40.0) if hands else None
         StubSolver.instances.append(self)
 
     def calibrate(self, mks):
         self.calls.append("calibrate")
+        self.frames.append(mks)
         return _q(0.0)
 
     def step(self, mks):
         self.calls.append("step")
+        self.frames.append(mks)
         return _q(float(len(self.calls)))
 
     def fit_residual(self, q, mks):
@@ -936,3 +941,31 @@ def test_fah_hands_without_fah_are_refused_before_the_front_end_loads(stub_solve
     monkeypatch.setattr(estimator, "EstimatorFrontEnd", lambda *a, **k: pytest.fail("loaded"))
     with pytest.raises(RuntimeError, match="hand_estimator = 'fah' needs FAH"):
         FramePipeline(_settings_with(hand_estimator="fah"), _calibration())
+
+
+def test_the_ik_fits_the_hands_it_is_given(stub_solver):
+    # With the body's landmarks, by name, NaN for a hand not seen; the angles
+    # of its fingers come back NaN.
+    import copy
+    from rtcosmik.config_loader import settings
+    from rtcosmik.hands.stream import HAND_MARKERS
+    pipeline = FramePipeline(settings, _calibration(),
+                             hands=HandsOnTheWrist(settings.marker_names, unseen={3}),
+                             front_end=RecordedFrontEnd([_seen()] * 3))
+
+    results = [pipeline.process(None) for _ in range(3)]
+
+    solver = stub_solver[0]
+    assert solver.hands is True and solver.calls == ["calibrate", "step", "step"]
+    for given, result in zip(solver.frames, results):
+        np.testing.assert_array_equal([given[name] for name in HAND_MARKERS], result.hands.points)
+        np.testing.assert_array_equal([given[name] for name in settings.marker_names], result.markers)
+    for result in results[:2]:                           # the right hand seen, never the left
+        np.testing.assert_array_equal(result.fingers[:20], np.arange(20.0))
+        assert np.isnan(result.fingers[20:]).all()
+    assert np.isnan(results[2].fingers).all()
+
+    without = copy.copy(settings)
+    without.hand_estimator = None
+    result = _pipeline([_seen()], without).process(None)
+    assert stub_solver[1].hands is False and result.fingers is None

@@ -125,6 +125,7 @@ def test_with_hands_on_their_joints_and_status_are_recorded():
             tracked = frame()
             tracked.hands = Hands(np.full((42, 3), 0.5), np.array([2, 1]),
                                   np.array([0.75, np.nan]))
+            tracked.fingers = np.arange(40) * 0.25
             rec.record([3, 3], STAMPS, tracked)
             rec.record([4, 4], STAMPS, frame(FrameStatus.LOST))
         markers = rows(os.path.join(d, "markers.csv"))
@@ -132,7 +133,10 @@ def test_with_hands_on_their_joints_and_status_are_recorded():
             ("1.0", "0.5", "0.5"), ("nan", "nan", "nan")]
         assert [(r["RHAND_views"], r["RHAND_err_px"], r["LHAND_views"]) for r in markers] == [
             ("2", "0.75", "1"), ("0", "nan", "0")]
-        assert rows(os.path.join(d, "joint_angles.csv"))[0]["LHAND_err_px"] == "nan"
+        angles = rows(os.path.join(d, "joint_angles.csv"))
+        assert angles[0]["LHAND_err_px"] == "nan"
+        assert [(r["Right_Thumb_CMC_Flexion_Extension[rad]"], r["Left_Pinky_DIP_Flexion_Extension[rad]"])
+                for r in angles] == [("0.0", "9.75"), ("nan", "nan")]
 
 
 def test_no_csv_when_saving_is_off():

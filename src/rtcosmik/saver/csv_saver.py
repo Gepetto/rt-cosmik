@@ -7,6 +7,7 @@ import numpy as np
 
 from rtcosmik.ergonomics.reba import COLUMNS as REBA_COLUMNS
 from rtcosmik.hands.stream import HAND_MARKERS
+from rtcosmik.human_model.hand_chain import FINGER_ANGLES
 
 # The timing columns and the ``FrameResult.timings_ms`` keys they come from.
 _TIMINGS = (("pose_ms", "pose"), ("yolo_ms", "yolo_ms"), ("nlf_ms", "nlf_ms"),
@@ -82,7 +83,8 @@ def frame_rows(result, marker_names, joint_names, num_cameras, timestamps=None, 
     NaN, and the row still places the frame in time, so a recording can be
     resampled. ``status`` is :func:`status_values`. With ``hands``, the hands'
     joints (``HAND_MARKERS``) follow the landmarks, NaN where no view saw a
-    hand.
+    hand, and the fingers' angles (``FINGER_ANGLES``) the joint angles, NaN
+    where the IK did not fit them (``FrameResult.fingers``).
 
     Args:
         result: the frame's :class:`~rtcosmik.pipeline.frame_pipeline.FrameResult`.
@@ -111,6 +113,9 @@ def frame_rows(result, marker_names, joint_names, num_cameras, timestamps=None, 
         raise ValueError(f"Model has {len(q)} configuration variables but "
                          f"{len(joint_names)} joint angle names are defined")
     angles = OrderedDict(zip(joint_names, (float(value) for value in q)))
+    if hands:
+        fingers = result.fingers if result.fingers is not None else np.full(len(FINGER_ANGLES), nan)
+        angles.update(zip(FINGER_ANGLES, (float(value) for value in fingers)))
     return markers, angles, status_values(result, marker_names, num_cameras, timestamps, hands)
 
 

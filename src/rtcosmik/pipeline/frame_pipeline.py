@@ -32,7 +32,7 @@ from rtcosmik.filtering.iir import MarkerFilter
 from rtcosmik.human_model.collision_body import fit_collision_body, surface_points
 from rtcosmik.pipeline.solver import HumanSolver
 from rtcosmik.fusion import FUSION_RULES, Fusion
-from rtcosmik.hands.stream import HandFilter, HandStream
+from rtcosmik.hands.stream import HAND_MARKERS, JOINTS, HandFilter, HandStream
 
 LOGGER = logging.getLogger(__name__)
 
@@ -163,6 +163,10 @@ class FrameResult:
             the landmarks, in step with them
             (:class:`~rtcosmik.hands.stream.HandFilter`); on LOST frames, which
             are not filtered, as estimated.
+        fingers: when the pipeline estimates hands, the IK's finger angles
+            (:data:`~rtcosmik.human_model.hand_chain.HAND_JOINTS`' order, in
+            radians), NaN for a hand not all of whose joints were seen in this
+            frame; None on LOST frames, and without hands.
     """
     status: FrameStatus
     fused: Optional[np.ndarray] = None
@@ -181,6 +185,7 @@ class FrameResult:
     calibrated_model: Optional[CalibratedModel] = None
     reba: Optional[dict] = None
     hands: Optional[object] = None
+    fingers: Optional[np.ndarray] = None
 
 
 class FramePipeline:
@@ -251,8 +256,9 @@ class FramePipeline:
         self.collision_body = None
         self._surface_samples = []
         self._calibrated_frame = None
+        # The IK fits the hands the pipeline estimates.
         self.solver = HumanSolver(settings, gender=gender, height=height, weight=weight,
-                                  logger=logger)
+                                  logger=logger, hands=hands is not None)
         self._calibrated = False
         self._lost = 0   # consecutive LOST frames up to the last one processed
         self._change = None   # why this frame warned of a change of person
@@ -411,6 +417,8 @@ class FramePipeline:
         if hands is not None:
             hands = self._hand_filter(hands, fused.points, markers, advance)
         mks_dict = dict(zip(self.settings.marker_names, markers))
+        if hands is not None:                     # NaN for a hand not seen
+            mks_dict.update(zip(HAND_MARKERS, hands.points))
 
         t_ik = time.perf_counter()
         restarted = False
@@ -442,6 +450,11 @@ class FramePipeline:
             self._sample_surface(status, q, offline, timings)
         # A copy: the solver may return a view of a state it overwrites next frame.
         q = np.array(q, copy=True)
+        fingers = None
+        if hands is not None:                     # a hand not all seen was not fitted
+            fingers = np.array(self.solver.fingers, dtype=float).reshape(2, -1)
+            fingers[~np.isfinite(hands.points.reshape(2, JOINTS, 3)).all(axis=(1, 2))] = np.nan
+            fingers = fingers.ravel()
         reba = self._reba(q, markers, status is FrameStatus.CALIBRATING)
         return FrameResult(status, fused=fused.points, markers=markers, q=q,
                            timings_ms=timings, valid_views=valid_views,
@@ -449,7 +462,8 @@ class FramePipeline:
                            restarted=restarted, held_views=held,
                            offline_views=offline, person_changed=self._person_changed,
                            collision_body=self.collision_body,
-                           calibrated_model=calibrated_model, reba=reba, hands=hands)
+                           calibrated_model=calibrated_model, reba=reba, hands=hands,
+                           fingers=fingers)
 
     def _sample_surface(self, status, q, offline, timings):
         """Sample the person's surface on this tracked frame, and fit their

@@ -23,6 +23,10 @@ DIGIT_JOINTS.update({finger: ("mcp_flexion", "mcp_abduction", "pip_flexion", "di
 #: The hands' joints in ``q``, the right hand's then the left's.
 HAND_JOINTS = tuple(f"{side}_{finger.lower()}_{joint}" for side, _ in SIDES
                     for finger in FINGERS for joint in DIGIT_JOINTS[finger])
+_MOTIONS = {"flexion": "Flexion_Extension", "abduction": "Abduction_Adduction"}
+#: Their columns in joint_angles.csv, named as the body's (COMFI's), in radians.
+FINGER_ANGLES = tuple(f"{side.capitalize()}_{finger.capitalize()}_{joint.upper()}_{_MOTIONS[motion]}[rad]"
+                      for side, finger, joint, motion in (name.split("_") for name in HAND_JOINTS))
 
 #: Each joint's clinical range, in degrees.
 LIMITS_DEG = {"THUMB": ((-45, 50), (-10, 70), (-15, 60), (-25, 90)),

@@ -26,6 +26,7 @@ from rtcosmik.camera.recordings import paired_images
 from rtcosmik.utils.mp_utils import create_camera_shared_ressources, run_session
 from rtcosmik.utils.VideoReader import OfflineVideoSource
 from rtcosmik.hands.stream import HAND_MARKERS
+from rtcosmik.human_model.hand_chain import FINGER_ANGLES
 from rtcosmik.saver.csv_saver import REBA_COLUMNS, CSVSaver, frame_rows, reba_row, status_header
 from rtcosmik.saver.hotkeys import TerminalHotkeys
 from rtcosmik.viewer.async_display import AsyncDisplay
@@ -255,14 +256,16 @@ def main(args):
             # Only once the run can start, so that a failed one leaves no files.
             # joint_angles.csv uses the reference mocap's column names so a trial's
             # estimate lines up with its ground truth without renaming anything.
-            # The hands' joints follow the landmarks (docs/outputs.md).
+            # The hands' joints follow the landmarks, the fingers' angles the
+            # joint angles (docs/outputs.md).
             hands = settings.hand_estimator is not None
             if not args.no_save:
                 saver = CSVSaver(
                     str(out_dir),
                     markers_header=['Frame'] + list(settings.marker_names)
                     + (list(HAND_MARKERS) if hands else []),
-                    joint_angles_header=list(settings.joint_angles_names),
+                    joint_angles_header=list(settings.joint_angles_names)
+                    + (list(FINGER_ANGLES) if hands else []),
                     status_header=status_header(NUM_CAMERAS, hands=hands),
                     reba_header=['Frame'] + list(REBA_COLUMNS),
                 )
@@ -439,6 +442,8 @@ def main(args):
                     "mhe_profile": settings.mhe_profile if settings.ik_type == "mhe" else None,
                     "keys_to_track_list": list(settings.keys_to_track_list),
                     "locked_joints": list(settings.locked_joints),
+                    # The fingers fitted with the body, which moves the wrist.
+                    "hands": hands,
                 },
                 "filter": {
                     "order": settings.order if settings.filter_type == "lowpass" else None,

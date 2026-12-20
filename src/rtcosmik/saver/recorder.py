@@ -14,6 +14,7 @@ import logging
 from collections import OrderedDict
 
 from rtcosmik.hands.stream import HAND_MARKERS
+from rtcosmik.human_model.hand_chain import FINGER_ANGLES
 from rtcosmik.saver.csv_saver import REBA_COLUMNS, CSVSaver, frame_rows, reba_row, status_header
 
 LOGGER = logging.getLogger(__name__)
@@ -65,7 +66,8 @@ class Recorder:
                 markers_header=self._counter_names + list(self.settings.marker_names)
                 + (list(HAND_MARKERS) if self._hands else []),
                 joint_angles_header=self._counter_names
-                + list(self.settings.joint_angles_names),
+                + list(self.settings.joint_angles_names)
+                + (list(FINGER_ANGLES) if self._hands else []),
                 status_header=status_header(self.num_cameras, timestamps=True,
                                             hands=self._hands),
                 reba_header=self._counter_names + list(REBA_COLUMNS),

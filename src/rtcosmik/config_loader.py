@@ -227,7 +227,10 @@ class DefaultSettings:
     pose_estimator: str = "nlf"
     instanthmr_model: str = "medium-commercial"
     instanthmr_dir: str = field(init=False, default=None)  # computed: weights/instanthmr
-    # No hands, or "fah": FAH's 21 joints per hand beside the body (rtcosmik.hands).
+    # No hands, or "fah": FAH's 21 joints per hand beside the body (rtcosmik.hands),
+    # their fingers fitted by the IK with the body. A long horizon (N) is not
+    # advised with hands: the IK takes about ten times as long at 10 nodes as at
+    # 2 (the budget preset's).
     hand_estimator: Optional[str] = None
     fah_dir: str = field(init=False, default=None)  # computed: weights/fah
     hand_boxes: str = "detector"
