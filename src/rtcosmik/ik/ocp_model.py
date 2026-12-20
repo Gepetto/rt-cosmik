@@ -164,7 +164,7 @@ def marker_fk_expr(cmodel, cq, frame_ids):
 
 
 def describe(pin_model, keys_to_track, N, dt, with_freeflyer, joint_ids, frame_ids,
-             solver_options=None):
+             solver_options=None, node_weights=False):
     """Everything baked into generated code, as a comparable dict.
 
     Args:
@@ -180,8 +180,11 @@ def describe(pin_model, keys_to_track, N, dt, with_freeflyer, joint_ids, frame_i
     The joint limits are not in it either: both backends take them at
     calibration (``set_model_params``), like the geometry, so a locked joint
     (``settings.locked_joints``) reuses the generated artefact.
+
+    ``node_weights``: fatrop's OCP takes a marker weight per node, a different
+    function; recorded only when on, so that the other descriptions stay as they were.
     """
-    return {
+    description = {
         "joint_names": [str(n) for n in pin_model.names],
         "joint_types": [pin_model.joints[j].shortname()
                         for j in range(pin_model.njoints)],
@@ -201,6 +204,9 @@ def describe(pin_model, keys_to_track, N, dt, with_freeflyer, joint_ids, frame_i
                            else {k: (round(v, 12) if isinstance(v, float) else v)
                                  for k, v in sorted(solver_options.items())}),
     }
+    if node_weights:
+        description["node_weights"] = True
+    return description
 
 
 def fingerprint(description):

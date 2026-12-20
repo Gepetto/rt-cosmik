@@ -1,6 +1,7 @@
-"""The acados MHE weighs each marker at each horizon node apart
-(RT_SWIKA_ACADOS.set_node_marker_weights): a hand's markers count only at the
-nodes whose frame saw the hand."""
+"""Both MHE backends weigh each marker at each horizon node apart
+(set_node_marker_weights): a hand's markers count only at the nodes whose frame
+saw the hand. fatrop only when built for it (``node_weights=True``), which the
+body's OCP is not, so that its generated function stays as it was."""
 import os
 
 import numpy as np
@@ -27,13 +28,18 @@ def _arm():
     return model
 
 
-@pytest.fixture(scope="module")
-def arm(tmp_path_factory):
-    if ik_module.AcadosOcpSolver is None or "ACADOS_SOURCE_DIR" not in os.environ:
-        pytest.skip("acados is not installed here")
+@pytest.fixture(scope="module", params=["acados", "fatrop"])
+def arm(request, tmp_path_factory):
     model = _arm()
-    solver = ik_module.RT_SWIKA_ACADOS(model, ["A", "B"], 2, DT, with_freeflyer=False,
-                                       export_dir=str(tmp_path_factory.mktemp("acados")))
+    if request.param == "acados":
+        if ik_module.AcadosOcpSolver is None or "ACADOS_SOURCE_DIR" not in os.environ:
+            pytest.skip("acados is not installed here")
+        solver = ik_module.RT_SWIKA_ACADOS(model, ["A", "B"], 2, DT, with_freeflyer=False,
+                                           export_dir=str(tmp_path_factory.mktemp("acados")))
+    else:
+        solver = ik_module.RT_SWIKA_FATROP(model, ["A", "B"], 2, with_freeflyer=False,
+                                           node_weights=True,
+                                           export_dir=str(tmp_path_factory.mktemp("fatrop")))
     solver.set_model_params(model)
     return model, solver
 
@@ -48,7 +54,7 @@ def _solve(model, solver, measurements):
     solver.set_model_params(model)             # a fresh start: no warm start between cases
     anchor = np.concatenate([POSTURE, np.zeros(2)])
     x, _ = solver.solve(np.zeros((4, 2)), np.zeros((2, 2)), measurements, anchor, WEIGHTS, DT)
-    return x[:2, -1]
+    return np.array(x)[:2, -1]
 
 
 def test_a_marker_weighed_out_at_a_node_does_not_pull_there(arm):
@@ -66,3 +72,11 @@ def test_the_node_weights_need_a_row_per_node(arm):
     _, solver = arm
     with pytest.raises(ValueError, match="2 nodes"):
         solver.set_node_marker_weights([[1.0, 1.0]])
+
+
+def test_the_bodys_fatrop_ocp_takes_no_node_weights(tmp_path):
+    solver = ik_module.RT_SWIKA_FATROP(_arm(), ["A", "B"], 2, with_freeflyer=False, code="c",
+                                       export_dir=str(tmp_path))
+    with pytest.raises(ValueError, match="node_weights"):
+        solver.set_node_marker_weights([[1.0, 1.0], [1.0, 0.0]])
+    assert "node_weights" not in solver.describe()

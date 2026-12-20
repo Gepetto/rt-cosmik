@@ -55,25 +55,19 @@ class HumanSolver:
         weight: subject weight in kg, defaulting to ``settings.human_weight``
             when that exists.
         logger: optional logger.
-        hands: fit the hands' joints too, on the acados MHE: each frame's
-            markers may then hold the hand markers
+        hands: fit the hands' joints too, whatever the IK: each frame's markers
+            may then hold the hand markers
             (:data:`~rtcosmik.hands.stream.HAND_MARKERS`), NaN or absent for a
-            hand not seen; a hand's markers count at the horizon's nodes whose
-            frame had all 21 of its joints. The IK then runs on the body model with
-            the hands' chains (:attr:`hand_model`); the configuration returned
-            stays the body's (:attr:`model`), the fingers' angles go to
-            :attr:`fingers`. The body is calibrated as without hands.
-
-    Raises:
-        ValueError: ``hands`` without the acados MHE.
+            hand not seen; a hand's markers count in the frames that had all 21
+            of its joints (the MHE: at those nodes of its horizon). The IK then
+            runs on the body model with the hands' chains (:attr:`hand_model`);
+            the configuration returned stays the body's (:attr:`model`), the
+            fingers' angles go to :attr:`fingers`. The body is calibrated as
+            without hands.
     """
 
     def __init__(self, settings, gender=None, height=None, weight=None, logger=None,
                  hands=False):
-        if hands and (settings.ik_type != "mhe" or settings.mhe_backend != "acados"):
-            raise ValueError("the hands' IK runs on the acados MHE: ik_type 'mhe' and "
-                             f"mhe_backend 'acados', not {settings.ik_type!r} and "
-                             f"{settings.mhe_backend!r}")
         self.settings = settings
         self.gender = gender if gender is not None else settings.human_gender
         self.height = height if height is not None else settings.human_height
@@ -167,12 +161,13 @@ class HumanSolver:
                 "\"Tracking fewer landmarks\".")
 
         q = self._fit_first_frame(mks_dict)
+        if self.hands:
+            self._add_hands()
+            self._enter_hands(mks_dict, np.zeros(len(HAND_JOINTS)))
         if ik_type == "sbs":
             self._init_sbs(q, mks_dict)
         else:
             self._ik = self._build_mhe_solver()
-        if self.hands:
-            self._enter_hands(mks_dict, np.zeros(len(HAND_JOINTS)))
         self._reseed = self._branch_reseed()
 
         self.data = self.model.createData()
@@ -247,12 +242,17 @@ class HumanSolver:
         if not self.calibrated:
             raise RuntimeError("HumanSolver.step called before calibrate")
         if self.settings.ik_type == "sbs":
+            if self.hand_model is not None:       # a hand counts in the frames that saw it
+                mks_dict = self._with_hand_markers(mks_dict)
+                self._ik._keys_to_track_list = list(self.settings.keys_to_track_list) + [
+                    name for names, seen in zip(self._hand_sides, self._seen_hands(mks_dict))
+                    if seen for name in names]
             self._ik._dict_m = mks_dict
             q = self._ik.solve_ik_sample_quadprog()
             if self._reseed is not None:
                 q = self._reseed.posture(q)
             self._ik._q0 = q
-            return q
+            return self._split(q)
         return self._solve_mhe(mks_dict)
 
     # -- calibration internals -------------------------------------------
@@ -289,6 +289,33 @@ class HumanSolver:
         """The model of the horizon's state: with the hands' chains once they are fitted."""
         return self.model if self.hand_model is None else self.hand_model
 
+    def _add_hands(self):
+        """Give the calibrated body its hands (:attr:`hand_model`), and find both
+        models' joints and the hands' markers in it, by name."""
+        self.hand_model = with_hands(self.model, self.height, self.gender)
+        self._body_iq, self._body_iv = joint_indices(self.hand_model, list(self.model.names)[1:])
+        self._finger_iq, self._finger_iv = joint_indices(self.hand_model, HAND_JOINTS)
+        self._hand_sides = [[name for name in HAND_MARKERS if name[0] == side] for side in "RL"]
+
+    def _seen_hands(self, frame):
+        """Whether ``frame`` had all of each hand's joints, the right hand's then the left's."""
+        return [all(np.isfinite(frame[name]).all() for name in names) for names in self._hand_sides]
+
+    def _split(self, state):
+        """The body's configuration in ``state``, a configuration of the IK's
+        model; with hands, the fingers' angles go to :attr:`fingers`."""
+        if self.hand_model is None:
+            return state
+        self.fingers = state[self._finger_iq]
+        return state[self._body_iq]
+
+    def _full(self, q):
+        """The body's configuration ``q`` with the fingers at :attr:`fingers`, in :attr:`hand_model`."""
+        full = pin.neutral(self.hand_model)
+        full[self._body_iq] = q
+        full[self._finger_iq] = self.fingers
+        return full
+
     def _enter_hands(self, frame, fingers):
         """Move the horizon onto :attr:`hand_model`: the body's state at the body's
         joints, the fingers at ``fingers`` and still, every node's markers ``frame``'s."""
@@ -313,20 +340,36 @@ class HumanSolver:
 
     def _weigh_hands(self):
         """Weigh each hand's markers 1 at the nodes whose frame had all its joints,
-        0 at the others."""
-        seen = np.array([[all(np.isfinite(frame[name]).all() for name in names)
-                          for names in self._hand_sides] for frame in self._window])
+        0 at the others; returns which hands each node saw, (N, 2)."""
+        seen = np.array([self._seen_hands(frame) for frame in self._window])
         weights = np.ones((len(self._window), len(self._ik.markers)))
         for side, columns in enumerate(self._hand_columns):
             weights[:, columns] = seen[:, side:side + 1]
         if self._node_weights is None or not np.array_equal(weights, self._node_weights):
             self._ik.set_node_marker_weights(weights)
             self._node_weights = weights
+        return seen
+
+    def _hold_unseen(self, seen):
+        """Keep, still, the fingers of a hand that no node of the horizon saw
+        (``seen``: (N, 2)) where they were: nothing measures them, and fatrop's
+        barrier would draw them towards the middle of their range."""
+        # fatrop returns CasADi matrices.
+        self._x, self._u = np.array(self._x, dtype=float), np.array(self._u, dtype=float)
+        per_hand = len(HAND_JOINTS) // 2
+        for side in np.flatnonzero(~seen.any(axis=0)):
+            hand = slice(side * per_hand, (side + 1) * per_hand)
+            self._x[self._finger_iq[hand]] = self.fingers[hand, None]
+            self._x[self.hand_model.nq + self._finger_iv[hand]] = 0.0
+            self._u[self._finger_iv[hand]] = 0.0
 
     def _init_sbs(self, q, mks_dict):
-        omega = {key: 1 for key in self.settings.keys_to_track_list}
-        self._ik = RT_IK(self.model, mks_dict, q, self.settings.keys_to_track_list,
-                         self.settings.dt, omega)
+        keys = list(self.settings.keys_to_track_list)
+        if self.hand_model is not None:
+            q, keys = self._full(q), keys + list(HAND_MARKERS)
+            mks_dict = self._with_hand_markers(mks_dict)
+        omega = {key: 1 for key in keys}
+        self._ik = RT_IK(self._state_model, mks_dict, q, keys, self.settings.dt, omega)
         self._ik._q0 = q
 
     def _build_mhe_solver(self):
@@ -343,17 +386,18 @@ class HumanSolver:
         the old behaviour.
         """
         settings = self.settings
-        if self.hands:
-            self.hand_model = with_hands(self.model, self.height, self.gender)
-            self._body_iq, self._body_iv = joint_indices(self.hand_model, list(self.model.names)[1:])
-            self._finger_iq = joint_indices(self.hand_model, HAND_JOINTS)[0]
+        if self.hands and settings.N > 2:
+            # Measured with acados: 3.6 ms a frame at 2 nodes, 35 ms at 10.
+            self.logger.warning(
+                f"[IK] the hands with a {settings.N}-node horizon: the IK takes about ten "
+                "times as long at 10 nodes as at 2 (the budget preset). A long horizon "
+                "is not advised with hands.")
         directory = ocp_model.backend_dir(settings.mhe_backend, settings, hands=self.hands)
         solver, source = self._resolve_mhe_solver(directory)
         # Built for every estimated marker; the others are weighted out.
         solver.set_tracked_markers(list(settings.keys_to_track_list)
                                    + (list(HAND_MARKERS) if self.hands else []))
         if self.hands:
-            self._hand_sides = [[name for name in HAND_MARKERS if name[0] == side] for side in "RL"]
             self._hand_columns = [[solver.markers.index(name) for name in names]
                                   for names in self._hand_sides]
             self._hand_rows = np.concatenate([3 * solver.markers.index(name) + np.arange(3)
@@ -395,22 +439,23 @@ class HumanSolver:
 
         if settings.ik_code == "c":
             try:
-                _, _, _, joint_ids, frame_ids = ocp_model.parameterize(self.model, keys)
+                _, _, _, joint_ids, frame_ids = ocp_model.parameterize(model, keys)
                 ocp_model.check_manifest(
                     directory,
                     # dt is a runtime input for fatrop, so it is not part of
                     # the artefact's identity.
                     ocp_model.describe(
-                        self.model, keys, settings.N, None, True,
+                        model, keys, settings.N, None, True,
                         joint_ids, frame_ids,
                         solver_options={**RT_SWIKA_FATROP.DEFAULT_SOLVER_OPTIONS,
-                                        **options}),
+                                        **options},
+                        node_weights=self.hands),
                     "fatrop")
                 solver = RT_SWIKA_FATROP(
-                    self.model, keys, settings.N, code="c",
-                    export_dir=directory, solver_options=options)
+                    model, keys, settings.N, code="c",
+                    export_dir=directory, solver_options=options, node_weights=self.hands)
                 solver.load_compiled()
-                solver.set_model_params(self.model)
+                solver.set_model_params(model)
                 return solver, f"pre-compiled, {solver.library_path()}"
             except (RuntimeError, FileNotFoundError, OSError) as exc:
                 self.logger.warning(
@@ -418,8 +463,8 @@ class HumanSolver:
                     "scripts/python/core/run_ocp_codegen.py --backend fatrop.")
 
         solver = RT_SWIKA_FATROP(
-            self.model, keys, settings.N, code="python",
-            export_dir=directory, solver_options=options)
+            model, keys, settings.N, code="python",
+            export_dir=directory, solver_options=options, node_weights=self.hands)
         return solver, ("CasADi function built for this subject -- NOT the "
                         "compiled OCP (set ik_code='c' to use it)")
 
@@ -479,7 +524,7 @@ class HumanSolver:
         if append:
             self._window.append(self._with_hand_markers(mks_dict) if hands else mks_dict)
         if hands:
-            self._weigh_hands()
+            seen = self._weigh_hands()
         # The markers of the OCP in use: the tracked ones for the first-frame
         # fit, every estimated one for the steady solver, which weights them.
         measurements = np.array([
@@ -495,6 +540,8 @@ class HumanSolver:
             # The re-seed rewrites the window in place; fatrop returns CasADi matrices.
             self._x, self._u = np.array(self._x), np.array(self._u)
             self._reseed(self._x, self._u)
+        if hands:
+            self._hold_unseen(seen)
 
         q = pin.neutral(self.model)
         q[:] = self._newest()
@@ -503,8 +550,4 @@ class HumanSolver:
     def _newest(self):
         """The body's configuration at the horizon's newest node; with hands, the
         fingers' angles there go to :attr:`fingers`."""
-        state = np.array(self._x[:self._state_model.nq, -1], dtype=float).flatten()
-        if self.hand_model is None:
-            return state
-        self.fingers = state[self._finger_iq]
-        return state[self._body_iq]
+        return self._split(np.array(self._x[:self._state_model.nq, -1], dtype=float).flatten())

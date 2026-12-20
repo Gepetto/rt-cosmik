@@ -3,9 +3,11 @@ markers of the frames that saw the hand, a hand not seen held, the body's
 configuration returned as without hands.
 
 Run on the fixture's first frame, held still, with hand markers placed by the
-model itself; on the generated acados OCPs (run_ocp_codegen.py with hands on),
-never regenerated here.
+model itself, by every IK: the acados MHE and the compiled fatrop MHE on their
+generated OCPs (run_ocp_codegen.py with hands on), never regenerated here; the
+fatrop MHE's CasADi function; the sample-by-sample IK.
 """
+import copy
 import json
 import os
 
@@ -24,17 +26,26 @@ from rtcosmik.pipeline.solver import HumanSolver
 #: Frames to settle on (2 s at 40 fps): the distal joints, each placed by one
 #: marker, are the slowest.
 FRAMES = 80
+#: How close the fingers come to a still hand, in degrees, by IK. fatrop stops
+#: once the cost's gradient is within its tolerance (tol 1e-4), and a distal
+#: joint moves its one marker 2 cm per radian: 3.75 deg off at most, for good
+#: (median 0.27 deg).
+TOLERANCE_DEG = {"mhe-acados": 1.0, "mhe-fatrop-c": 4.0, "mhe-fatrop-python": 4.0, "sbs": 1.0}
 
 
-@pytest.fixture
-def subject_and_frame(monkeypatch):
+@pytest.fixture(params=[("mhe", "acados", "c"), ("mhe", "fatrop", "c"), ("mhe", "fatrop", "python"),
+                        ("sbs", "fatrop", "python")],
+                ids=["mhe-acados", "mhe-fatrop-c", "mhe-fatrop-python", "sbs"])
+def subject_and_frame(request, monkeypatch):
     from rtcosmik.config_loader import settings
-    if settings.ik_type != "mhe" or settings.mhe_backend != "acados":
-        pytest.skip("the hands' IK runs on the acados MHE")
-    for hands in (False, True):
-        directory = ocp_model.backend_dir("acados", settings, hands=hands)
-        if not os.path.isfile(os.path.join(directory, ocp_model.MANIFEST_NAME)):
-            pytest.skip(f"no generated acados OCP in {directory}; run run_ocp_codegen.py")
+    request.node.tolerance = TOLERANCE_DEG[request.node.callspec.id]
+    configured = copy.copy(settings)
+    configured.ik_type, configured.mhe_backend, configured.ik_code = request.param
+    if configured.ik_type == "mhe" and configured.ik_code == "c":
+        for hands in (False, True):
+            directory = ocp_model.backend_dir(configured.mhe_backend, configured, hands=hands)
+            if not os.path.isfile(os.path.join(directory, ocp_model.MANIFEST_NAME)):
+                pytest.skip(f"no generated acados OCP in {directory}; run run_ocp_codegen.py")
     directory = fixture_dir()
     if not (directory / "reference.npz").is_file():
         pytest.skip(f"no fixture and reference in {directory}; see test_pipeline_characterization.py")
@@ -44,15 +55,22 @@ def subject_and_frame(monkeypatch):
         assert not build, "the test must reuse the generated acados OCPs"
         return real(*args, build=build, **kwargs)
     monkeypatch.setattr(solver_module, "RT_SWIKA_ACADOS", without_regeneration)
+
+    class CompiledOnly(solver_module.RT_SWIKA_FATROP):
+        def __init__(self, *args, code="python", node_weights=False, **kwargs):
+            assert code == "c" or not node_weights, "the hands' fatrop OCP must be the compiled one"
+            super().__init__(*args, code=code, node_weights=node_weights, **kwargs)
+    if configured.ik_code == "c":
+        monkeypatch.setattr(solver_module, "RT_SWIKA_FATROP", CompiledOnly)
     subject = json.loads((directory / "meta.json").read_text())["subject"]
     with np.load(directory / "reference.npz") as data:
         markers = data["markers"][0]
-    return subject, dict(zip(settings.marker_names, markers))
+    return (configured, subject), dict(zip(settings.marker_names, markers))
 
 
 def _solver(subject, hands):
-    from rtcosmik.config_loader import settings
-    return HumanSolver(settings, gender=subject["gender"], height=subject["height"],
+    configured, subject = subject
+    return HumanSolver(configured, gender=subject["gender"], height=subject["height"],
                        weight=subject["weight"], hands=hands)
 
 
@@ -74,7 +92,7 @@ def _hand_markers(solver, q, fingers):
     return {name: data.oMf[model.getFrameId(name)].translation.copy() for name in HAND_MARKERS}
 
 
-def test_the_fingers_follow_the_hands_and_the_body_stays_the_bodys(subject_and_frame):
+def test_the_fingers_follow_the_hands_and_the_body_stays_the_bodys(subject_and_frame, request):
     subject, frame = subject_and_frame
     alone, solver = _solver(subject, hands=False), _solver(subject, hands=True)
     q = solver.solve(frame)
@@ -84,22 +102,24 @@ def test_the_fingers_follow_the_hands_and_the_body_stays_the_bodys(subject_and_f
     seen = {**frame, **_hand_markers(solver, q, fingers)}
     for _ in range(FRAMES):
         q, q_alone = solver.solve(seen), alone.solve(frame)
-    assert np.degrees(np.abs(solver.fingers - fingers)).max() < 1.0
+    assert np.degrees(np.abs(solver.fingers - fingers)).max() < request.node.tolerance
     assert len(q) == solver.model.nq
     assert np.degrees(np.abs(q[7:] - q_alone[7:])).max() < 0.5
 
 
-def test_a_hand_not_seen_keeps_its_fingers(subject_and_frame):
+def test_a_hand_no_frame_of_the_horizon_saw_keeps_its_fingers(subject_and_frame, request):
+    # The MHE still estimates a hand its older nodes saw; then it holds it.
     subject, frame = subject_and_frame
     solver = _solver(subject, hands=True)
     q = solver.solve(frame)
     first, then = _fingers(solver, 1), _fingers(solver, 2)
     for _ in range(FRAMES):
         solver.solve({**frame, **_hand_markers(solver, q, first)})
-    held = solver.fingers.copy()
     left = {name: xyz for name, xyz in _hand_markers(solver, q, then).items() if name[0] == "L"}
-    for _ in range(FRAMES):                    # the right hand gone, the left hand moved
+    for k in range(1, FRAMES + 1):             # the right hand gone, the left hand moved
         solver.solve({**frame, **left})
+        if k == solver.settings.N:
+            held = solver.fingers.copy()
     right = np.arange(len(HAND_JOINTS)) < len(HAND_JOINTS) // 2
-    assert np.degrees(np.abs(solver.fingers[right] - held[right])).max() < 0.5
-    assert np.degrees(np.abs(solver.fingers[~right] - then[~right])).max() < 1.0
+    assert np.array_equal(solver.fingers[right], held[right])
+    assert np.degrees(np.abs(solver.fingers[~right] - then[~right])).max() < request.node.tolerance

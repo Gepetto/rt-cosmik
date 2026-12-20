@@ -65,12 +65,11 @@ def test_every_preset_is_checked(monkeypatch):
 
 
 @pytest.mark.parametrize("estimator", [None, "fah"])
-def test_the_hands_solver_is_checked_when_the_settings_estimate_hands(monkeypatch, estimator):
-    # Its own artefact, beside the body's: acados only, every preset's horizon.
-    labels = checked(monkeypatch, labels=True, hand_estimator=estimator, mhe_backend="acados")
+@pytest.mark.parametrize("backend", ["acados", "fatrop", "both"])
+def test_the_hands_solver_is_checked_when_the_settings_estimate_hands(monkeypatch, estimator, backend):
+    # Its own artefact beside each of the body's, for every backend and preset.
+    labels = checked(monkeypatch, "--backend", backend, labels=True, hand_estimator=estimator)
     hands = {label for label in labels if label.startswith("hands/")}
-    expected = {f"hands/acados/{settings.mhe_profile}/N{load_settings(preset=preset).N}"
-                for preset in PRESETS}
-    assert hands == (expected if estimator else set())
-    assert labels - hands == {f"acados/{settings.mhe_profile}/N{load_settings(preset=preset).N}"
-                              for preset in PRESETS}
+    body = labels - hands
+    assert len(body) == len(PRESETS) * (2 if backend == "both" else 1)
+    assert hands == ({f"hands/{label}" for label in body} if estimator else set())
