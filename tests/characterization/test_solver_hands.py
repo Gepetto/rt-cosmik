@@ -123,3 +123,24 @@ def test_a_hand_no_frame_of_the_horizon_saw_keeps_its_fingers(subject_and_frame,
     right = np.arange(len(HAND_JOINTS)) < len(HAND_JOINTS) // 2
     assert np.array_equal(solver.fingers[right], held[right])
     assert np.degrees(np.abs(solver.fingers[~right] - then[~right])).max() < request.node.tolerance
+
+
+def test_a_hand_drawn_small_and_off_the_wrist_is_fitted_at_the_models_size(subject_and_frame, request):
+    # The hand estimator draws a hand about 0.7 of a real one's size, its wrist
+    # a few centimetres from the body's: the fingers still come back, and the
+    # body stays where its landmarks put it.
+    subject, frame = subject_and_frame
+    alone, solver = _solver(subject, hands=False), _solver(subject, hands=True)
+    q = solver.solve(frame)
+    alone.solve(frame)
+    fingers = _fingers(solver, 3)
+    placed = _hand_markers(solver, q, fingers)
+    drawn = {}
+    for side in "RL":
+        names = [name for name in HAND_MARKERS if name[0] == side]
+        hand = np.array([placed[name] for name in names])
+        drawn.update(zip(names, hand[0] + np.array([0.03, 0.0, 0.0]) + 0.7 * (hand - hand[0])))
+    for _ in range(FRAMES):
+        q, q_alone = solver.solve({**frame, **drawn}), alone.solve(frame)
+    assert np.degrees(np.abs(solver.fingers - fingers)).max() < request.node.tolerance
+    assert np.degrees(np.abs(q[7:] - q_alone[7:])).max() < 0.5

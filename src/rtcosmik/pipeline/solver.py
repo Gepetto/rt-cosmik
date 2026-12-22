@@ -17,7 +17,8 @@ import pinocchio as pin
 import example_robot_data as robex
 
 from rtcosmik.hands.stream import HAND_MARKERS
-from rtcosmik.human_model.hand_chain import HAND_JOINTS, joint_indices, with_hands
+from rtcosmik.human_model.hand_chain import (HAND_JOINTS, SIDES, chain_lengths, joint_indices, retarget,
+                                             with_hands)
 from rtcosmik.human_model.model_utils import (
     scale_human_model, mks_registration, recalibrate_marker_frames_in_joint_space,
     apply_joint_locks, unobserved_joints)
@@ -59,7 +60,10 @@ class HumanSolver:
             may then hold the hand markers
             (:data:`~rtcosmik.hands.stream.HAND_MARKERS`), NaN or absent for a
             hand not seen; a hand's markers count in the frames that had all 21
-            of its joints (the MHE: at those nodes of its horizon). The IK then
+            of its joints (the MHE: at those nodes of its horizon), each hand
+            rebuilt at the model's lengths, with its own palm and links'
+            directions, at the model's wrist where the body's wrist landmarks
+            put it (:meth:`_hand_frame`). The IK then
             runs on the body model with the hands' chains (:attr:`hand_model`);
             the configuration returned stays the body's (:attr:`model`), the
             fingers' angles go to :attr:`fingers`. The body is calibrated as
@@ -243,7 +247,7 @@ class HumanSolver:
             raise RuntimeError("HumanSolver.step called before calibrate")
         if self.settings.ik_type == "sbs":
             if self.hand_model is not None:       # a hand counts in the frames that saw it
-                mks_dict = self._with_hand_markers(mks_dict)
+                mks_dict = self._hand_frame(mks_dict, self._ik._q0)
                 self._ik._keys_to_track_list = list(self.settings.keys_to_track_list) + [
                     name for names, seen in zip(self._hand_sides, self._seen_hands(mks_dict))
                     if seen for name in names]
@@ -296,6 +300,8 @@ class HumanSolver:
         self._body_iq, self._body_iv = joint_indices(self.hand_model, list(self.model.names)[1:])
         self._finger_iq, self._finger_iv = joint_indices(self.hand_model, HAND_JOINTS)
         self._hand_sides = [[name for name in HAND_MARKERS if name[0] == side] for side in "RL"]
+        self._hand_lengths = [chain_lengths(self.hand_model, side) for side, _ in SIDES]
+        self._hand_data = self.hand_model.createData()
 
     def _seen_hands(self, frame):
         """Whether ``frame`` had all of each hand's joints, the right hand's then the left's."""
@@ -328,7 +334,7 @@ class HumanSolver:
         self._x[self._finger_iq] = np.asarray(fingers, dtype=float)[:, None]
         self._u = np.zeros((model.nv, nodes))
         self._u[self._body_iv] = body_u
-        self._window = deque([self._with_hand_markers(frame)] * nodes, maxlen=nodes)
+        self._window = deque([self._hand_frame(frame, self._x[:model.nq, -1])] * nodes, maxlen=nodes)
         self._node_weights = None
         self.fingers = np.array(fingers, dtype=float)
 
@@ -337,6 +343,26 @@ class HumanSolver:
         """``frame`` with every hand marker, NaN for those it lacks."""
         return {**frame, **{name: np.asarray(frame.get(name, np.full(3, np.nan)), dtype=float)
                             for name in HAND_MARKERS}}
+
+    def _hand_frame(self, frame, posture):
+        """``frame`` with every hand marker, NaN for those it lacks, and each hand
+        it saw rebuilt at the chain's lengths (:func:`retarget`), its wrist at the
+        model's: the frame's two wrist landmarks' midpoint plus the model's
+        offset from them to its hand's wrist marker in ``posture``, a
+        configuration of :attr:`hand_model` (the previous one)."""
+        frame = self._with_hand_markers(frame)
+        model, data = self.hand_model, self._hand_data
+        pin.framesForwardKinematics(model, data, np.asarray(posture, dtype=float).flatten())
+        at = lambda name: data.oMf[model.getFrameId(name)].translation
+        for (side, prefix), names, lengths in zip(SIDES, self._hand_sides, self._hand_lengths):
+            joints = np.array([frame[name] for name in names])
+            if not np.isfinite(joints).all():
+                continue
+            landmarks = (f"{prefix}WRI", f"{prefix}MWRI")
+            wrist = (np.mean([frame[name] for name in landmarks], axis=0)
+                     + at(names[0]) - np.mean([at(name) for name in landmarks], axis=0))
+            frame.update(zip(names, wrist + retarget(joints, lengths, side)))
+        return frame
 
     def _weigh_hands(self):
         """Weigh each hand's markers 1 at the nodes whose frame had all its joints,
@@ -367,7 +393,7 @@ class HumanSolver:
         keys = list(self.settings.keys_to_track_list)
         if self.hand_model is not None:
             q, keys = self._full(q), keys + list(HAND_MARKERS)
-            mks_dict = self._with_hand_markers(mks_dict)
+            mks_dict = self._hand_frame(mks_dict, q)
         omega = {key: 1 for key in keys}
         self._ik = RT_IK(self._state_model, mks_dict, q, keys, self.settings.dt, omega)
         self._ik._q0 = q
@@ -522,7 +548,8 @@ class HumanSolver:
         settings = self.settings
         hands = self.hand_model is not None
         if append:
-            self._window.append(self._with_hand_markers(mks_dict) if hands else mks_dict)
+            self._window.append(self._hand_frame(mks_dict, self._x[:self.hand_model.nq, -1])
+                                if hands else mks_dict)
         if hands:
             seen = self._weigh_hands()
         # The markers of the OCP in use: the tracked ones for the first-frame

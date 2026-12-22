@@ -9,9 +9,9 @@ import pinocchio as pin
 import pytest
 
 from rtcosmik.hands.stream import HAND_MARKERS
-from rtcosmik.human_model.hand_chain import (HAND_JOINTS, add_hand_chains, default_hand_lengths,
-                                             hand_lengths_from_markers, joint_indices,
-                                             scale_hand_chains)
+from rtcosmik.human_model.hand_chain import (HAND_JOINTS, add_hand_chains, chain_lengths,
+                                             default_hand_lengths, hand_lengths_from_markers,
+                                             joint_indices, retarget, scale_hand_chains, with_hands)
 
 HAND_LENGTH, HAND_BREADTH = 0.19, 0.086
 
@@ -278,3 +278,71 @@ def test_joints_are_found_by_name_in_any_order(model):
     assert len(iq) == len(iv) == len(HAND_JOINTS)
     with pytest.raises(ValueError, match="right_wrist_W"):
         joint_indices(model, ["right_wrist_W"])
+
+
+def test_a_chains_lengths_are_read_from_the_model_whatever_built_it(body):
+    # The model is the one source of the hand's lengths: built from the
+    # person's height, given others, or loaded with its joints in another order.
+    model = with_hands(body, 1.75, "m")
+    length = 0.1014 * 1.75
+    for side in ("right", "left"):
+        assert _same(chain_lengths(model, side), default_hand_lengths(length, 0.47 * length))
+    other = scale_hand_chains(pin.Model(model), OTHER)
+    reordered = _depth_first(other)
+    for name in HAND_MARKERS:
+        frame = other.frames[other.getFrameId(name)]
+        reordered.addFrame(pin.Frame(name, reordered.getJointId(other.names[frame.parentJoint]), 0,
+                                     frame.placement, pin.FrameType.OP_FRAME))
+    # OTHER is not in its own palm's frame, where the lengths come back: its
+    # links and the distances between its digits' first joints do.
+    distances = lambda lengths: [np.linalg.norm(np.subtract(lengths[a][0], lengths[b][0]))
+                                 for a in DIGITS for b in DIGITS] + [np.linalg.norm(lengths[d][0]) for d in DIGITS]
+    for side in ("right", "left"):
+        for read in (chain_lengths(other, side), chain_lengths(reordered, side)):
+            assert all(np.allclose(read[d][1], OTHER[d][1]) for d in DIGITS)
+            assert np.allclose(distances(read), distances(OTHER))
+        assert _same(chain_lengths(reordered, side), chain_lengths(other, side))
+
+
+def _bones(hand):
+    """Each digit's links, (5, 3, 3), wrist to tip."""
+    return np.array([np.diff(hand[[0] + [1 + 4 * k + j for j in range(4)]], axis=0)[1:] for k in range(5)])
+
+
+@pytest.mark.parametrize("side, prefix", [("right", "R"), ("left", "L")])
+def test_a_hand_already_the_chains_comes_back_as_it_is(body, side, prefix):
+    model = add_hand_chains(body, default_hand_lengths(0.17, 0.08))
+    for hand in _seen(model, side, prefix, postures=5):
+        assert np.allclose(retarget(hand, chain_lengths(model, side), side), hand - hand[0])
+
+
+@pytest.mark.parametrize("side, prefix", [("right", "R"), ("left", "L")])
+def test_a_hand_drawn_small_comes_back_at_the_chains_size(body, side, prefix):
+    # The estimator draws a hand about 0.7 of a real one's size.
+    model = add_hand_chains(body, default_hand_lengths(0.17, 0.08))
+    for hand in _seen(model, side, prefix, postures=5):
+        small = hand[0] + 0.7 * (hand - hand[0])
+        assert np.allclose(retarget(small, chain_lengths(model, side), side), hand - hand[0])
+
+
+@pytest.mark.parametrize("side, prefix", [("right", "R"), ("left", "L")])
+def test_another_hand_keeps_its_palm_and_its_links_directions_at_the_chains_lengths(body, side, prefix):
+    lengths = default_hand_lengths(0.17, 0.08)
+    for hand in _seen(add_hand_chains(body, OTHER), side, prefix, postures=5):
+        rebuilt = retarget(hand, lengths, side)
+        assert np.allclose(rebuilt[0], 0)
+        given, got = _bones(hand), _bones(rebuilt)
+        assert np.allclose(np.linalg.norm(got, axis=2), [lengths[d][1] for d in DIGITS])
+        cosine = np.sum(given * got, axis=2) / np.linalg.norm(given, axis=2) / np.linalg.norm(got, axis=2)
+        assert np.allclose(cosine, 1)
+        # The palm turned as the hand's: the same third metacarpal, and across
+        # it the same normal to the palm plane (the wrist, the index and little
+        # fingers' MCPs).
+        mcp = lambda joints, digit: joints[1 + 4 * DIGITS.index(digit)] - joints[0]
+        along = lambda j: mcp(j, "MIDDLE") / np.linalg.norm(mcp(j, "MIDDLE"))
+        across = lambda j: (lambda n: n - n @ along(j) * along(j))(np.cross(mcp(j, "INDEX"), mcp(j, "PINKY")))
+        for axis in (along, across):
+            assert _angle(axis(hand), axis(rebuilt)) < 1e-4
+        # Each digit's first joint where the chain puts it in the hand's palm
+        # frame, as the chain's own hand would be posed with that palm.
+        assert _same(hand_lengths_from_markers(rebuilt[None] + hand[0], side), lengths)

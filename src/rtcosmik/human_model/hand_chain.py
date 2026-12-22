@@ -13,7 +13,7 @@ A marker frame sits at each of the hand estimator's joints
 import numpy as np
 import pinocchio as pin
 
-from rtcosmik.hands.stream import FINGERS
+from rtcosmik.hands.stream import FINGERS, HAND_MARKERS
 
 SIDES = (("right", "R"), ("left", "L"))
 #: Each digit's joints, from the palm.
@@ -114,6 +114,40 @@ def hand_lengths_from_markers(hands, side):
              for digit in FINGERS}
     return {digit: (np.median(first[digit], axis=0), tuple(np.median(links[digit], axis=0)))
             for digit in FINGERS}
+
+
+def chain_lengths(model, side):
+    """The lengths (:func:`default_hand_lengths`) of ``model``'s ``side`` hand
+    chain, read from its marker frames by name, whatever built the model."""
+    prefix = "R" if side == "right" else "L"
+    data = model.createData()
+    pin.framesForwardKinematics(model, data, pin.neutral(model))
+    joints = [data.oMf[model.getFrameId(name)].translation for name in HAND_MARKERS if name[0] == prefix]
+    return hand_lengths_from_markers([joints], side)
+
+
+def retarget(joints, lengths, side):
+    """The estimator's ``side`` hand ``joints`` (21, 3) rebuilt with the chain's
+    ``lengths`` (:func:`chain_lengths`), from its wrist (row 0 at the origin).
+
+    The palm keeps the hand's orientation (:func:`_palm_frame`), each digit's
+    first joint where ``lengths`` puts it in that frame, each next joint along
+    the hand's own link at the chain's length: the estimator's directions, the
+    person's size.
+    """
+    mirror = _MIRROR if side == "left" else np.eye(3)
+    joints = np.asarray(joints, dtype=float)
+    hand = (joints - joints[0]) @ mirror  # a left hand's mirror image is a right hand
+    frame = _palm_frame(*(hand[_DIGIT_MARKERS[digit][0]] for digit in ("INDEX", "MIDDLE", "PINKY")))
+    rebuilt = np.zeros_like(hand)
+    for digit in FINGERS:
+        markers = _DIGIT_MARKERS[digit]
+        base, bones = lengths[digit]
+        rebuilt[markers[0]] = frame @ np.asarray(base, dtype=float)
+        for k, length in enumerate(bones):
+            link = hand[markers[k + 1]] - hand[markers[k]]
+            rebuilt[markers[k + 1]] = rebuilt[markers[k]] + length * link / np.linalg.norm(link)
+    return rebuilt @ mirror
 
 
 def _palm_frame(index, middle, pinky):
