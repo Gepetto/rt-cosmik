@@ -10,6 +10,7 @@ Z = X x Y (the person's right: radial on the right hand, ulnar on the left).
 A marker frame sits at each of the hand estimator's joints
 (:data:`~rtcosmik.hands.stream.HAND_MARKERS`).
 """
+import hppfcl
 import numpy as np
 import pinocchio as pin
 
@@ -257,6 +258,81 @@ def joint_indices(model, names):
     joints = [model.joints[model.getJointId(name)] for name in names]
     return (np.concatenate([np.arange(j.idx_q, j.idx_q + j.nq) for j in joints]),
             np.concatenate([np.arange(j.idx_v, j.idx_v + j.nv) for j in joints]))
+
+
+#: The capsules :func:`hand_visuals` draws: their radius, a fraction of the
+#: wrist's distance to the middle finger's base.
+CAPSULE_PER_PALM = 0.08
+
+
+def hand_visuals(model, visual_model):
+    """A copy of the body's ``visual_model`` for ``model``, the body with its
+    hands' chains (:func:`add_hand_chains`, which keeps the body's joints and
+    frames where they were), each hand's mesh, a hand whose fingers do not
+    bend, replaced by the chain's: a capsule a link between two of its markers,
+    in the mesh's colour. A phalanx moves with its joint; the palm, from the
+    wrist to each digit's base and across the knuckles, with the wrist. A model
+    that comes with hand meshes keeps its own.
+    """
+    data = model.createData()
+    pin.framesForwardKinematics(model, data, pin.neutral(model))
+    at = lambda name: data.oMf[model.getFrameId(name)].translation
+    wrists = {model.getJointId(f"{side}_wrist_X"): (side, prefix) for side, prefix in SIDES}
+    visuals, colours = pin.GeometryModel(), {}
+    for geometry in visual_model.geometryObjects:
+        if geometry.parentJoint in wrists:
+            colours[geometry.parentJoint] = geometry.meshColor
+        else:
+            visuals.addGeometryObject(geometry)
+    for wrist, (side, prefix) in wrists.items():
+        links = [("HAND_WRIST", f"{digit}1", wrist) for digit in FINGERS] + [("INDEX1", "PINKY1", wrist)]
+        for digit in FINGERS:
+            # Link k, from the digit's marker k to k + 1, moves with its joint k
+            # (:func:`add_hand_chains` puts a marker at its joint's centre).
+            joints = [model.getJointId(f"{side}_{digit.lower()}_{joint}") for joint in DIGIT_JOINTS[digit]]
+            links += [(f"{digit}{k}", f"{digit}{k + 1}", joints[k]) for k in (1, 2, 3)]
+        radius = CAPSULE_PER_PALM * np.linalg.norm(at(f"{prefix}MIDDLE1") - at(f"{prefix}HAND_WRIST"))
+        for start, end, joint in links:
+            start, end, inverse = prefix + start, prefix + end, data.oMi[joint].inverse()
+            visuals.addGeometryObject(pin.GeometryObject(
+                f"{start}_{end}", joint, model.getFrameId(model.names[joint]), pin.SE3.Identity(),
+                _capsule(inverse * at(start), inverse * at(end), radius), "", np.ones(3), False,
+                colours[wrist]))
+    return visuals
+
+
+def _capsule(start, end, radius, sides=12, rings=3):
+    """A mesh of the capsule of ``radius`` around the segment ``start``-``end``,
+    its triangles facing out."""
+    axis = end - start
+    z = axis / np.linalg.norm(axis)
+    x = np.cross(z, (1.0, 0.0, 0.0) if abs(z[0]) < 0.9 else (0.0, 1.0, 0.0))
+    x /= np.linalg.norm(x)
+    y = np.cross(z, x)
+    # Circles of latitude, from the pole at start to the pole at end: a
+    # hemisphere at each end, a cylinder between.
+    circles = [(start, t) for t in np.linspace(-np.pi / 2, 0, rings + 1)[1:]]
+    circles += [(end, t) for t in np.linspace(0, np.pi / 2, rings + 1)[:-1]]
+    around = np.linspace(0, 2 * np.pi, sides, endpoint=False)
+    vertices = [start - radius * z]
+    for centre, t in circles:
+        vertices += [centre + radius * (np.sin(t) * z + np.cos(t) * (np.cos(a) * x + np.sin(a) * y))
+                     for a in around]
+    vertices.append(end + radius * z)
+    at = lambda circle, k: 1 + circle * sides + k % sides
+    last = len(vertices) - 1
+    triangles = [(0, at(0, k + 1), at(0, k)) for k in range(sides)]
+    for circle in range(len(circles) - 1):
+        for k in range(sides):
+            a, b, c, d = at(circle, k), at(circle, k + 1), at(circle + 1, k), at(circle + 1, k + 1)
+            triangles += [(a, b, d), (a, d, c)]
+    triangles += [(last, at(len(circles) - 1, k), at(len(circles) - 1, k + 1)) for k in range(sides)]
+    mesh = hppfcl.BVHModelOBBRSS()
+    mesh.beginModel(len(triangles), len(vertices))
+    mesh.addVertices(np.array(vertices))
+    mesh.addTriangles(np.array(triangles))
+    mesh.endModel()
+    return mesh
 
 
 def _along(length):

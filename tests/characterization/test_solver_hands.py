@@ -98,6 +98,9 @@ def test_the_fingers_follow_the_hands_and_the_body_stays_the_bodys(subject_and_f
     q = solver.solve(frame)
     assert np.array_equal(q, alone.solve(frame))
     assert len(q) == solver.model.nq and np.array_equal(solver.fingers, np.zeros(len(HAND_JOINTS)))
+    # Drawn with its fingers: each hand's mesh made the chain's 21 capsules.
+    assert alone.hand_visual_model is None
+    assert solver.hand_visual_model.ngeoms == solver.visual_model.ngeoms - 2 + 42
     fingers = _fingers(solver, 0)
     seen = {**frame, **_hand_markers(solver, q, fingers)}
     for _ in range(FRAMES):

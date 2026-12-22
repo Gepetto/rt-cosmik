@@ -11,6 +11,7 @@ from rtcosmik.pipeline.frame_pipeline import CalibratedModel, FrameResult, Frame
 from rtcosmik.viewer.live_view import LiveView
 
 from .test_comfi_scene import SAMPLE_CAMERAS, human, needs_sample
+from .test_run_view import calibrated_with_hands, drawn_with
 
 pytestmark = needs_sample
 START = 1_765_650_000.0
@@ -100,6 +101,22 @@ def test_the_hands_seen_are_drawn_beside_the_landmarks(view):
 
     view.show(FrameResult(FrameStatus.LOST), [IMAGE, IMAGE], START + 0.05)
     assert len(view._points["hands"][0].points) == 0
+
+
+def test_a_person_with_hands_is_drawn_with_the_fingers_seen_last(view):
+    q, calibrated, (first, second) = calibrated_with_hands()
+    view.show(FrameResult(FrameStatus.CALIBRATING, markers=MARKERS, q=q, calibrated_model=calibrated,
+                          fingers=np.full(40, np.nan)), [IMAGE, IMAGE], START)
+    assert drawn_with(view.person, calibrated, q, np.zeros(40))       # not seen yet: straight
+    view.show(FrameResult(FrameStatus.TRACKING, markers=MARKERS, q=q, fingers=first),
+              [IMAGE, IMAGE], START + 0.025)
+    assert drawn_with(view.person, calibrated, q, first)
+    view.show(FrameResult(FrameStatus.LOST), [IMAGE, IMAGE], START + 0.05)
+    # The left hand not seen any more: it keeps its fingers.
+    view.show(FrameResult(FrameStatus.TRACKING, markers=MARKERS, q=q,
+                          fingers=np.concatenate([second[:20], np.full(20, np.nan)])),
+              [IMAGE, IMAGE], START + 0.075)
+    assert drawn_with(view.person, calibrated, q, np.concatenate([second[:20], first[20:]]))
 
 
 def test_a_new_person_replaces_the_last(view):

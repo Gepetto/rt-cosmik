@@ -11,7 +11,8 @@ import pytest
 from rtcosmik.hands.stream import HAND_MARKERS
 from rtcosmik.human_model.hand_chain import (HAND_JOINTS, add_hand_chains, chain_lengths,
                                              default_hand_lengths, hand_lengths_from_markers,
-                                             joint_indices, retarget, scale_hand_chains, with_hands)
+                                             hand_visuals, joint_indices, retarget, scale_hand_chains,
+                                             with_hands)
 
 HAND_LENGTH, HAND_BREADTH = 0.19, 0.086
 
@@ -346,3 +347,80 @@ def test_another_hand_keeps_its_palm_and_its_links_directions_at_the_chains_leng
         # Each digit's first joint where the chain puts it in the hand's palm
         # frame, as the chain's own hand would be posed with that palm.
         assert _same(hand_lengths_from_markers(rebuilt[None] + hand[0], side), lengths)
+
+
+@pytest.fixture(scope="module")
+def drawn(model):
+    """The body's visual model, and the one :func:`hand_visuals` makes of it."""
+    visual_model = robex.human.HumanLoader(height=1.75, weight=70, gender="m").robot.visual_model
+    return visual_model, hand_visuals(model, visual_model)
+
+
+def _on_hands(model, visual_model):
+    return [g for g in visual_model.geometryObjects if model.names[g.parentJoint].endswith("wrist_X")]
+
+
+def test_the_hands_drawn_are_the_chains_and_the_rest_of_the_body_as_it_was(model, drawn):
+    body, hands = drawn
+    hand_meshes = [g.name for g in _on_hands(model, body)]
+    kept = [g for g in body.geometryObjects if g.name not in hand_meshes]
+    assert len(kept) == len(body.geometryObjects) - 2         # each hand was one mesh
+    names = [g.name for g in hands.geometryObjects]
+    for geometry in kept:
+        same = hands.geometryObjects[names.index(geometry.name)]
+        assert (same.parentJoint, same.parentFrame) == (geometry.parentJoint, geometry.parentFrame)
+        assert same.placement.isApprox(geometry.placement)
+        assert np.array_equal(same.geometry.vertices(), geometry.geometry.vertices())
+    assert len(names) == len(set(names)) == len(kept) + 2 * 21  # a hand's 15 phalanges and its palm's 6 links
+    colours = {model.names[g.parentJoint]: g.meshColor for g in _on_hands(model, body)}
+    for geometry in hands.geometryObjects[len(kept):]:
+        side = "right" if geometry.name.startswith("R") else "left"
+        assert np.allclose(geometry.meshColor, colours[f"{side}_wrist_X"])
+
+
+def _links(prefix):
+    """A hand's links, the pairs of its markers each capsule spans."""
+    links = [("HAND_WRIST", f"{digit}1") for digit in DIGITS] + [("INDEX1", "PINKY1")]
+    links += [(f"{digit}{k}", f"{digit}{k + 1}") for digit in DIGITS for k in (1, 2, 3)]
+    return [(prefix + start, prefix + end) for start, end in links]
+
+
+def _from_segment(points, start, end):
+    """Each point's distance to the segment start-end, and the direction from its nearest point."""
+    axis = end - start
+    along = np.clip((points - start) @ axis / (axis @ axis), 0, 1)
+    away = points - (start + along[:, None] * axis)
+    return np.linalg.norm(away, axis=1), away
+
+
+@pytest.mark.parametrize("prefix", ["R", "L"])
+def test_a_capsule_spans_each_link_of_the_hand_in_any_posture(model, drawn, prefix):
+    _, hands = drawn
+    rng = np.random.default_rng(2)
+    for _ in range(5):
+        q = pin.neutral(model)
+        q[:3] = rng.uniform(-1, 1, 3)
+        q[3:7] = pin.Quaternion(*rng.normal(size=4)).normalized().coeffs()
+        q[7:] = rng.uniform(model.lowerPositionLimit[7:], model.upperPositionLimit[7:])
+        data, placements = _frames(model, q), pin.GeometryData(hands)
+        pin.updateGeometryPlacements(model, data, hands, placements)
+        at = lambda name: data.oMf[model.getFrameId(name)].translation
+        meshes = [((placements.oMg[i].rotation @ np.asarray(g.geometry.vertices()).T).T
+                   + placements.oMg[i].translation, g.geometry)
+                  for i, g in enumerate(hands.geometryObjects) if g.name.startswith(prefix)]
+        radii = []
+        for start, end in _links(prefix):
+            spanning = []
+            for vertices, shape in meshes:
+                distance, away = _from_segment(vertices, at(start), at(end))
+                if np.ptp(distance) < 1e-6:     # its every vertex as far from the link
+                    spanning.append((vertices, shape, distance[0], away))
+            assert len(spanning) == 1, (start, end)
+            vertices, shape, radius, away = spanning[0]
+            radii.append(radius)
+            # It is drawn from its outside: its triangles face away from the link.
+            triangles = np.array([[shape.tri_indices(i)[k] for k in range(3)] for i in range(shape.num_tris)])
+            corners = vertices[triangles]
+            normals = np.cross(corners[:, 1] - corners[:, 0], corners[:, 2] - corners[:, 0])
+            assert (np.sum(normals * away[triangles].mean(axis=1), axis=1) > 0).all()
+        assert 0.004 < min(radii) and np.allclose(radii, radii[0])

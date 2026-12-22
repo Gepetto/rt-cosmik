@@ -4,12 +4,14 @@ import time
 from types import SimpleNamespace
 
 import numpy as np
+import pinocchio as pin
 import pytest
 
 from rtcosmik.calibration import Calibration
 from rtcosmik.config_loader import settings
+from rtcosmik.human_model.hand_chain import HAND_JOINTS, hand_visuals, joint_indices, with_hands
 from rtcosmik.pipeline.frame_pipeline import CalibratedModel, FrameResult, FrameStatus
-from rtcosmik.viewer.page import Page
+from rtcosmik.viewer.page import Page, wxyz
 from rtcosmik.viewer.run_view import RunView
 from rtcosmik.viewer.timeline import Timeline
 
@@ -76,6 +78,55 @@ def test_the_hands_are_shown_with_their_frame():
 
         someone_moves(view.timeline, 0)
         np.testing.assert_allclose(view._points["hands"][0].points, hands[21:], atol=1e-6)
+    finally:
+        view.close()
+
+
+def calibrated_with_hands():
+    """A person at rest, calibrated with their hands, and finger angles: two
+    random postures within the chains' limits."""
+    person = human()
+    model = with_hands(person.model, 1.70, "f")
+    iq = joint_indices(model, HAND_JOINTS)[0]
+    rng = np.random.default_rng(0)
+    postures = rng.uniform(model.lowerPositionLimit[iq], model.upperPositionLimit[iq], (2, len(iq)))
+    return np.array(person.q0, dtype=float), CalibratedModel(
+        person.model, person.model.createData(), person.visual_model, person.collision_model,
+        model, hand_visuals(model, person.visual_model)), postures
+
+
+def drawn_with(person, calibrated, q, fingers):
+    """Whether every one of the person's meshes is where the model with hands
+    puts it, the body at ``q`` (the hands' joints come after its), the fingers
+    at ``fingers``."""
+    model, visual_model = calibrated.hand_model, calibrated.hand_visual_model
+    data, placements = model.createData(), pin.GeometryData(visual_model)
+    pin.forwardKinematics(model, data, np.concatenate([q, fingers]))
+    pin.updateGeometryPlacements(model, data, visual_model, placements)
+    assert len(person.meshes) == visual_model.ngeoms
+    return all(handle.visible and np.allclose(handle.position, placements.oMg[i].translation, atol=1e-6)
+               and np.allclose(handle.wxyz, wxyz(placements.oMg[i].rotation), atol=1e-6)
+               for i, handle in person.meshes)
+
+
+def test_a_person_with_hands_is_drawn_with_the_fingers_of_each_frame():
+    q, calibrated, (first, second) = calibrated_with_hands()
+    unseen = np.full(40, np.nan)
+    right_only = np.concatenate([second[:20], unseen[20:]])
+    view = RunView(settings.joint_angles_names, FS)
+    try:
+        view.show(0, FrameResult(FrameStatus.CALIBRATING, markers=MARKERS, q=q,
+                                 calibrated_model=calibrated, fingers=unseen))
+        view.show(1, FrameResult(FrameStatus.TRACKING, markers=MARKERS, q=q, fingers=first))
+        view.show(2, FrameResult(FrameStatus.TRACKING, markers=MARKERS, q=q, fingers=right_only))
+        view.show(3, FrameResult(FrameStatus.LOST))
+        assert not any(handle.visible for _, handle in view.person.meshes)
+
+        # A hand not seen yet is straight; one not seen any more keeps its last fingers.
+        for frame, fingers in ((2, np.concatenate([second[:20], first[20:]])), (0, np.zeros(40)),
+                               (1, first)):
+            someone_moves(view.timeline, frame)
+            assert drawn_with(view.person, calibrated, q, fingers), frame
     finally:
         view.close()
 

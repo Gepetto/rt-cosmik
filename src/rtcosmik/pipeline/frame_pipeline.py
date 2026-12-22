@@ -102,12 +102,15 @@ class FrameStatus(Enum):
 class CalibratedModel(NamedTuple):
     """The model a calibration scaled to the person: the IK's pinocchio
     ``model`` and its ``data``, and the ``visual_model`` and
-    ``collision_model`` for drawing it. The solver keeps using them: read,
-    do not change."""
+    ``collision_model`` for drawing it; with hands, the body's model with
+    their chains (the solver's ``hand_model``) and its ``hand_visual_model``,
+    None without. The solver keeps using them: read, do not change."""
     model: object
     data: object
     visual_model: object
     collision_model: object
+    hand_model: object = None
+    hand_visual_model: object = None
 
 
 @dataclass
@@ -429,7 +432,9 @@ class FramePipeline:
             status = FrameStatus.CALIBRATING
             calibrated_model = CalibratedModel(self.solver.model, self.solver.data,
                                                self.solver.visual_model,
-                                               self.solver.collision_model)
+                                               self.solver.collision_model,
+                                               self.solver.hand_model,
+                                               self.solver.hand_visual_model)
             self._person_changed = None   # the model is the person's now
         else:
             q = self.solver.step(mks_dict)

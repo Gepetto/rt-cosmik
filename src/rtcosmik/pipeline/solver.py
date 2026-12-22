@@ -17,8 +17,8 @@ import pinocchio as pin
 import example_robot_data as robex
 
 from rtcosmik.hands.stream import HAND_MARKERS
-from rtcosmik.human_model.hand_chain import (HAND_JOINTS, SIDES, chain_lengths, joint_indices, retarget,
-                                             with_hands)
+from rtcosmik.human_model.hand_chain import (HAND_JOINTS, SIDES, chain_lengths, hand_visuals,
+                                             joint_indices, retarget, with_hands)
 from rtcosmik.human_model.model_utils import (
     scale_human_model, mks_registration, recalibrate_marker_frames_in_joint_space,
     apply_joint_locks, unobserved_joints)
@@ -87,9 +87,11 @@ class HumanSolver:
         self.collision_model = None
         self.calibrated = False
         self.hands = hands
-        # With hands, once calibrated: the model the IK runs on, and the latest
-        # finger angles (HAND_JOINTS' order; a hand not seen keeps its last).
+        # With hands, once calibrated: the model the IK runs on, its meshes
+        # (hand_visuals), and the latest finger angles (HAND_JOINTS' order; a
+        # hand not seen keeps its last).
         self.hand_model = None
+        self.hand_visual_model = None
         self.fingers = None
 
         self._ik = None
@@ -137,7 +139,7 @@ class HumanSolver:
             raise ValueError(
                 "Invalid ik type, should be sbs (sample by sample) or mhe "
                 "(moving horizon estimation)")
-        self.hand_model = None                    # the body is calibrated without hands
+        self.hand_model = self.hand_visual_model = None     # the body is calibrated without hands
         human = robex.human.HumanLoader(
             height=self.height, weight=self.weight, gender=self.gender).robot
         self.model = human.model
@@ -294,9 +296,11 @@ class HumanSolver:
         return self.model if self.hand_model is None else self.hand_model
 
     def _add_hands(self):
-        """Give the calibrated body its hands (:attr:`hand_model`), and find both
-        models' joints and the hands' markers in it, by name."""
+        """Give the calibrated body its hands (:attr:`hand_model`, drawn by
+        :attr:`hand_visual_model`), and find both models' joints and the hands'
+        markers in it, by name."""
         self.hand_model = with_hands(self.model, self.height, self.gender)
+        self.hand_visual_model = hand_visuals(self.hand_model, self.visual_model)
         self._body_iq, self._body_iv = joint_indices(self.hand_model, list(self.model.names)[1:])
         self._finger_iq, self._finger_iv = joint_indices(self.hand_model, HAND_JOINTS)
         self._hand_sides = [[name for name in HAND_MARKERS if name[0] == side] for side in "RL"]

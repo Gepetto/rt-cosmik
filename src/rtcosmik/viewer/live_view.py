@@ -3,7 +3,7 @@ import time as clock
 
 import numpy as np
 
-from rtcosmik.viewer.page import Body, Page
+from rtcosmik.viewer.page import Page, calibrated_body, held_fingers
 
 LANDMARKS_RGB = (230, 38, 38)
 #: The hands' joints (FrameResult.hands): smaller than the landmarks, being a
@@ -58,6 +58,7 @@ class LiveView(LivePage):
         super().__init__(range(calibration.num_cameras) if cameras is None else cameras,
                          calibration, images_per_s)
         self.person = None      # the calibrated model's Body
+        self._fingers = None    # its finger angles drawn, with hands (held_fingers)
         self._status = self.server.gui.add_text("status", "waiting for a person", disabled=True)
         self._reba = self.server.gui.add_text("REBA", "", disabled=True)
 
@@ -72,11 +73,14 @@ class LiveView(LivePage):
             if result.calibrated_model is not None:
                 if self.person is not None:
                     self.person.remove()
-                self.person = Body(self.server.scene, "/person", result.calibrated_model.model,
-                                   result.calibrated_model.visual_model)
+                self.person = calibrated_body(self.server.scene, result.calibrated_model)
+                self._fingers = (None if result.calibrated_model.hand_model is None
+                                 else held_fingers(None, None))
+            if self._fingers is not None:
+                self._fingers = held_fingers(result.fingers, self._fingers)
             # A lost frame: the last person is not left on the page as if measured.
             if self.person is not None:
-                self.person.pose(result.q)
+                self.person.pose(result.q, self._fingers)
             self.set_points("landmarks", result.markers, LANDMARKS_RGB)
             # Once a frame had hands; a run without them shows what it did before.
             if result.hands is not None or "hands" in self._points:

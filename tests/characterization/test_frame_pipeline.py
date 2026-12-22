@@ -129,7 +129,7 @@ class StubSolver:
     instances = []
     residual = 0.0
     # A calibration scales these (HumanSolver's); FrameResult.calibrated_model holds them.
-    model = data = visual_model = collision_model = None
+    model = data = visual_model = collision_model = hand_model = hand_visual_model = None
 
     def __init__(self, *args, hands=False, **kwargs):
         self.calls = []
@@ -798,6 +798,7 @@ def test_a_calibration_frame_carries_the_calibrated_model(stub_solver):
     solver = StubSolver.instances[-1]
     solver.model, solver.data, solver.visual_model, solver.collision_model = (
         object(), object(), object(), object())
+    solver.hand_model, solver.hand_visual_model = object(), object()     # with hands
     results = [pipeline.process(None) for _ in range(2)]
     pipeline.recalibrate()
     again = pipeline.process(None)
@@ -805,7 +806,8 @@ def test_a_calibration_frame_carries_the_calibrated_model(stub_solver):
     for calibrated in (results[0], again):
         assert calibrated.status is FrameStatus.CALIBRATING
         assert calibrated.calibrated_model == CalibratedModel(
-            solver.model, solver.data, solver.visual_model, solver.collision_model)
+            solver.model, solver.data, solver.visual_model, solver.collision_model,
+            solver.hand_model, solver.hand_visual_model)
     assert results[1].calibrated_model is None
 
 
