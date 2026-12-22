@@ -32,6 +32,12 @@ LOGGER = logging.getLogger(__name__)
 #: on the weakly observed DoF halves at each.
 START_PASSES = 5
 
+#: How long a hand seen again takes to weigh fully in the IK (s): its markers
+#: weigh k / round(HAND_RAMP_SECONDS * fs) in the k-th frame seen since a frame
+#: that did not see it, so a hand back from a dropout eases the fingers to where
+#: the hand estimator now puts them. A hand seen at calibration weighs 1.
+HAND_RAMP_SECONDS = 0.4
+
 
 class HumanSolver:
     """Calibrate a human model to a subject, then solve its pose each frame.
@@ -60,7 +66,8 @@ class HumanSolver:
             may then hold the hand markers
             (:data:`~rtcosmik.hands.stream.HAND_MARKERS`), NaN or absent for a
             hand not seen; a hand's markers count in the frames that had all 21
-            of its joints (the MHE: at those nodes of its horizon), each hand
+            of its joints (the MHE: at those nodes of its horizon), weighed in
+            over :data:`HAND_RAMP_SECONDS` once seen again, each hand
             rebuilt at the model's lengths, with its own palm and links'
             directions, at the model's wrist where the body's wrist landmarks
             put it (:meth:`_hand_frame`). The IK then
@@ -250,6 +257,7 @@ class HumanSolver:
         if self.settings.ik_type == "sbs":
             if self.hand_model is not None:       # a hand counts in the frames that saw it
                 mks_dict = self._hand_frame(mks_dict, self._ik._q0)
+                mks_dict = self._eased(mks_dict, self._ik._q0, self._ramp_hands(mks_dict))
                 self._ik._keys_to_track_list = list(self.settings.keys_to_track_list) + [
                     name for names, seen in zip(self._hand_sides, self._seen_hands(mks_dict))
                     if seen for name in names]
@@ -306,6 +314,21 @@ class HumanSolver:
         self._hand_sides = [[name for name in HAND_MARKERS if name[0] == side] for side in "RL"]
         self._hand_lengths = [chain_lengths(self.hand_model, side) for side, _ in SIDES]
         self._hand_data = self.hand_model.createData()
+        self._ramp_frames = max(1, round(HAND_RAMP_SECONDS * self.settings.fs))
+        self._hand_since = np.full(2, np.inf)     # frames each hand was seen in a row
+
+    def _ramp_hands(self, frame):
+        """Count ``frame`` in each hand's run of frames that saw it; returns the
+        hands' weights then (:meth:`_hand_weights`)."""
+        seen = np.array(self._seen_hands(frame))
+        self._hand_since = np.where(seen, self._hand_since + 1, 0)
+        return self._hand_weights()
+
+    def _hand_weights(self):
+        """Each hand's weight, the right hand's then the left's: 0 when the last
+        frame counted did not see it, k / round(:data:`HAND_RAMP_SECONDS` x fs)
+        when it was the k-th in a row that did, up to 1."""
+        return np.minimum(1.0, self._hand_since / self._ramp_frames)
 
     def _seen_hands(self, frame):
         """Whether ``frame`` had all of each hand's joints, the right hand's then the left's."""
@@ -339,6 +362,8 @@ class HumanSolver:
         self._u = np.zeros((model.nv, nodes))
         self._u[self._body_iv] = body_u
         self._window = deque([self._hand_frame(frame, self._x[:model.nq, -1])] * nodes, maxlen=nodes)
+        self._hand_since[~np.array(self._seen_hands(self._window[-1]))] = 0
+        self._ramps = deque([self._hand_weights()] * nodes, maxlen=nodes)
         self._node_weights = None
         self.fingers = np.array(fingers, dtype=float)
 
@@ -368,13 +393,31 @@ class HumanSolver:
             frame.update(zip(names, wrist + retarget(joints, lengths, side)))
         return frame
 
+    def _eased(self, frame, posture, weights):
+        """``frame`` with each hand's markers its weight (``weights``) of the way
+        from where :attr:`hand_model` in ``posture`` has them to where ``frame``
+        has them: the sample-by-sample IK fits a frame all the way, and only a
+        hand's markers move its fingers, so a weight in its cost would not slow
+        them."""
+        model, data = self.hand_model, self._hand_data
+        pin.framesForwardKinematics(model, data, np.asarray(posture, dtype=float).flatten())
+        frame = dict(frame)
+        for names, weight in zip(self._hand_sides, weights):
+            if 0 < weight < 1:
+                for name in names:
+                    at = data.oMf[model.getFrameId(name)].translation
+                    frame[name] = at + weight * (frame[name] - at)
+        return frame
+
     def _weigh_hands(self):
-        """Weigh each hand's markers 1 at the nodes whose frame had all its joints,
-        0 at the others; returns which hands each node saw, (N, 2)."""
+        """Weigh each hand's markers at each node as its frame did
+        (:meth:`_ramp_hands`): 0 where the frame lacked some of its joints;
+        returns which hands each node saw, (N, 2)."""
         seen = np.array([self._seen_hands(frame) for frame in self._window])
+        ramps = np.array(self._ramps)
         weights = np.ones((len(self._window), len(self._ik.markers)))
         for side, columns in enumerate(self._hand_columns):
-            weights[:, columns] = seen[:, side:side + 1]
+            weights[:, columns] = ramps[:, side:side + 1]
         if self._node_weights is None or not np.array_equal(weights, self._node_weights):
             self._ik.set_node_marker_weights(weights)
             self._node_weights = weights
@@ -554,6 +597,8 @@ class HumanSolver:
         if append:
             self._window.append(self._hand_frame(mks_dict, self._x[:self.hand_model.nq, -1])
                                 if hands else mks_dict)
+            if hands:
+                self._ramps.append(self._ramp_hands(self._window[-1]))
         if hands:
             seen = self._weigh_hands()
         # The markers of the OCP in use: the tracked ones for the first-frame

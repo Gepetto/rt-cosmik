@@ -147,3 +147,33 @@ def test_a_hand_drawn_small_and_off_the_wrist_is_fitted_at_the_models_size(subje
         q, q_alone = solver.solve({**frame, **drawn}), alone.solve(frame)
     assert np.degrees(np.abs(solver.fingers - fingers)).max() < request.node.tolerance
     assert np.degrees(np.abs(q[7:] - q_alone[7:])).max() < 0.5
+
+
+def test_a_hand_seen_again_is_weighed_in_and_one_seen_throughout_is_not(subject_and_frame, request, monkeypatch):
+    # Against the same solver weighing a hand fully as soon as it is seen
+    # (HAND_RAMP_SECONDS 0): a hand seen from the calibration on is fitted alike;
+    # once gone for a frame, it moves less towards its new fingers in the first
+    # frame back, and gets there all the same. Every IK moves the fingers some
+    # way only in a frame (the sample-by-sample one at most about 0.1 rad), so
+    # the first frame back moves less, not 1/16 as much.
+    subject, frame = subject_and_frame
+    placed = _solver(subject, hands=True)
+    q = placed.solve(frame)
+    first, then = _fingers(placed, 1), _fingers(placed, 2)
+    before, after = {**frame, **_hand_markers(placed, q, first)}, {**frame, **_hand_markers(placed, q, then)}
+    eased, at_once = _solver(subject, hands=True), _solver(subject, hands=True)
+    eased.solve(before)
+    with monkeypatch.context() as patched:
+        patched.setattr(solver_module, "HAND_RAMP_SECONDS", 0.0)
+        at_once.solve(before)
+    for _ in range(FRAMES):
+        eased.solve(before), at_once.solve(before)
+    assert np.array_equal(eased.fingers, at_once.fingers)
+    eased.solve(frame), at_once.solve(frame)
+    start = eased.fingers.copy()
+    eased.solve(after), at_once.solve(after)
+    moved = lambda solver: np.abs(solver.fingers - start).max()
+    assert moved(eased) < 0.8 * moved(at_once)
+    for _ in range(FRAMES):
+        eased.solve(after)
+    assert np.degrees(np.abs(eased.fingers - then)).max() < request.node.tolerance
