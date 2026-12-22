@@ -98,7 +98,9 @@ def _read_table(path):
 
 
 def load_run(path, joints=None):
-    """Load one run or reference: joint angles, markers and any provenance.
+    """Load one run or reference: joint angles, markers and any provenance;
+    a run with hands, its fingers' angles too (``fingers``, (n, 40), NaN where
+    the IK did not fit them; None without).
 
     Args:
         joints: the joint angle columns to keep, in this order, such as the
@@ -108,8 +110,12 @@ def load_run(path, joints=None):
     Raises:
         ValueError: a column of ``joints`` is not in the run.
     """
+    from rtcosmik.human_model.hand_chain import FINGER_ANGLES
+
     run = {"path": Path(path)}
     header, values = _read_table(_resolve(path, "joint_angles.csv"))
+    run["fingers"] = (values[:, [header.index(name) for name in FINGER_ANGLES]]
+                      if set(FINGER_ANGLES) <= set(header) else None)
     if joints is not None:
         absent = [name for name in joints if name not in header]
         if absent:
@@ -192,8 +198,9 @@ def apply_lag(run, reference, lag):
         out = dict(entry)
         out["joint_values"] = entry["joint_values"][start:start + length]
         out["markers"] = {n: v[start:start + length] for n, v in entry["markers"].items()}
-        if entry.get("reba") is not None:
-            out["reba"] = entry["reba"][start:start + length]
+        for name in ("reba", "fingers"):
+            if entry.get(name) is not None:
+                out[name] = entry[name][start:start + length]
         return out
 
     return cut(run, run_start), cut(reference, ref_start)
@@ -203,12 +210,14 @@ def apply_lag(run, reference, lag):
 # Human model
 # ---------------------------------------------------------------------------
 
-def build_human_model(info):
+def build_human_model(info, hands=False):
     """Rebuild the model a run solved on: RT-COSMIK's human, as calibrated.
 
     The subject comes from the run, and the calibrated joint placements it
     recorded are applied on top, so the body shown is the one the IK used rather
-    than a nominal one built from height and weight alone.
+    than a nominal one built from height and weight alone. With ``hands``, the
+    body with its hands' chains, sized as the IK sizes them, and drawn with
+    them (:func:`~rtcosmik.human_model.hand_chain.hand_visuals`).
     """
     import example_robot_data as robex
 
@@ -228,6 +237,10 @@ def build_human_model(info):
                 model.jointPlacements[index].translation = np.asarray(
                     translation, dtype=float)
 
+    if hands:
+        from rtcosmik.human_model.hand_chain import hand_visuals, with_hands
+        model = with_hands(model, subject.get("height", 1.80), subject.get("gender", "m"))
+        return model, robot.collision_model, hand_visuals(model, robot.visual_model)
     return model, robot.collision_model, robot.visual_model
 
 
@@ -691,10 +704,14 @@ def replay(page, results, reference, colours):
     everywhere else, the reference in near-black; its markers in the same
     colour; and its posture REBA score plotted. Each run is drawn on the body
     it solved on (``run_info.json``); the reference on the first run's, since
-    its joint angles are the same degrees of freedom in the same order. Returns
-    the timeline, or None when there is nothing to show.
+    its joint angles are the same degrees of freedom in the same order. A run
+    with hands is drawn with its fingers, a hand not seen keeping its last,
+    and FAH's joints smaller than the landmarks, as the run's viewer draws
+    them. Returns the timeline, or None when there is nothing to show.
     """
-    from rtcosmik.viewer.page import Body
+    from rtcosmik.hands.stream import HAND_MARKERS
+    from rtcosmik.viewer.live_view import HANDS_SIZE
+    from rtcosmik.viewer.page import Body, held_fingers
     from rtcosmik.viewer.run_view import add_plot, plot
     from rtcosmik.viewer.timeline import Timeline
 
@@ -713,14 +730,21 @@ def replay(page, results, reference, colours):
     bodies = {}
     for label, data, colour in sources:
         info = reference_info if label == "mocap" else (data.get("info") or {})
+        fingers = None if label == "mocap" else data.get("fingers")
         try:
-            model, _, visual_model = build_human_model(info)
+            model, _, visual_model = build_human_model(info, hands=fingers is not None)
             body = Body(page.server.scene, f"/bodies/{label}", model, visual_model,
                         rgba=(*colour, MODEL_OPACITY))
             # Only the reference's free flyer needs rotating into the model's root frame.
             root = (np.asarray(model.jointPlacements[1].rotation, dtype=float)
                     if label == "mocap" else None)
-            bodies[label] = (body, root)
+            # Each frame's fingers, held in frame order: a jump shows what playing does.
+            held = None
+            if fingers is not None:
+                held = []
+                for row in fingers:
+                    held.append(held_fingers(row, held[-1] if held else None))
+            bodies[label] = (body, root, held)
         except Exception as exc:
             print(f"  Could not build the model for {label}: {exc}")
 
@@ -737,17 +761,23 @@ def replay(page, results, reference, colours):
             for label, data, colour in sources:
                 markers = data.get("markers") or {}
                 if markers:
-                    page.set_points(label, [markers[name][frame] for name in sorted(markers)],
-                                    [round(255 * c) for c in colour], size=0.022)
+                    rgb = [round(255 * c) for c in colour]
+                    names = sorted(name for name in markers if name not in HAND_MARKERS)
+                    page.set_points(label, [markers[name][frame] for name in names], rgb, size=0.022)
+                    if HAND_MARKERS[0] in markers:
+                        page.set_points(f"{label}_hands", [markers[name][frame] for name in HAND_MARKERS],
+                                        rgb, size=HANDS_SIZE)
                 values = data.get("joint_values")
                 if label not in bodies or values is None or frame >= len(values):
                     continue
-                body, to_root_frame = bodies[label]
+                body, to_root_frame, held = bodies[label]
                 q = np.asarray(values[frame], dtype=float)
                 if to_root_frame is not None:
                     q = freeflyer_to_model_frame(q, to_root_frame)
-                if len(q) == body.model.nq and np.isfinite(q).all():
-                    body.pose(q)
+                fingers = None if held is None else held[frame]
+                if len(q) + (0 if fingers is None else len(fingers)) == body.model.nq \
+                        and np.isfinite(q).all():
+                    body.pose(q, fingers)
 
     # The page opens 3 m from the person.
     markers = next(data["markers"] for _, data, _ in sources if data.get("markers"))
@@ -832,7 +862,7 @@ def main():
             "info": run["info"], "joint_header": aligned_run["joint_header"],
             "joint_values": aligned_run["joint_values"],
             "markers_raw": aligned_run["markers"], "reba_frames": aligned_run.get("reba"),
-            "lag": lag}))
+            "fingers": aligned_run["fingers"], "lag": lag}))
     _, reference = apply_lag(loaded[0][1], reference, lag)
 
     colours = [modality_colour(i) for i in range(len(results))]
