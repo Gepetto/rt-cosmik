@@ -151,8 +151,8 @@ who walked for a tenth of a second may. On 431 simulated gaps in COMFI walking
 and welding trials of three subjects, the rule restarted after 1 of the 117
 gaps of one or two frames, and after most gaps during which the person walked.
 Over the 40 frames after each gap, the frames more than 5° off fell from 1370
-to 198. The threshold was set with the default moving-horizon solver and
-low-pass filter.
+to 198. The threshold was set with the default moving-horizon solver and the
+Butterworth filter, the default then.
 
 A restart costs about 180 ms on its frame. Live, the camera frames that arrive
 meanwhile are skipped, not queued. Two restarts are at least `restart_interval`

@@ -7,17 +7,20 @@ capture at once.
 ## This release
 
 The release's defaults (the full model: 36 joints and the floating pelvis; the
-`"standard"` preset; four cameras) were run offline on 36 COMFI trials:
+`"standard"` preset; the One-Euro filter; four cameras) were run offline on 36 COMFI trials:
 participants 1118, 1602, 2198, 3361, 4509 and 4827, each in six tasks (circular
 walking, lifting, overhead work at the side, squatting, hammering, and welding
 with the robot). Against COMFI's motion capture, means over the trials:
 
 | Joint angles (RMSE) | Pelvis position (RMSE) | Markers (mean error) | Posture REBA (mean abs. error) | Same REBA risk level |
 |---|---|---|---|---|
-| **10.7°** | **26 mm** | **56 mm** | **0.71** | 71 % of frames (weighted κ 0.63) |
+| **10.7°** | **26 mm** | **56 mm** | **0.72** | 71 % of frames (weighted κ 0.63) |
 
 The pelvis error is the RMSE of each axis, averaged over the three. The hardest
 trials were participant 2198's overhead work (15.4°) and hammering (14.9°).
+With the former default filter, the Butterworth at 10 Hz, the same runs scored
+the same but for the REBA error (0.71), with 1.7 times the jitter from frame to
+frame.
 [Recorded data and evaluation](offline.md) shows how to score runs the same way.
 
 ## Published evaluation (paper, 29-DoF model)
@@ -28,7 +31,7 @@ polishing and welding with a collaborative robot), against marker-based motion
 capture processed through the same model and the same inverse kinematics. Its
 model had the thoracic and wrist joints frozen (29 degrees of freedom), with a
 7-frame horizon and a 5 Hz filter; the defaults are the full model, 10 frames
-and 10 Hz. Its figures compare camera layouts and methods; they do not validate
+and the One-Euro filter. Its figures compare camera layouts and methods; they do not validate
 this release's defaults, which are measured above.
 
 ![The six tasks of the evaluation. Top: RT-COSMIK's estimate drawn over a camera image. Bottom: the same instant in 3D, with the motion capture reference in black, RT-COSMIK in green, and a 2D-keypoint baseline in yellow.](assets/tasks.jpg)

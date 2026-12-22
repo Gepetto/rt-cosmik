@@ -238,7 +238,7 @@ to process. The settings you are most likely to change:
 | `human_height`, `human_weight`, `human_gender` | `1.80`, `70.0`, `'m'` | The person, for live runs. Offline runs read it from the dataset. |
 | `no_trial` | `"test"` | Name of the live recording: `output/<no_trial>/`. |
 | `SAVE_VID`, `SAVE_CSV`, `record_on_start` | `True`, `True`, `True` | What a live run records, and whether it starts at once. |
-| `cutoff_freq` | `10` | Low-pass filter on the landmarks (Hz): lower is smoother, higher reacts faster. |
+| `filter_type` | `"one_euro"` | The landmarks' filter: One-Euro, 1 Hz at rest and faster with speed; or `"lowpass"`, a 10 Hz Butterworth (`cutoff_freq`). |
 | `ik_type` | `"mhe"` | Moving-horizon inverse kinematics, or `"sbs"` to solve each frame on its own. |
 | `mhe_backend`, `mhe_profile` | `"acados"`, `"realtime"` | Solver, and its speed/accuracy trade-off. Regenerate the solver after changing them. |
 | `yolo_model` | `"yolov10n"` | Person detector. Run `fetch_models.sh` again after changing it. |
@@ -254,7 +254,7 @@ dataset of industrial tasks recorded with cameras and marker-based motion
 capture at once. This release's defaults (the full model, four cameras), run on
 36 COMFI trials of 6 participants, are off motion capture by 10.7° over the
 joint angles, 26 mm at the pelvis and 56 mm over the markers, on average; their
-posture REBA is within 0.71 points of motion capture's, at the same risk level
+posture REBA is within 0.72 points of motion capture's, at the same risk level
 on 71 % of frames. Details in [docs/accuracy.md](docs/accuracy.md).
 
 ### Published evaluation (paper, 29-DoF model)
@@ -287,7 +287,7 @@ trunk and legs (3 to 4° for lumbar and knee flexion) and highest on elbow
 pronation–supination and ankle inversion–eversion. The evaluation's model had
 the thoracic and wrist joints frozen (29 degrees of freedom), with a 7-frame
 horizon and a 5 Hz filter (the defaults are the full model, 10 frames and
-10 Hz); details are in the paper.
+the One-Euro filter); details are in the paper.
 
 ## Related repositories
 

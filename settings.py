@@ -144,11 +144,11 @@ class Settings(DefaultSettings):
     ### FILTER #################################################################
     # "lowpass": a Butterworth filter of order and cutoff_freq; "one_euro": the
     # One-Euro filter, which ignores them (docs/configuration.md, "Filtering").
-    # filter_type = "lowpass"           # "lowpass" or "one_euro"
+    # filter_type = "one_euro"          # "lowpass" or "one_euro"
     # order = 4
     # cutoff_freq = 10                  # Hz: lower is smoother, higher reacts faster
     # one_euro_min_cutoff = 1.0         # Hz, the cutoff at rest
-    # one_euro_beta = 0.0               # Hz per m/s, how fast the cutoff rises with speed
+    # one_euro_beta = 5.0               # Hz per m/s, how fast the cutoff rises with speed
 
     ### INVERSE KINEMATICS #####################################################
     # "mhe": moving horizon estimation; "sbs": a QP frame by frame.

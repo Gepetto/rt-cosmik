@@ -7,7 +7,7 @@ status: accepted
 The settings file of the release states what runs. There is no `paper_evaluation` switch, no paper or OpenCap dictionaries, and no step that rewrites settings after they are loaded. Mechanisms developed for the paper come in as plain, explicit options, each defaulting to today's behaviour: marker subsets, joint locks, the One-Euro filter and alternative fusion rules.
 
 The defaults stay at the values `main` has today:
-- Butterworth low-pass filter of order 4 at 10 Hz
+- Butterworth low-pass filter of order 4 at 10 Hz. Changed on 2026-12-22, by a change that validated it on the full model: the One-Euro filter at 1 Hz, beta 5 Hz per m/s ([Configuration](../configuration.md#filtering), [Accuracy](../accuracy.md)). The Butterworth stays an option (`filter_type = "lowpass"`).
 - MHE horizon of 10
 - inverse-variance fusion
 - the full biomechanical model: 43 markers, 36 articulated DoF, floating pelvis, nothing locked

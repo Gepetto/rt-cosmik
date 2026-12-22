@@ -904,8 +904,9 @@ def test_the_hands_move_in_step_with_the_body(stub_solver):
         else:
             np.testing.assert_allclose(right, result.markers[wrist].mean(axis=0) + HandsOnTheWrist.SHAPE,
                                        rtol=0, atol=1e-9, err_msg=f"frame {frame}")
-    # The body's filter lags the moving person: on it is not on the fused wrist.
-    assert np.abs(results[-1].markers - results[-1].fused).max() > 0.1
+    # The body's filter lags the moving person: on it is not on the fused wrist
+    # (5 cm here with the default One-Euro filter, 10 cm and more with the Butterworth).
+    assert np.abs(results[-1].markers - results[-1].fused).max() > 0.02
 
 
 def test_a_loop_that_processes_one_camera_frame_in_three_lags_no_more(stub_solver):

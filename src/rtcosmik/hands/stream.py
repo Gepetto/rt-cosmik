@@ -248,9 +248,10 @@ class HandFilter:
     hands that did not would lead the body. Each hand is placed at its side's
     filtered wrist (the midpoint of the two filtered wrist landmarks), plus its
     own offset from the fused wrist through a filter of the same settings,
-    started on the frame the hand is seen again. The low-pass filter being
-    linear, that is the hand filtered as the body is, and a hand seen again is
-    in step with the body from its first frame back.
+    started on the frame the hand is seen again. With the Butterworth filter,
+    linear, that is the hand filtered as the body is; the One-Euro filter (the
+    default) smooths the offset, slower than the body, harder. Either way a
+    hand seen again is in step with the body from its first frame back.
 
     Args:
         marker_names: the body landmarks, in order, the wrists among them.

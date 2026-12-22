@@ -131,11 +131,11 @@ save per frame: [Throughput](throughput.md).
 
 | Setting | Default | Meaning |
 |---|---|---|
-| `order` | `4` | Order of the Butterworth filter applied to the fused landmarks. |
-| `cutoff_freq` | `10` | Cutoff frequency (Hz): lower is smoother, higher reacts faster. |
-| `filter_type` | `"lowpass"` | `"lowpass"`: the Butterworth filter of `order` and `cutoff_freq`; `"one_euro"`: the One-Euro filter, which ignores them. |
+| `order` | `4` | Order of the Butterworth filter (`filter_type = "lowpass"`). |
+| `cutoff_freq` | `10` | Cutoff frequency (Hz) of the Butterworth filter: lower is smoother, higher reacts faster. |
+| `filter_type` | `"one_euro"` | `"one_euro"`: the One-Euro filter; `"lowpass"`: the Butterworth filter of `order` and `cutoff_freq`, which the One-Euro filter ignores. |
 | `one_euro_min_cutoff` | `1.0` | One-Euro cutoff (Hz) at rest; must be positive. |
-| `one_euro_beta` | `0.0` | How fast the One-Euro cutoff rises with speed (Hz per m/s); zero or positive. |
+| `one_euro_beta` | `5.0` | How fast the One-Euro cutoff rises with speed (Hz per m/s); zero or positive. |
 
 The One-Euro filter (Casiez et al., CHI 2012) low-passes each coordinate at a
 cutoff that rises with its speed, `one_euro_min_cutoff + one_euro_beta × |speed|`:
@@ -144,6 +144,14 @@ a still body is smoothed hard, a fast one followed with little lag. With
 tune it, start with `one_euro_beta = 0` and lower `one_euro_min_cutoff` until a
 still person stops jittering, then raise `one_euro_beta` until fast movements
 stop lagging.
+
+The default, 1 Hz and beta 5, replaced the Butterworth at 10 Hz. On the 36
+COMFI trials of [Accuracy](accuracy.md) it gave the same joint angles against
+motion capture (10.7° RMSE either way), 42 % less jitter from frame to frame,
+and the same alignment in time to the motion capture. Behind the fused
+landmarks it lags about 15 ms, the Butterworth about 35 ms. With
+`one_euro_beta = 0` instead, the person lagged three frames more. The hands
+(`hand_estimator`) take the same filter as the body.
 
 Both filters step once per camera frame, at `fs`. When a live run falls behind
 the cameras and processes only one frame in two or three, they still step

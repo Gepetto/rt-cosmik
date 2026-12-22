@@ -214,9 +214,9 @@ class DefaultSettings:
     ### FILTER ###
     order: int = 4
     cutoff_freq: float = 10  # Hz
-    filter_type: str = "lowpass"
+    filter_type: str = "one_euro"
     one_euro_min_cutoff: float = 1.0  # Hz
-    one_euro_beta: float = 0.0  # Hz per (m/s)
+    one_euro_beta: float = 5.0  # Hz per (m/s)
 
     ### POSE ESTIMATION ###
     cano_path: str = field(init=False, default=None)  # computed: weights/canonical_verts/smplx.npy
