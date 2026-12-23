@@ -179,6 +179,9 @@ angles are written after the body's ([Outputs](outputs.md#joint_anglescsv)).
   two wrist landmarks, a few centimetres apart. While the hand is seen, those
   two only place the wrist: in the fit they weigh what the hand does not, 0 once
   it weighs fully, 1 when it is not seen.
+- **The body's hand landmarks weigh less.** `THU`, `MID` and `PIN` sit on the
+  fingers, on a hand the body model keeps flat, and bend it. While the hand is
+  seen they weigh a quarter; when it is not, they weigh fully.
 - **Weighed where seen.** In the moving-horizon problem, a hand's markers weigh
   nothing at the frames of the horizon that did not see the hand. Once no frame
   of the horizon saw it, its fingers keep their last angles.
@@ -188,8 +191,8 @@ angles are written after the body's ([Outputs](outputs.md#joint_anglescsv)).
   change of its finger angles from the last frame it was seen to the first frame
   back fell from 72° to 46° (90th percentile 40° to 22°).
   The sample-by-sample IK has no weights: it is given the hand that fraction of
-  the way from the model's hand to the measured one, and the two wrist landmarks
-  until the hand counts fully.
+  the way from the model's hand to the measured one, the body's hand landmarks
+  their weight of it, and the two wrist landmarks until the hand counts fully.
 - **Calibration** fits the body as without hands. The fingers start from the
   hand flat (all angles 0) and settle over the first two seconds.
 
@@ -202,10 +205,11 @@ still runs.
 
 The hands also move the body: its wrist and forearm angles are fitted to the
 hands too. Against COMFI's motion capture (six trials, 12 forearms, the
-`"budget"` preset), the forearm's pronation was 23° median RMSE against 56°
-without hands, the wrist's flexion 18° against 16°, and its radial and ulnar
-deviation 10° against 11°. The wrist's flexion is the one that gets worse: the
-body's own hand landmarks bend the hand. COMFI's motion capture has no finger markers, so the finger angles
+`"budget"` preset), the forearm's pronation was 20° median RMSE against 56°
+without hands, the wrist's flexion 9° against 16°, and its radial and ulnar
+deviation 15° against 11°. The deviation is the one that gets worse: about 6° of
+it is a difference of definition, the hand pointing to the middle finger's
+knuckle here and midway between the index and little fingers' in COMFI. COMFI's motion capture has no finger markers, so the finger angles
 themselves are not validated; the accuracy of [Accuracy](accuracy.md) is the
 body's, without hands.
 
