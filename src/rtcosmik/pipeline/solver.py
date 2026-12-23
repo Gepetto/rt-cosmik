@@ -70,7 +70,10 @@ class HumanSolver:
             over :data:`HAND_RAMP_SECONDS` once seen again, each hand
             rebuilt at the model's lengths, with its own palm and links'
             directions, at the model's wrist where the body's wrist landmarks
-            put it (:meth:`_hand_frame`). The IK then
+            put it (:meth:`_hand_frame`). Those landmarks then only place the
+            wrist: they weigh in the fit what the hand does not, since the
+            forearm, which the wrist cannot turn about its axis, rolls with the
+            hand. The IK then
             runs on the body model with the hands' chains (:attr:`hand_model`);
             the configuration returned stays the body's (:attr:`model`), the
             fingers' angles go to :attr:`fingers`. The body is calibrated as
@@ -257,8 +260,13 @@ class HumanSolver:
         if self.settings.ik_type == "sbs":
             if self.hand_model is not None:       # a hand counts in the frames that saw it
                 mks_dict = self._hand_frame(mks_dict, self._ik._q0)
-                mks_dict = self._eased(mks_dict, self._ik._q0, self._ramp_hands(mks_dict))
-                self._ik._keys_to_track_list = list(self.settings.keys_to_track_list) + [
+                weights = self._ramp_hands(mks_dict)
+                mks_dict = self._eased(mks_dict, self._ik._q0, weights)
+                # No weights here: a hand's wrist landmarks count until it weighs fully.
+                left_out = {name for pair, weight in zip(self._wrist_pairs, weights)
+                            if weight == 1 for name in pair}
+                self._ik._keys_to_track_list = [
+                    name for name in self.settings.keys_to_track_list if name not in left_out] + [
                     name for names, seen in zip(self._hand_sides, self._seen_hands(mks_dict))
                     if seen for name in names]
             self._ik._dict_m = mks_dict
@@ -312,6 +320,7 @@ class HumanSolver:
         self._body_iq, self._body_iv = joint_indices(self.hand_model, list(self.model.names)[1:])
         self._finger_iq, self._finger_iv = joint_indices(self.hand_model, HAND_JOINTS)
         self._hand_sides = [[name for name in HAND_MARKERS if name[0] == side] for side in "RL"]
+        self._wrist_pairs = [(f"{prefix}WRI", f"{prefix}MWRI") for _, prefix in SIDES]
         self._hand_lengths = [chain_lengths(self.hand_model, side) for side, _ in SIDES]
         self._hand_data = self.hand_model.createData()
         self._ramp_frames = max(1, round(HAND_RAMP_SECONDS * self.settings.fs))
@@ -383,11 +392,11 @@ class HumanSolver:
         model, data = self.hand_model, self._hand_data
         pin.framesForwardKinematics(model, data, np.asarray(posture, dtype=float).flatten())
         at = lambda name: data.oMf[model.getFrameId(name)].translation
-        for (side, prefix), names, lengths in zip(SIDES, self._hand_sides, self._hand_lengths):
+        for (side, _), names, landmarks, lengths in zip(SIDES, self._hand_sides, self._wrist_pairs,
+                                                        self._hand_lengths):
             joints = np.array([frame[name] for name in names])
             if not np.isfinite(joints).all():
                 continue
-            landmarks = (f"{prefix}WRI", f"{prefix}MWRI")
             wrist = (np.mean([frame[name] for name in landmarks], axis=0)
                      + at(names[0]) - np.mean([at(name) for name in landmarks], axis=0))
             frame.update(zip(names, wrist + retarget(joints, lengths, side)))
@@ -411,13 +420,15 @@ class HumanSolver:
 
     def _weigh_hands(self):
         """Weigh each hand's markers at each node as its frame did
-        (:meth:`_ramp_hands`): 0 where the frame lacked some of its joints;
-        returns which hands each node saw, (N, 2)."""
+        (:meth:`_ramp_hands`): 0 where the frame lacked some of its joints; the
+        body's two wrist landmarks of its side weigh the rest, up to 1. Returns
+        which hands each node saw, (N, 2)."""
         seen = np.array([self._seen_hands(frame) for frame in self._window])
         ramps = np.array(self._ramps)
         weights = np.ones((len(self._window), len(self._ik.markers)))
-        for side, columns in enumerate(self._hand_columns):
+        for side, (columns, wrist) in enumerate(zip(self._hand_columns, self._wrist_columns)):
             weights[:, columns] = ramps[:, side:side + 1]
+            weights[:, wrist] = 1 - ramps[:, side:side + 1]
         if self._node_weights is None or not np.array_equal(weights, self._node_weights):
             self._ik.set_node_marker_weights(weights)
             self._node_weights = weights
@@ -471,8 +482,9 @@ class HumanSolver:
         solver.set_tracked_markers(list(settings.keys_to_track_list)
                                    + (list(HAND_MARKERS) if self.hands else []))
         if self.hands:
-            self._hand_columns = [[solver.markers.index(name) for name in names]
-                                  for names in self._hand_sides]
+            self._hand_columns, self._wrist_columns = (
+                [[solver.markers.index(name) for name in names] for names in sides]
+                for sides in (self._hand_sides, self._wrist_pairs))
             self._hand_rows = np.concatenate([3 * solver.markers.index(name) + np.arange(3)
                                               for name in HAND_MARKERS])
         self._log_mhe_configuration(solver, source)

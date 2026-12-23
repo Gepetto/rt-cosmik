@@ -177,3 +177,33 @@ def test_a_hand_seen_again_is_weighed_in_and_one_seen_throughout_is_not(subject_
     for _ in range(FRAMES):
         eased.solve(after)
     assert np.degrees(np.abs(eased.fingers - then)).max() < request.node.tolerance
+
+
+def test_the_forearm_rolls_with_a_hand_seen_not_with_the_wrist_landmarks(subject_and_frame):
+    # The wrist has no axial rotation, so the forearm rolls with the hand. The
+    # body's two wrist landmarks, which say otherwise, only place the wrist while
+    # the hand is seen; once it is not, the forearm rolls back to them.
+    subject, frame = subject_and_frame
+    solver = _solver(subject, hands=True)
+    q = solver.solve(frame)
+    pronation = {side: solver.model.joints[solver.model.getJointId(f"{side}_elbow_Y")].idx_q
+                 for side in ("right", "left")}
+    rolled = q.copy()
+    for iq in pronation.values():
+        middle = (solver.model.lowerPositionLimit[iq] + solver.model.upperPositionLimit[iq]) / 2
+        rolled[iq] += np.copysign(np.radians(45), middle - q[iq])
+    data = solver.model.createData()
+    pin.framesForwardKinematics(solver.model, data, rolled)
+    at = lambda name: data.oMf[solver.model.getFrameId(name)].translation.copy()
+    turned = {**frame, **_hand_markers(solver, rolled, _fingers(solver, 4)),
+              **{name: at(name) for name in ("RTHU", "RMID", "RPIN", "LTHU", "LMID", "LPIN")}}
+    for pair in (("RWRI", "RMWRI"), ("LWRI", "LMWRI")):     # around the same middle, not rolled
+        move = np.mean([at(name) - frame[name] for name in pair], axis=0)
+        turned.update({name: frame[name] + move for name in pair})
+    off = lambda posture, target: np.degrees(max(abs(posture[iq] - target[iq]) for iq in pronation.values()))
+    for _ in range(FRAMES):
+        followed = solver.solve(turned)
+    assert off(followed, rolled) < 1.0
+    for _ in range(FRAMES):
+        back = solver.solve(frame)
+    assert off(back, q) < 2.0
