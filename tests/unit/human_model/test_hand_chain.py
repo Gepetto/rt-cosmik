@@ -120,12 +120,13 @@ def test_flexion_ulnar_deviation_and_thumb_abduction_are_positive_on_both_hands(
     assert moved @ towards > 0.5 * np.linalg.norm(moved)
 
 
-#: The spec's clinical limits, in degrees.
+#: The clinical limits, in degrees; the thumb's CMC abduction, -10 to 70 from
+#: the palm, from its zero 48 out of the palm.
 LIMITS = {**{f"{f}_mcp_flexion": (-40, 95) for f in FINGERS_ONLY},
           **{f"{f}_mcp_abduction": (-25, 25) for f in FINGERS_ONLY},
           **{f"{f}_pip_flexion": (-5, 115) for f in FINGERS_ONLY},
           **{f"{f}_dip_flexion": (-25, 90) for f in FINGERS_ONLY},
-          "thumb_cmc_flexion": (-45, 50), "thumb_cmc_abduction": (-10, 70),
+          "thumb_cmc_flexion": (-45, 50), "thumb_cmc_abduction": (-58, 22),
           "thumb_mcp_flexion": (-15, 60), "thumb_ip_flexion": (-25, 90)}
 
 
@@ -134,6 +135,17 @@ def test_each_joint_has_its_clinical_limits(model, side):
     for joint, (lower, upper) in LIMITS.items():
         i = model.idx_qs[model.getJointId(f"{side}_{joint}")]
         assert np.degrees([model.lowerPositionLimit[i], model.upperPositionLimit[i]]) == pytest.approx([lower, upper]), joint
+
+
+@pytest.mark.parametrize("side, prefix", [("right", "R"), ("left", "L")])
+def test_the_thumb_abducts_from_the_palm_to_70_degrees_out_of_it(model, side, prefix):
+    q, out = pin.neutral(model), []
+    i = model.idx_qs[model.getJointId(f"{side}_thumb_cmc_abduction")]
+    for q[i] in (model.lowerPositionLimit[i], model.upperPositionLimit[i]):
+        data = _frames(model, q)
+        base, end = (_hand_frame(model, data, side, f"{prefix}THUMB{k}").translation for k in (1, 2))
+        out.append(np.degrees(np.arcsin((end - base)[0] / np.linalg.norm(end - base))))
+    assert out == pytest.approx([-10, 70], abs=3)
 
 
 DIGITS = ("THUMB", "INDEX", "MIDDLE", "RING", "PINKY")

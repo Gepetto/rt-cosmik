@@ -29,8 +29,10 @@ _MOTIONS = {"flexion": "Flexion_Extension", "abduction": "Abduction_Adduction"}
 FINGER_ANGLES = tuple(f"{side.capitalize()}_{finger.capitalize()}_{joint.upper()}_{_MOTIONS[motion]}[rad]"
                       for side, finger, joint, motion in (name.split("_") for name in HAND_JOINTS))
 
-#: Each joint's clinical range, in degrees.
-LIMITS_DEG = {"THUMB": ((-45, 50), (-10, 70), (-15, 60), (-25, 90)),
+#: Each joint's clinical range, in degrees. The thumb's CMC abduction, -10 to 70
+#: from the palm's plane, is given from its zero (:data:`THUMB_NEUTRAL_DEG`), where
+#: the metacarpal is already 48 deg out of that plane.
+LIMITS_DEG = {"THUMB": ((-45, 50), (-58, 22), (-15, 60), (-25, 90)),
               **{finger: ((-40, 95), (-25, 25), (-5, 115), (-25, 90)) for finger in FINGERS[1:]}}
 
 #: "A linkage representation of the human hand skeletal system

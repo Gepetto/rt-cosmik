@@ -110,6 +110,20 @@ def test_the_fingers_follow_the_hands_and_the_body_stays_the_bodys(subject_and_f
     assert np.degrees(np.abs(q[7:] - q_alone[7:])).max() < 0.5
 
 
+def test_a_thumb_close_to_the_palm_is_followed(subject_and_frame, request):
+    # The hand estimator's thumbs are about 25 deg out of the palm, the chain's
+    # at 0 is 48: the CMC abduction goes well below 0.
+    subject, frame = subject_and_frame
+    solver = _solver(subject, hands=True)
+    q = solver.solve(frame)
+    fingers = _fingers(solver, 3)
+    fingers[[name.endswith("thumb_cmc_abduction") for name in HAND_JOINTS]] = np.radians(-25)
+    seen = {**frame, **_hand_markers(solver, q, fingers)}
+    for _ in range(FRAMES):
+        solver.solve(seen)
+    assert np.degrees(np.abs(solver.fingers - fingers)).max() < request.node.tolerance
+
+
 def test_a_hand_no_frame_of_the_horizon_saw_keeps_its_fingers(subject_and_frame, request):
     # The MHE still estimates a hand its older nodes saw; then it holds it.
     subject, frame = subject_and_frame

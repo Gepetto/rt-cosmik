@@ -77,7 +77,8 @@ left's: `<Side>_<Digit>_<joint>_<motion>[rad]`, such as
 
 On both hands flexion is positive, a finger's abduction is positive towards the
 little finger, and the thumb's is positive palmarly. All at 0, the hand is flat,
-the fingers parallel, and the thumb in a fixed rest posture.
+the fingers parallel, and the thumb in a fixed rest posture, its metacarpal 48°
+out of the palm: a thumb against the palm has a CMC abduction near -48°.
 A hand's 20 angles are `nan` on a frame where not all of its 21 joints were
 seen, and on `lost` frames: the inverse kinematics holds an unseen hand's
 fingers, but they are not written. The hands also move the body's wrist and

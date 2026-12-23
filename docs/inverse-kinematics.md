@@ -202,10 +202,10 @@ still runs.
 
 The hands also move the body: its wrist and forearm angles are fitted to the
 hands too. Against COMFI's motion capture (six trials, 12 forearms, the
-`"budget"` preset), the forearm's pronation was 36° median RMSE against 56°
-without hands, the wrist's flexion 11° against 16°, and its radial and ulnar
-deviation the same, 11°. The thumb's CMC abduction often rests at its
-lower limit. COMFI's motion capture has no finger markers, so the finger angles
+`"budget"` preset), the forearm's pronation was 23° median RMSE against 56°
+without hands, the wrist's flexion 18° against 16°, and its radial and ulnar
+deviation 10° against 11°. The wrist's flexion is the one that gets worse: the
+body's own hand landmarks bend the hand. COMFI's motion capture has no finger markers, so the finger angles
 themselves are not validated; the accuracy of [Accuracy](accuracy.md) is the
 body's, without hands.
 
