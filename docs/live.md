@@ -144,7 +144,11 @@ is pressed:
   first 2 s after calibration, and again every 30 s while they stay off. Only
   images where a camera sees the feet count: with the legs hidden behind a
   table, the same person is estimated up to 10 % smaller. While the feet stay
-  hidden, the proportions are not compared at all.
+  hidden, the proportions are not compared at all;
+- when the model **misses the landmarks** by more than 45 mm (RMS, the median
+  over 1 s), and again every 30 s while it does: the calibration was probably
+  bad. The model is calibrated on one frame, and a landmark far off in it can
+  leave a limb wrong for the whole recording.
 
 The proportions only tell apart people of a different build: on COMFI, half of
 the pairs whose heights differ by 10 cm or more. Someone of a similar build who

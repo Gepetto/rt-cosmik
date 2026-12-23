@@ -76,7 +76,8 @@ The bridge runs live as [Live capture](../live.md) does:
   sends again ([When a camera stops](../live.md#when-a-camera-stops)).
 - **A change of person** is warned about, in the log and as the status's
   `person_changed`, when someone is tracked after 3 s with nobody, or when the
-  body proportions drift from the calibrated ones
+  body proportions drift from the calibrated ones, or when the model misses the
+  landmarks by more than 45 mm over a second, as after a bad calibration
   ([When the person changes](../live.md#when-the-person-changes)). To calibrate
   the model on the new person, while they stand still in full view:
 

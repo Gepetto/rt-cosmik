@@ -50,6 +50,14 @@ CHANGE_REPEAT = 30.0       # s between two warnings while the proportions stay o
 FEET_SEEN = 0.07
 FEET = [side + name for side in "RL" for name in ("HEE", "TOE", "ANK", "MANK")]
 
+# When the calibration was bad: the model goes on missing its landmarks (the
+# median, over MISFIT_WINDOW s of tracked frames, of the RMS distance to them).
+# Calibrated on a frame with a wrist 27 cm off, a model missed them by 66 mm all
+# along, an arm stuck; 24 good calibrations (8 OakInk2 people, 9 COMFI trials) by
+# 1 to 29 mm, 34 at the 95th percentile of the worst.
+MISFIT = 0.045             # m
+MISFIT_WINDOW = 1.0        # s
+
 # The person's collision body (FramePipeline's collision_body): their surface
 # sampled every SURFACE_EVERY processed frames from calibration on, SURFACE_SAMPLES
 # times (2 s at 40 fps if every frame is tracked), then fitted. On COMFI, 20 such
@@ -145,7 +153,8 @@ class FrameResult:
         offline_views: the cameras that gave no image for this frame, which
             were left out (see :meth:`FramePipeline.process`).
         person_changed: why the tracked person may have changed since the
-            model was calibrated (see :meth:`FramePipeline.process`), from the
+            model was calibrated, or the calibration be bad (see
+            :meth:`FramePipeline.process`), from the
             frame that warned until the next calibration, LOST frames
             included; else None.
         collision_body: the person's current
@@ -277,6 +286,10 @@ class FramePipeline:
         self._proportions = deque(maxlen=round(CHANGE_WINDOW * settings.fs))
         self._reference = None
         self._proportions_warned = None
+        # The calibration's fit (see process): how far the model was from the
+        # landmarks in the last tracked frames, and the frame of the last warning.
+        self._residuals = deque(maxlen=round(MISFIT_WINDOW * settings.fs))
+        self._misfit_warned = None
         self._watch_proportions = PROPORTION_LANDMARKS <= set(settings.marker_names)
         self._feet = [i for i, name in enumerate(settings.marker_names) if name in FEET]
         self._reba = PostureReba(settings.joint_angles_names, settings.marker_names, settings.fs)
@@ -307,6 +320,8 @@ class FramePipeline:
         self._proportions.clear()
         self._reference = None
         self._proportions_warned = None
+        self._residuals.clear()
+        self._misfit_warned = None
         # The previous person's body goes; the new one is fitted after calibration.
         self.collision_body = None
         self._surface_samples = []
@@ -359,6 +374,11 @@ class FramePipeline:
         lengths, of their median over the window to the calibrated one. They
         cannot tell apart two people of a similar build: on COMFI they tell
         apart half of the pairs whose heights differ by 10 cm or more.
+
+        A bad calibration is warned about the same way, and held in
+        ``person_changed`` too: when the model misses the tracked landmarks by
+        more than ``MISFIT`` (RMS, the median over ``MISFIT_WINDOW`` seconds of
+        tracked frames), again every ``CHANGE_REPEAT`` seconds while it does.
         """
         self._frame += 1
         offline = tuple(i for i, frame in enumerate(frames or ()) if frame is None)
@@ -445,6 +465,7 @@ class FramePipeline:
             status = (FrameStatus.TRACKING
                       if valid_views == self.calibration.num_cameras and not held
                       else FrameStatus.DEGRADED)
+            self._check_fit(q, mks_dict)
         timings["ik"] = (time.perf_counter() - t_ik) * 1e3
         if self._watch_proportions and self._feet_seen(views, fused_views):
             self._check_proportions(mks_dict)
@@ -523,6 +544,21 @@ class FramePipeline:
         self._proportions_warned = self._frame
         self._warn_change(f"body proportions {abs(scale - 1):.0%} "
                           f"{'larger' if scale > 1 else 'smaller'} than calibrated")
+
+    def _check_fit(self, q, mks_dict):
+        """Warn when the model goes on missing the landmarks (see :meth:`process`)."""
+        self._residuals.append(self.solver.fit_residual(q, mks_dict))
+        if len(self._residuals) < self._residuals.maxlen:
+            return
+        residual = float(np.median(self._residuals))
+        if residual <= MISFIT or (
+                self._misfit_warned is not None
+                and self._frame - self._misfit_warned < round(CHANGE_REPEAT * self.settings.fs)):
+            return
+        self._misfit_warned = self._frame
+        self._change = f"the model misses the landmarks by {residual * 1e3:.0f} mm"
+        self._logger.warning("[IK] %s, as after a bad calibration: recalibrate it while the "
+                             "person stands still ('c' in a live session)", self._change)
 
     def _warn_change(self, why):
         self._change = why

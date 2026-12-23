@@ -122,8 +122,7 @@ def _q(value):
 class StubSolver:
     """Records calls instead of solving; every entry of q is the call count.
 
-    ``fit_residual`` returns the class's ``residual``, and counts its calls in
-    ``residual_checks`` rather than in ``calls``.
+    ``fit_residual`` returns the class's ``residual``, and is not in ``calls``.
     """
 
     instances = []
@@ -133,7 +132,6 @@ class StubSolver:
 
     def __init__(self, *args, hands=False, **kwargs):
         self.calls = []
-        self.residual_checks = 0
         # With hands, the markers it was given, and finger angles to give back.
         self.hands, self.frames = hands, []
         self.fingers = np.arange(40.0) if hands else None
@@ -150,7 +148,6 @@ class StubSolver:
         return _q(float(len(self.calls)))
 
     def fit_residual(self, q, mks):
-        self.residual_checks += 1
         return StubSolver.residual
 
     def start_trial(self, mks):
@@ -330,7 +327,6 @@ def test_a_gap_that_stepping_on_follows_does_not_restart(stub_solver):
     results = [pipeline.process(None) for _ in range(3)]
 
     assert stub_solver[0].calls == ["calibrate", "step"]
-    assert stub_solver[0].residual_checks == 1
     assert [r.restarted for r in results] == [False, False, False]
 
 
@@ -346,7 +342,7 @@ def test_a_gap_that_stepping_on_misses_restarts_the_ik(stub_solver):
     np.testing.assert_array_equal(results[2].q, _q(-1.0))   # the restart's q
 
 
-def test_without_a_gap_nothing_is_checked(stub_solver):
+def test_without_a_gap_the_ik_never_restarts(stub_solver):
     StubSolver.residual = 1.0
     pipeline = _pipeline([_unseen(), _seen(), _seen(), _seen()])
 
@@ -354,7 +350,6 @@ def test_without_a_gap_nothing_is_checked(stub_solver):
 
     # A gap before the calibration only delays it.
     assert stub_solver[0].calls == ["calibrate", "step", "step"]
-    assert stub_solver[0].residual_checks == 0
     assert not any(r.restarted for r in results)
 
 
@@ -420,7 +415,6 @@ def test_a_frame_whose_every_view_is_held_is_lost(stub_solver):
             results[1].consecutive_lost) == ((0, 1), 0, (), 1)
     # The next fresh frame ends a gap: the IK steps on and its fit is checked.
     assert stub_solver[0].calls == ["calibrate", "step"]
-    assert stub_solver[0].residual_checks == 1
 
 
 class ImageFrontEnd(RecordedFrontEnd):
@@ -712,6 +706,51 @@ def test_recalibrating_does_not_filter_the_previous_person_in(stub_solver):
     calibrated = pipeline.process(None)
 
     np.testing.assert_allclose(calibrated.markers, _person(scale=1.1).poses3d[0], atol=1e-6)
+
+
+# ---- A bad calibration: the model goes on missing the landmarks ----
+
+MISFIT = "the model misses the landmarks"
+
+
+def _misfits(caplog):
+    return [r.getMessage() for r in caplog.records if MISFIT in r.getMessage()]
+
+
+def test_a_model_that_misses_the_landmarks_is_warned_about(stub_solver, monkeypatch, caplog):
+    """Calibrated on a frame with a wrist 27 cm off, a model missed its landmarks
+    by 66 mm for a whole recording, an arm stuck, and nothing said so."""
+    monkeypatch.setattr(StubSolver, "residual", 0.066)
+    pipeline = _pipeline([_person()] * (40 * FS))
+    with caplog.at_level(logging.WARNING, logger="rtcosmik.pipeline.frame_pipeline"):
+        why = [pipeline.process(None).person_changed for _ in range(40 * FS)]
+
+    # After a second of tracked frames, then 30 s later.
+    assert why[:FS] == [None] * FS
+    assert set(why[FS:]) == {"the model misses the landmarks by 66 mm"}
+    assert len(_misfits(caplog)) == 2
+    assert "66 mm" in _misfits(caplog)[0] and "'c' in a live session" in _misfits(caplog)[0]
+
+
+def test_a_model_that_fits_or_misses_for_a_moment_is_not(stub_solver, monkeypatch, caplog):
+    pipeline = _pipeline([_person()] * (10 * FS))
+    with caplog.at_level(logging.WARNING, logger="rtcosmik.pipeline.frame_pipeline"):
+        for frame in range(10 * FS):                # 34 mm: the worst of the good calibrations
+            monkeypatch.setattr(StubSolver, "residual", 0.2 if frame % (2 * FS) < FS // 3 else 0.034)
+            assert pipeline.process(None).person_changed is None
+
+    assert _misfits(caplog) == []
+
+
+def test_recalibrating_clears_the_misfit(stub_solver, monkeypatch, caplog):
+    monkeypatch.setattr(StubSolver, "residual", 0.066)
+    pipeline = _pipeline([_person()] * (6 * FS))
+    assert [pipeline.process(None).person_changed for _ in range(2 * FS)][-1]
+
+    pipeline.recalibrate()
+    monkeypatch.setattr(StubSolver, "residual", 0.015)
+
+    assert [pipeline.process(None).person_changed for _ in range(4 * FS)] == [None] * (4 * FS)
 
 
 # ---- The person's collision body: their surface sampled after
