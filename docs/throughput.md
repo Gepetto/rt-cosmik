@@ -79,6 +79,21 @@ instead of 3.9 (left): the forearm's box fits the hand more loosely than the
 detector's. The right hand was seen in 1262 frames instead of 1321, the left in
 1483 instead of 1450.
 
+The inverse kinematics fits the fingers too
+([Inverse kinematics](inverse-kinematics.md#hands)), which costs most with a long
+horizon. Replayed live with hands, the GPU and the machine above otherwise idle,
+medians after the first 10 s:
+
+| Recording | Preset | Turns/s | Camera frames processed | Hands ms | IK ms |
+|---|---|---|---|---|---|
+| lab, 2 cameras | `"budget"` | 54 | 100 % | 7.0 | 4.3 |
+| lab, 2 cameras | `"standard"` | 16 | 38 % | 11.7 | 38 |
+| the sample, 4 cameras | `"budget"` | 31 | 74 % | 18.4 | 4.4 |
+
+With four cameras the hands take more than half of a turn (18 of 33 ms), and the
+pipeline falls below the cameras' 40 fps. With hands, choose `"budget"`, or at
+least `N = 2`.
+
 ## Pose estimator
 
 `pose_estimator = "instanthmr"` estimates the landmarks with InstantHMR instead

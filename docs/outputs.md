@@ -65,6 +65,25 @@ Columns are named `<Side>_<Joint>_<motion>[rad]` (`Lumbar_...`, `Thoracic_...`,
 settings lists them all. They are the column names of the COMFI dataset's
 reference, so estimates and motion capture line up without renaming.
 
+With `hand_estimator = "fah"` ([Configuration](configuration.md#pose-estimation)),
+40 finger angles follow the 36, in radians, 20 a hand, the right hand's then the
+left's: `<Side>_<Digit>_<joint>_<motion>[rad]`, such as
+`Right_Index_PIP_Flexion_Extension[rad]`.
+
+| Digit | Joints and degrees of freedom, from the palm |
+|---|---|
+| `Thumb` | `CMC_Flexion_Extension`, `CMC_Abduction_Adduction`, `MCP_Flexion_Extension`, `IP_Flexion_Extension` |
+| `Index`, `Middle`, `Ring`, `Pinky` | `MCP_Flexion_Extension`, `MCP_Abduction_Adduction`, `PIP_Flexion_Extension`, `DIP_Flexion_Extension` |
+
+On both hands flexion is positive, a finger's abduction is positive towards the
+little finger, and the thumb's is positive palmarly. All at 0, the hand is flat,
+the fingers parallel, and the thumb in a fixed rest posture.
+A hand's 20 angles are `nan` on a frame where not all of its 21 joints were
+seen, and on `lost` frames: the inverse kinematics holds an unseen hand's
+fingers, but they are not written. The hands also move the body's wrist and
+forearm, whose angles are fitted to them too
+([Inverse kinematics](inverse-kinematics.md#hands)).
+
 ## `markers.csv`
 
 In offline runs a `Frame` column, the frame's number in the videos counting from
@@ -94,7 +113,7 @@ each hand's 21 joints follow, as `<name>_x`, `<name>_y`, `<name>_z` too:
 `RHAND_WRIST`, then `RTHUMB1` to `RTHUMB4`, `RINDEX1` to `RINDEX4`, `RMIDDLE1` to
 `RMIDDLE4`, `RRING1` to `RRING4` and `RPINKY1` to `RPINKY4`, from the palm (1) to
 the tip (4); then the left hand's, `LHAND_WRIST` to `LPINKY4`. They are
-[FAH](https://github.com/noahcao/FAH)'s joints, low-passed with the landmarks
+[FAH](https://github.com/noahcao/FAH)'s joints, filtered with the landmarks
 and in step with them ([Filtering](configuration.md#filtering)). With
 `hand_boxes = "body"`, FAH looks for each hand at the end of its forearm only,
 and not in a camera where NLF is unsure of that hand
@@ -221,4 +240,15 @@ q = pd.read_csv(f"{run}/joint_angles.csv")[info["joint_angles_names"]].to_numpy(
 data = model.createData()
 pin.framesForwardKinematics(model, data, q[400])
 print(data.oMf[model.getFrameId("right_hand")].translation)   # right hand in the world, m
+```
+
+A run with hands (`"hands": true` under `"ik"`) used the model with the fingers'
+chains, sized from the person's height, and its configuration is the body's
+followed by the finger angles:
+
+```python
+from rtcosmik.human_model.hand_chain import FINGER_ANGLES, with_hands
+
+model = with_hands(model, info["subject"]["height"], info["subject"]["gender"])
+q = pd.read_csv(f"{run}/joint_angles.csv")[info["joint_angles_names"] + list(FINGER_ANGLES)].to_numpy()
 ```
