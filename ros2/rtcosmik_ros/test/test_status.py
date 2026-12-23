@@ -41,12 +41,12 @@ Base = run_path({settings!r})["Settings"]
 _process = _frame_pipeline.FramePipeline.process
 
 
-def _ten_lost(self, frames, _calls=[0]):
+def _ten_lost(self, frames, advance=1, _calls=[0]):
     _calls[0] += 1
     if 30 < _calls[0] <= 40:
         return _frame_pipeline.FrameResult(_frame_pipeline.FrameStatus.LOST,
                                            consecutive_lost=_calls[0] - 30)
-    return _process(self, frames)
+    return _process(self, frames, advance)
 
 
 _frame_pipeline.FramePipeline.process = _ten_lost

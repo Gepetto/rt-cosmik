@@ -506,8 +506,9 @@ class RTCosmikMarkerBridge(Node):
         self.collision_marker_publisher_.publish(array)
 
     def _frames(self):
-        """The frames to process: each a (frames, stamp, counters, capture times)
-        tuple, or None when no new set is ready yet. With ``replay_every_frame``,
+        """The frames to process: each a (frames, stamp, counters, capture times,
+        advance) tuple, or None when no new set is ready yet. ``advance``: how many
+        camera frames went by since the last set. With ``replay_every_frame``,
         every frame of the recordings in order, then the end; otherwise the newest
         frames of the camera processes."""
         if not self._replay_every_frame:
@@ -527,7 +528,7 @@ class RTCosmikMarkerBridge(Node):
                     yield None
                     continue
                 yield (frame_set.frames, self._bundle_stamp(frame_set.stamps), frame_set.counters,
-                       frame_set.stamps)
+                       frame_set.stamps, frame_set.advance or 1)
             return
         width, height = self._frame_shape[1], self._frame_shape[0]
         source = OfflineVideoSource(paths=self._replay_sources, size_wh=(width, height))
@@ -539,7 +540,7 @@ class RTCosmikMarkerBridge(Node):
                     break
                 count += 1
                 yield (frames, self.get_clock().now().to_msg(), [count] * self._num_cameras,
-                       [float('nan')] * self._num_cameras)
+                       [float('nan')] * self._num_cameras, 1)
         finally:
             source.release()
             self.get_logger().info(f'Replay of every frame finished: {count} frames processed')
@@ -571,12 +572,12 @@ class RTCosmikMarkerBridge(Node):
                 if frame_bundle is None:
                     time.sleep(0.001)
                     continue
-                frames, frame_stamp, counters, capture_times = frame_bundle
+                frames, frame_stamp, counters, capture_times, advance = frame_bundle
 
                 if self._recalibrate.is_set():
                     self._recalibrate.clear()
                     pipeline.recalibrate()
-                result = pipeline.process(frames)
+                result = pipeline.process(frames, advance)
                 if result.collision_body is not self._collision_body:
                     if result.collision_body is None:
                         # Recalibrated: the previous person's capsules go.

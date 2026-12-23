@@ -50,11 +50,11 @@ import rtcosmik.pipeline.frame_pipeline as _frame_pipeline
 _process = _frame_pipeline.FramePipeline.process
 
 
-def _fails_later(self, frames, _calls=[0]):
+def _fails_later(self, frames, advance=1, _calls=[0]):
     _calls[0] += 1
     if _calls[0] > 30:
         raise RuntimeError("injected failure")
-    return _process(self, frames)
+    return _process(self, frames, advance)
 
 
 _frame_pipeline.FramePipeline.process = _fails_later

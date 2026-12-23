@@ -3,10 +3,13 @@
 The sample replayed live, as cameras: one camera's recording is cut to 6 s, so
 it stops sending while the others go on. The bridge goes on without it, its
 view offline and the frames degraded, as the standalone live pipeline does.
+Its processing is slowed, so that it falls behind the cameras: each frame's
+landmarks are filtered over the camera frames that went by since the last one.
 
 Opt-in, RTCOSMIK_ROS_TESTS=1: it needs ROS 2 sourced, the GPU, the models, the
 sample (scripts/bash/fetch_sample.sh) and ffmpeg.
 """
+import csv
 import os
 import random
 import signal
@@ -31,17 +34,34 @@ if not VIDEOS.is_dir():
 from diagnostic_msgs.msg import DiagnosticArray  # noqa: E402
 from rclpy.qos import QoSProfile, ReliabilityPolicy  # noqa: E402
 
-SETTINGS = """from runpy import run_path
+# The settings file runs in the bridge's process: each frame takes 60 ms more,
+# and the advance it is processed with is written down.
+SETTINGS = """import time
+from runpy import run_path
+import rtcosmik.pipeline.frame_pipeline as _frame_pipeline
 Base = run_path({settings!r})["Settings"]
+_process = _frame_pipeline.FramePipeline.process
+
+
+def _slowed(self, frames, advance=1):
+    with open({advances!r}, "a") as out:
+        print(advance, file=out)
+    time.sleep(0.06)
+    return _process(self, frames, advance)
+
+
+_frame_pipeline.FramePipeline.process = _slowed
 
 
 class Settings(Base):
     def __post_init__(self):
         super().__post_init__()
         self.human_height, self.human_weight, self.human_gender = 1.77, 62.0, "f"
-        self.SAVE_CSV = False
+        self.SAVE_CSV = True
         self.SAVE_VID = False
         self.record_hotkeys = False
+        self.record_on_start = True
+        self.SAVE_DIR = {save_dir!r}
 """
 OFFLINE_SETS = 40
 
@@ -61,7 +81,9 @@ def test_a_camera_whose_recording_ends_leaves_the_bridge_running(tmp_path):
     subprocess.run(["colcon", "build", "--base-paths", str(REPO / "ros2")], cwd=workspace, check=True,
                    capture_output=True)
     settings = tmp_path / "settings.py"
-    settings.write_text(SETTINGS.format(settings=str(REPO / "settings.py")))
+    settings.write_text(SETTINGS.format(settings=str(REPO / "settings.py"),
+                                        advances=str(tmp_path / "advances.txt"),
+                                        save_dir=str(tmp_path / "recording")))
     domain = random.randint(20, 200)
     env = {**os.environ, "ROS_DOMAIN_ID": str(domain), "ROS_HOME": str(tmp_path / "ros_home"),
            "RTCOSMIK_SETTINGS_PATH": str(settings),
@@ -108,3 +130,11 @@ def test_a_camera_whose_recording_ends_leaves_the_bridge_running(tmp_path):
     # The others go on: fused, the frames degraded for the missing view.
     assert {word for word, _ in after} == {"degraded"}
     assert all(v["valid_views"] == "3" and v["view_0"] == "fresh" for _, v in after)
+
+    # Behind the cameras, each frame is processed with the first one's step since the last.
+    with open(tmp_path / "recording" / "joint_angles.csv") as handle:
+        counters = [int(float(row["Frame_0"])) for row in csv.DictReader(handle)]
+    advances = [int(line) for line in (tmp_path / "advances.txt").read_text().split()]
+    steps = [new - old for old, new in zip(counters, counters[1:])]
+    assert max(steps) > 1
+    assert advances == [1, *steps]
