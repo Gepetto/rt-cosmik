@@ -227,7 +227,7 @@ def test_the_wrist_bends_with_a_hand_seen_against_the_bodys_hand_landmarks(subje
     # The hand's own joints say it is bent 30 deg from where the body's thumb,
     # middle and little finger landmarks have it. Weighing fully, these held the
     # palm and the fingers bent back instead; weighed down, the wrist goes part
-    # of the way (12-14 deg). Once the hand is not seen, it goes back to them.
+    # of the way (21-23 deg). Once the hand is not seen, it goes back to them.
     subject, frame = subject_and_frame
     solver = _solver(subject, hands=True)
     for _ in range(FRAMES):
@@ -239,7 +239,7 @@ def test_the_wrist_bends_with_a_hand_seen_against_the_bodys_hand_landmarks(subje
     seen = {**frame, **_hand_markers(solver, bent, _fingers(solver, 5))}
     for _ in range(FRAMES):
         followed = solver.solve(seen)
-    assert np.degrees(q[wrists] - followed[wrists]).min() > 10
+    assert np.degrees(q[wrists] - followed[wrists]).min() > 17
     for _ in range(FRAMES):
         back = solver.solve(frame)
     assert np.degrees(np.abs(back[wrists] - q[wrists])).max() < 2.0

@@ -181,7 +181,7 @@ angles are written after the body's ([Outputs](outputs.md#joint_anglescsv)).
   it weighs fully, 1 when it is not seen.
 - **The body's hand landmarks weigh less.** `THU`, `MID` and `PIN` sit on the
   fingers, on a hand the body model keeps flat, and bend it. While the hand is
-  seen they weigh a quarter; when it is not, they weigh fully.
+  seen they weigh a tenth; when it is not, they weigh fully.
 - **Weighed where seen.** In the moving-horizon problem, a hand's markers weigh
   nothing at the frames of the horizon that did not see the hand. Once no frame
   of the horizon saw it, its fingers keep their last angles.

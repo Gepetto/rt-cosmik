@@ -41,9 +41,10 @@ HAND_RAMP_SECONDS = 0.4
 #: What the body's three hand landmarks (THU, MID, PIN) weigh in the IK while the
 #: hand's own 21 joints weigh fully. They sit on the fingers, on a hand the model
 #: keeps flat, and bend it 24 deg from the motion capture's; without them the
-#: wrist's deviation and the elbow's flexion are worse. The best of 0, 0.1, 0.25,
-#: 0.5 and 1 on six COMFI trials.
-BODY_HAND_WEIGHT = 0.25
+#: wrist's deviation and the elbow's flexion are worse. A compromise: 0.25 is
+#: 0.2 deg better on COMFI (the 36 joints' mean), whose hands are small, and
+#: 5 deg worse on the palm's orientation where they are close (OakInk2).
+BODY_HAND_WEIGHT = 0.1
 
 
 class HumanSolver:
