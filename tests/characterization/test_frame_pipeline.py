@@ -372,7 +372,8 @@ def test_restarts_are_at_least_the_interval_apart(stub_solver, caplog):
     assert [r.restarted for r in results] == [False, False, True, False, False, False,
                                               False, True]
     assert stub_solver[0].calls.count("start_trial") == 2
-    withheld = [r for r in caplog.records if r.levelno == logging.WARNING]
+    withheld = [r for r in caplog.records if r.levelno == logging.WARNING
+                and r.name == "rtcosmik.pipeline.frame_pipeline"]
     assert len(withheld) == 1 and "withheld" in withheld[0].getMessage()
 
 
@@ -932,7 +933,7 @@ def test_a_loop_that_processes_one_camera_frame_in_three_lags_no_more(stub_solve
 
 
 def test_without_a_hand_stream_there_are_no_hands(stub_solver):
-    pipeline = _pipeline([_seen()])
+    pipeline = _pipeline([_seen()], _settings_with(hand_estimator=None))
     result = pipeline.process(None)
     assert result.hands is None and "hands" not in result.timings_ms
 

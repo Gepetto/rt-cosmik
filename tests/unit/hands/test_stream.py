@@ -163,6 +163,24 @@ def test_a_view_that_did_not_see_the_person_gives_no_hand():
     assert hands.views.tolist() == [1, 0]
 
 
+def test_a_frame_set_without_images_gives_no_hand_and_says_so_once(caplog):
+    # Landmarks replayed from files come without images: no camera sees a hand.
+    calibration = _rig()
+    world, views = _body(calibration)
+    fah = FakeFAH([[_fah_hand(calibration, c, _right_hand())] for c in range(2)])
+    stream = HandStream(calibration, BODY, fah)
+
+    with caplog.at_level("WARNING", logger="rtcosmik.hands.stream"):
+        results = [stream(None, views, world) for _ in range(2)]
+
+    for hands in results:
+        assert hands.views.tolist() == [0, 0]
+        assert np.isnan(hands.points).all() and np.isnan(hands.err_px).all()
+    assert fah.calls == []
+    assert [r.getMessage() for r in caplog.records] == [
+        "[HANDS] the frames come without images: no hands are estimated"]
+
+
 def test_a_hand_one_view_sees_keeps_its_shape_at_the_body_wrist():
     calibration = _rig()
     world, views = _body(calibration)

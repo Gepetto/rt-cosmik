@@ -6,12 +6,15 @@ joints each (:data:`HAND_MARKERS`), with how many views saw each hand and how
 well those views agree. :class:`HandFilter` low-passes them as the body's
 landmarks are, in step with them.
 """
+import logging
 from typing import NamedTuple
 
 import cv2
 import numpy as np
 
 from rtcosmik.filtering.iir import MarkerFilter
+
+LOGGER = logging.getLogger(__name__)
 
 #: The hand estimator's 21 joints per hand, in its (OpenPose) order: the wrist,
 #: then each digit from the palm (1) to the tip (4); the right hand, then the left.
@@ -104,17 +107,25 @@ class HandStream:
         self._wrists = _side_landmarks(marker_names)
         self._elbows = _side_landmarks(marker_names, "elbow", ("ELB", "MELB"))
         self._hands = _side_landmarks(marker_names, "hand", ("THU", "MID", "PIN"))
+        self._said_no_images = False
 
     def __call__(self, frames, views, fused_points, offline=()):
         """The :class:`Hands` of one frame set.
 
         Args:
-            frames: one image per camera, in calibration order.
+            frames: one image per camera, in calibration order; None when the
+                landmarks come without images (replayed from files): no camera
+                then sees a hand.
             views: the front end's :class:`~rtcosmik.front_end.views.Views` of them.
             fused_points: the fused body landmarks, (J, 3) in the world frame.
             offline: the cameras that gave no image.
         """
         cameras = self.calibration.num_cameras
+        if frames is None:
+            if not self._said_no_images:
+                LOGGER.warning("[HANDS] the frames come without images: no hands are estimated")
+                self._said_no_images = True
+            offline = range(cameras)
         seen = [{} for _ in range(cameras)]
         for c in range(cameras):
             # A view that did not see the person has no wrist to tell whose
