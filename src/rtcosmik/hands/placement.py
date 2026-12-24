@@ -9,7 +9,7 @@ the landmarks by it, before anything else reads them.
 import cv2
 import numpy as np
 
-from rtcosmik.hands.stream import _side_landmarks
+from rtcosmik.hands.stream import _side_landmarks, _turn
 from rtcosmik.human_model.hand_chain import _MIRROR, _palm_frame
 
 #: From the hand estimator's wrist to the midpoint of the body's two wrist
@@ -30,14 +30,6 @@ OUTLIER = 3.0
 #: orientation, with a score of 0.9 and more. On a lab recording, the two views'
 #: hands were 73 deg apart (median) where the robot hid one, 7-11 deg elsewhere.
 TURNED = 25.0
-
-
-def _turn(a, b):
-    """The rotation (deg) between two sets of the same points, (n, 3)."""
-    a, b = a - a.mean(axis=0), b - b.mean(axis=0)
-    U, _, Vt = np.linalg.svd(a.T @ b)
-    rotation = U @ np.diag([1.0, 1.0, np.sign(np.linalg.det(U @ Vt))]) @ Vt
-    return np.degrees(np.arccos(np.clip((np.trace(rotation) - 1.0) / 2.0, -1.0, 1.0)))
 
 
 class BodyPlacement:

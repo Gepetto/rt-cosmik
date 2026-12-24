@@ -256,7 +256,8 @@ class FramePipeline:
             from rtcosmik.hands.fah import FAHEstimator
             hands = HandStream(calibration, settings.marker_names,
                                FAHEstimator(settings.fah_dir, settings.hand_boxes),
-                               BodyPlacement(calibration, settings.marker_names, settings.fs))
+                               BodyPlacement(calibration, settings.marker_names, settings.fs),
+                               fs=settings.fs)
         self._hands = hands
         self._hand_filter = None if hands is None else HandFilter(settings.marker_names, settings)
         if not front_end:

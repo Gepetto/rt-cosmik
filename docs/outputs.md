@@ -125,7 +125,10 @@ in a camera's image goes to the nearer of the person's wrists there, and one
 farther than two hand sizes from both is someone else's. From one image a right
 hand facing the camera looks like a left hand facing away: a hand FAH took for
 the other one is read as the hand of its wrist, turned the other way round. A hand keeps the 3D
-shape FAH gave it, averaged over the cameras that saw it, and is placed where
+shape FAH gave it, averaged over the cameras that saw it: a camera whose hand is
+turned away from the other cameras' and from the last frames' counts less, for
+FAH also draws a hand where an object hides it, and when no camera agrees with
+the last frames', these keep the hand for a moment. It is placed where
 they saw its wrist in their images, at the depth of the body's wrist (between
 `RWRI` and `RMWRI`, or `LWRI` and `LMWRI`): two cameras triangulating its
 joints would misplace the fingers in depth, and FAH's own depth of a hand this

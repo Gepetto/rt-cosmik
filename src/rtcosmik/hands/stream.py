@@ -35,6 +35,15 @@ SIDE_GATE = 2.0
 #: kept all of those of the second half and left out 63 % of the forearms
 #: whose hand the detector did not find.
 HAND_SEEN = 0.125
+#: A view whose hand is turned this far (deg) from the others counts a quarter in
+#: the hand's shape: FAH finds a hand in any box it is given, and where something
+#: hides it, one turned any way, as sure of it as of a good one.
+TURNED = 15.0
+#: The hand of the previous frames is one of those others: with two views, it
+#: tells which is wrong. It also counts itself, this much of a view, and so stays
+#: a moment when no view agrees with it. Forgotten with this time constant (s).
+PAST_SHARE = 0.1
+PAST = 0.3
 
 
 class Hands(NamedTuple):
@@ -68,6 +77,14 @@ def _side_landmarks(marker_names, joint="wrist", suffixes=("WRI", "MWRI")):
         raise ValueError(f"hands need the {joint} landmarks {sum(pairs, [])}; "
                          f"marker_names lacks {', '.join(lacking)}")
     return [[list(marker_names).index(name) for name in pair] for pair in pairs]
+
+
+def _turn(a, b):
+    """The rotation (deg) between two sets of the same points, (n, 3)."""
+    a, b = a - a.mean(axis=0), b - b.mean(axis=0)
+    U, _, Vt = np.linalg.svd(a.T @ b)
+    rotation = U @ np.diag([1.0, 1.0, np.sign(np.linalg.det(U @ Vt))]) @ Vt
+    return np.degrees(np.arccos(np.clip((np.trace(rotation) - 1.0) / 2.0, -1.0, 1.0)))
 
 
 def _other_reading(hand):
@@ -104,9 +121,10 @@ class HandStream:
             :class:`~rtcosmik.hands.placement.BodyPlacement` is: moves the body
             onto the hands (``Hands.shift``), which are then placed at the
             wrists of the moved body. None: the body stays.
+        fs: the cameras' frame rate.
     """
 
-    def __init__(self, calibration, marker_names, estimator, placement=None):
+    def __init__(self, calibration, marker_names, estimator, placement=None, fs=40.0):
         self.calibration = calibration
         self.estimator = estimator
         self.placement = placement
@@ -117,6 +135,9 @@ class HandStream:
         self._elbows = _side_landmarks(marker_names, "elbow", ("ELB", "MELB"))
         self._hands = _side_landmarks(marker_names, "hand", ("THU", "MID", "PIN"))
         self._said_no_images = False
+        self._fs = fs
+        # Each side's last hand, its trust and how recent it is (_shape).
+        self._past = [None, None]
 
     def __call__(self, frames, views, fused_points, offline=(), advance=1):
         """The :class:`Hands` of one frame set.
@@ -149,6 +170,8 @@ class HandStream:
         if self.placement is not None:
             shift = self.placement(seen, fused_points, advance)
             fused_points = fused_points + shift
+        faded = np.exp(-advance / (self._fs * PAST))
+        self._past = [past and (past[0], past[1] * faded, past[2] * faded) for past in self._past]
         points = np.full((2 * JOINTS, 3), np.nan)
         counts = np.zeros(2, dtype=int)
         err_px = np.full(2, np.nan)
@@ -157,7 +180,8 @@ class HandStream:
             counts[side] = len(observed)
             if not observed:
                 continue
-            joints = self._place(observed, fused_points[self._wrists[side]])
+            weights, shape = self._shape(side, observed)
+            joints = self._place(observed, weights, fused_points[self._wrists[side]]) + shape
             if len(observed) >= 2:
                 err_px[side] = np.mean([np.linalg.norm(self._project(c, joints) - np.asarray(
                     hand["joints2d"], dtype=float), axis=1).mean() for c, hand in observed.items()])
@@ -211,35 +235,61 @@ class HandStream:
                 taken.add(i)
         return sides
 
-    def _place(self, observed, body_wrist):
-        """A hand the views in ``observed`` (``{camera: hand}``) saw, in the world.
+    def _shape(self, side, observed):
+        """The ``side`` hand the views in ``observed`` (``{camera: hand}``) saw:
+        what each view weighs, and the hand's 21 joints from its wrist, turned
+        into the world.
 
-        Its shape is the estimator's 3D one, from its wrist: each view's turned
-        from that camera into the world, averaged, weighted by the estimator's
-        score. Its wrist is where those views saw it in their images, at the
-        body's depth: in each camera, on the ray through the estimator's wrist,
-        as deep as the body's wrist (the midpoint of ``body_wrist``, the side's
-        two fused wrist landmarks); averaged likewise. The estimator's own depth
-        of a hand this small reads about a fifth too close, and joints two views
-        triangulate move in depth along their epipolar lines, unseen in how well
-        the views agree: the fingers stretched. NaN when the body's wrist was
-        not fused.
+        The shape is the estimator's, each view's averaged by its weight: the
+        estimator's score, less the more its hand is turned (:data:`TURNED`)
+        from the other views' and from the last frames' (the median of these
+        turns). Those last frames count too (:data:`PAST_SHARE`), as far as they
+        are to be trusted: as the views agreed with them, fading (:data:`PAST`).
+        """
+        world_R = np.asarray(self.calibration.world_R, dtype=float).reshape(3, 3)
+        shapes = []
+        for camera, hand in observed.items():
+            joints = np.asarray(hand["joints3d"], dtype=float)
+            to_camera = np.asarray(self.calibration.projections[camera], dtype=float)[:, :3] @ world_R.T
+            shapes.append((joints - joints[0]) @ to_camera)
+        last, trust, recent = self._past[side] or (None, 0.0, 0.0)
+        agreement = []
+        for i, shape in enumerate(shapes):
+            others = shapes[:i] + shapes[i + 1:] + ([last] if recent > 0.05 else [])
+            turned = np.median([_turn(shape, other) for other in others]) if others else 0.0
+            agreement.append(1.0 / (1.0 + (turned / TURNED) ** 2) ** 2)
+        weights = [max(float(hand["score"]), 1e-3) * k for hand, k in zip(observed.values(), agreement)]
+        if last is None:
+            # A first hand is trusted once the next frame agrees with it.
+            shape, trust = np.average(shapes, axis=0, weights=weights), 0.0
+        else:
+            shape = np.average(shapes + [last], axis=0, weights=weights + [PAST_SHARE * trust])
+            trust = max(trust, *agreement)
+        self._past[side] = (shape, trust, 1.0)
+        return weights, shape
+
+    def _place(self, observed, weights, body_wrist):
+        """Where the wrist of a hand the views in ``observed`` saw is, in the world.
+
+        Where those views saw it in their images, at the body's depth: in each
+        camera, on the ray through the estimator's wrist, as deep as the body's
+        wrist (the midpoint of ``body_wrist``, the side's two fused wrist
+        landmarks); averaged by their ``weights`` (:meth:`_shape`). The
+        estimator's own depth of a hand this small reads about a fifth too
+        close, and joints two views triangulate move in depth along their
+        epipolar lines, unseen in how well the views agree: the fingers
+        stretched. NaN when the body's wrist was not fused.
         """
         body = np.asarray(body_wrist, dtype=float).mean(axis=0)
-        weights = [max(float(hand["score"]), 1e-3) for hand in observed.values()]
-        shapes, wrists = [], []
+        wrists = []
         for camera, hand in observed.items():
-            to_world = (np.asarray(self.calibration.world_R, dtype=float).reshape(3, 3)
-                        @ np.asarray(self.calibration.projections[camera], dtype=float)[:, :3].T)
-            joints = np.asarray(hand["joints3d"], dtype=float)
-            shapes.append((joints - joints[0]) @ to_world.T)
             ray = cv2.undistortPoints(
                 np.asarray(hand["joints2d"][0], dtype=float).reshape(1, 1, 2),
                 np.asarray(self.calibration.intrinsics[camera], dtype=float),
                 np.asarray(self._distortions[camera], dtype=float))[0, 0]
             depth = self._in_camera(camera, body[None])[0, 2]
             wrists.append(self._to_world(camera, np.append(ray, 1.0)[None] * depth)[0])
-        return np.average(wrists, axis=0, weights=weights) + np.average(shapes, axis=0, weights=weights)
+        return np.average(wrists, axis=0, weights=weights)
 
     def _in_camera(self, camera, world):
         """``world`` points in ``camera``'s frame."""

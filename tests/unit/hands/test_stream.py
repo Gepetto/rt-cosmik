@@ -253,6 +253,121 @@ def test_a_hand_is_where_fah_saw_it_in_the_image_at_the_body_wrists_depth():
     np.testing.assert_allclose(placed - placed[0], SHAPE, atol=1e-9)
 
 
+def _turned(hand, degrees, axis=(0.6, 0.8, 0.0)):
+    """The hand turned about its wrist in its camera's frame: what FAH draws in
+    a box where the hand is hidden."""
+    joints = np.asarray(hand["joints3d"], dtype=float)
+    turn = cv2.Rodrigues(np.radians(degrees) * np.asarray(axis))[0]
+    return dict(hand, joints3d=joints[0] + (joints - joints[0]) @ turn.T)
+
+
+def _degrees_off(points, truth):
+    """The rotation between two hands, each from its wrist."""
+    a, b = points - points.mean(axis=0), truth - truth.mean(axis=0)
+    U, _, Vt = np.linalg.svd(a.T @ b)
+    R = U @ np.diag([1.0, 1.0, np.sign(np.linalg.det(U @ Vt))]) @ Vt
+    return np.degrees(np.arccos(np.clip((np.trace(R) - 1) / 2, -1, 1)))
+
+
+def _replay(frames, calibration=None, **options):
+    """The right hand's points on each frame: ``frames``, the right hand each of
+    the two views saw (None: none), one after another through one stream."""
+    calibration = calibration or _rig()
+    world, views = _body(calibration)
+    fah = FakeFAH(None)
+    stream, points = HandStream(calibration, BODY, fah, **options), []
+    for seen in frames:
+        fah.hands = [[] if hand is None else [hand] for hand in seen]
+        points.append(stream([0, 1], views, world).points[:21])
+    return points
+
+
+def test_a_view_that_loses_the_hand_behind_an_object_does_not_turn_it():
+    # A lab recording: the robot hides the hand from camera 1, whose FAH draws
+    # one there all the same, turned any way, as sure of it as before. The hand
+    # of the frame before tells which of the two views is wrong.
+    calibration = _rig()
+    good = [_fah_hand(calibration, c, _right_hand()) for c in range(2)]
+    hidden = [good[0], _turned(good[1], 73.0)]
+
+    points = _replay([good] * 3 + [hidden] * 40)
+
+    assert max(_degrees_off(frame, _right_hand()) for frame in points) < 10.0
+
+
+def test_of_three_hands_the_one_turned_from_the_others_hardly_counts():
+    # On the very first frame too, without a past.
+    calibration = _rig()
+    third = np.hstack([cv2.Rodrigues(np.array([0.0, np.radians(-15.0), 0.0]))[0], [[0.8], [0.0], [0.1]]])
+    calibration = Calibration(intrinsics=[K] * 3, world_R=calibration.world_R, world_T=calibration.world_T,
+                              projections=np.asarray([*calibration.projections, third]),
+                              distortions=[np.zeros(5)] * 3)
+    world, views = _body(calibration, cameras=(0, 1, 2))
+    seen = [_fah_hand(calibration, c, _right_hand()) for c in range(3)]
+    seen[2] = _turned(seen[2], 73.0)
+
+    hands = HandStream(calibration, BODY, FakeFAH([[hand] for hand in seen]))([0, 1, 2], views, world)
+
+    assert _degrees_off(hands.points[:21], _right_hand()) < 4.0
+
+
+def test_a_hand_that_turns_over_in_one_frame_is_followed_within_a_second():
+    # One view, one frame wrong: the hand stays. It stays so: that is the hand.
+    calibration = _rig()
+    good = [_fah_hand(calibration, 0, _right_hand()), None]
+    over = [_turned(good[0], 90.0), None]
+    turned = _replay([over])[0]
+
+    points = _replay([good] * 5 + [over] + [good] * 5 + [over] * 40)
+
+    assert max(_degrees_off(frame, _right_hand()) for frame in points[:11]) < 15.0
+    assert _degrees_off(points[-1], turned) < 2.0
+
+
+def test_a_bad_first_hand_is_not_held():
+    # A new hand is trusted once the next frame agrees with it.
+    calibration = _rig()
+    good = [_fah_hand(calibration, c, _right_hand()) for c in range(2)]
+    bad = [_turned(good[0], 80.0), _turned(good[1], 80.0)]
+
+    points = _replay([bad] + [good] * 2)
+
+    assert _degrees_off(points[1], _right_hand()) < 2.0
+
+
+def test_a_hand_that_moves_is_not_held_back():
+    # 200 deg/s, 5 deg a frame, seen well: the hand is the one seen now.
+    calibration = _rig()
+    frames, truth = [], []
+    for k in range(20):
+        turn = cv2.Rodrigues(np.radians(5.0 * k) * np.array([0.0, 0.0, 1.0]))[0]
+        truth.append(RIGHT + SHAPE @ turn.T)
+        frames.append([_fah_hand(calibration, c, truth[-1]) for c in range(2)])
+
+    points = _replay(frames, calibration)
+
+    assert max(_degrees_off(frame, hand) for frame, hand in zip(points, truth)) < 1.0
+
+
+def test_the_past_is_forgotten_by_the_clock_not_by_the_call():
+    # A loop that skips camera frames says so (advance): the hand of long ago
+    # does not weigh as the last one.
+    calibration = _rig()
+    world, views = _body(calibration)
+    good, fah = _fah_hand(calibration, 0, _right_hand()), FakeFAH(None)
+    turned = _replay([[_turned(good, 90.0), None]])[0]
+    off = []
+    for advance in (1, 80):
+        stream = HandStream(calibration, BODY, fah)
+        for _ in range(5):
+            fah.hands = [[good], []]
+            stream([0, 1], views, world)
+        fah.hands = [[_turned(good, 90.0)], []]
+        off.append(_degrees_off(stream([0, 1], views, world, advance=advance).points[:21], turned))
+
+    assert off[0] > 60.0 and off[1] < 2.0
+
+
 def test_landmarks_without_the_wrists_are_refused():
     with pytest.raises(ValueError, match="hands need the wrist landmarks.*lacks RMWRI"):
         HandStream(_rig(), ["C7", "RWRI", "LWRI", "LMWRI"], FakeFAH([[], []]))
