@@ -885,9 +885,9 @@ class StubHands:
     def __init__(self):
         self.calls = []
 
-    def __call__(self, frames, views, fused_points, offline=(), advance=1):
+    def __call__(self, frames, views, fused_points, offline=(), advance=1, worn=None):
         self.calls.append({"frames": frames, "views": views, "fused": fused_points,
-                           "offline": offline})
+                           "offline": offline, "worn": worn})
         return Hands(np.full((42, 3), np.nan), np.array([len(self.calls), 0]), np.full(2, np.nan))
 
 
@@ -899,11 +899,13 @@ def test_the_hands_are_estimated_in_the_views_the_person_was_fused_from(stub_sol
                              hands=hands)
     images = [_image(), _image()]
 
-    results = [pipeline.process(images) for _ in views]
+    worn = object()
+    results = [pipeline.process(images, worn=worn) for _ in views]
 
     # Not when nobody was seen; on a LOST frame that saw the person, yes.
     assert [None if r.hands is None else r.hands.views[0] for r in results] == [1, None, 2, 3]
     assert [c["offline"] for c in hands.calls] == [(), (1,), ()]
+    assert all(c["worn"] is worn for c in hands.calls)
     assert hands.calls[0]["frames"] == images and hands.calls[1]["views"] is views[2]
     np.testing.assert_array_equal(hands.calls[2]["fused"], results[3].fused)
     assert ["hands" in r.timings_ms for r in results] == [True, False, True, True]
@@ -918,7 +920,7 @@ class HandsOnTheWrist:
         self._wrist = [list(marker_names).index(name) for name in ("RWRI", "RMWRI")]
         self._unseen, self._calls = set(unseen), 0
 
-    def __call__(self, frames, views, fused_points, offline=(), advance=1):
+    def __call__(self, frames, views, fused_points, offline=(), advance=1, worn=None):
         self._calls += 1
         points = np.full((42, 3), np.nan)
         if self._calls not in self._unseen:
@@ -980,7 +982,7 @@ class HandsBesideTheBody(HandsOnTheWrist):
         super().__init__(marker_names)
         self.advances = []
 
-    def __call__(self, frames, views, fused_points, offline=(), advance=1):
+    def __call__(self, frames, views, fused_points, offline=(), advance=1, worn=None):
         self.advances.append(advance)
         shift = np.tile(self.SHIFT, (len(fused_points), 1))
         return super().__call__(frames, views, fused_points + shift)._replace(shift=shift)

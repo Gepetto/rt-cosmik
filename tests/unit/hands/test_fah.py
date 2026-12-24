@@ -104,3 +104,18 @@ def test_on_the_forearms_fah_finds_the_hands_there_without_its_detector(fah_on_t
         length = np.linalg.norm(arm["wrist"] - arm["elbow"])
         assert np.linalg.norm(np.asarray(hand["joints2d"])[0] - arm["wrist"]) < length
     assert fah_on_the_forearms(image, K, []) == []
+
+
+def test_an_image_without_forearms_is_looked_at_with_the_detector(fah_on_the_forearms, fah_on_the_gpu):
+    # A worn camera's, between two of a fixed one's.
+    image, K = _the_welder()
+    before = fah_on_the_forearms(image, K, FOREARMS)
+
+    hands, detected = fah_on_the_forearms(image, K, None), fah_on_the_gpu(image, K)
+
+    assert [hand["is_right"] for hand in hands] == [hand["is_right"] for hand in detected]
+    for hand, same in zip(hands, detected):
+        np.testing.assert_allclose(hand["joints2d"], same["joints2d"], atol=0.5)
+    after = fah_on_the_forearms(image, K, FOREARMS)
+    for hand, same in zip(after, before):
+        np.testing.assert_allclose(hand["joints2d"], same["joints2d"], atol=0.5)

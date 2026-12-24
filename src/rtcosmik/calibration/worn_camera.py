@@ -5,7 +5,7 @@ cameras, whose calibration is known, place it in the world (:func:`place_marker`
 each image of the worn camera that shows it then gives that camera's pose
 (:class:`WornCamera`).
 """
-from typing import NamedTuple
+from typing import NamedTuple, Optional
 
 import cv2
 import numpy as np
@@ -30,6 +30,17 @@ class Marker(NamedTuple):
     R: np.ndarray
     t: np.ndarray
     error_px: float
+
+
+class WornView(NamedTuple):
+    """One image of the worn camera, for the hands
+    (:class:`~rtcosmik.hands.stream.HandStream`): the image as it came, the
+    camera's calibration (``dist_coeffs`` or None), and its ``pose`` then
+    (:meth:`WornCamera.pose`), None when it is not known: the image is not used."""
+    image: np.ndarray
+    camera_matrix: np.ndarray
+    dist_coeffs: Optional[np.ndarray]
+    pose: Optional[np.ndarray]
 
 
 def _turn(a, b):

@@ -56,16 +56,7 @@ class BodyPlacement:
     def __init__(self, calibration, marker_names, fs):
         self._fs = fs
         self._wrists = _side_landmarks(marker_names)
-        self._cameras = []
-        world_R = np.asarray(calibration.world_R, dtype=float).reshape(3, 3)
-        world_T = np.asarray(calibration.world_T, dtype=float).reshape(3)
-        for c in range(calibration.num_cameras):
-            K = np.asarray(calibration.intrinsics[c], dtype=float)
-            P = np.asarray(calibration.projections[c], dtype=float)
-            R = P[:, :3] @ world_R.T
-            distortion = (np.zeros(5) if calibration.distortions is None
-                          else np.asarray(calibration.distortions[c], dtype=float))
-            self._cameras.append((K, distortion, R, K @ np.c_[R, P[:, 3] - R @ world_T]))
+        self._cameras = [self._camera(calibration, c) for c in range(calibration.num_cameras)]
         # What each landmark takes of the right side's offset and of the left's.
         self._shares = np.full((len(marker_names), 2), 0.5)
         elbows = _side_landmarks(marker_names, "elbow", ("ELB", "MELB"))
@@ -76,17 +67,34 @@ class BodyPlacement:
         self._offsets = np.zeros((2, 3))
         self._covariances = np.tile(OFFSET ** 2 * np.eye(3), (2, 1, 1))
 
-    def __call__(self, seen, fused_points, advance=1):
+    @staticmethod
+    def _camera(calibration, c):
+        """Camera ``c``: its K, its distortion, its turn from the world and its projection."""
+        world_R = np.asarray(calibration.world_R, dtype=float).reshape(3, 3)
+        world_T = np.asarray(calibration.world_T, dtype=float).reshape(3)
+        K = np.asarray(calibration.intrinsics[c], dtype=float)
+        P = np.asarray(calibration.projections[c], dtype=float)
+        R = P[:, :3] @ world_R.T
+        distortion = (np.zeros(5) if calibration.distortions is None
+                      else np.asarray(calibration.distortions[c], dtype=float))
+        return K, distortion, R, K @ np.c_[R, P[:, 3] - R @ world_T]
+
+    def __call__(self, seen, fused_points, advance=1, calibration=None):
         """The move of each landmark, (J, 3) in the world frame.
 
         Args:
             seen: per camera, the hands it saw, ``{side: hand}``, 0 right, 1 left.
             fused_points: the fused body landmarks, (J, 3) in the world frame.
             advance: the camera frames since the previous call.
+            calibration: the cameras of ``seen`` when a worn one was added to
+                the rig's (:meth:`~rtcosmik.calibration.Calibration.with_camera`),
+                where it is in this frame.
         """
         fused_points = np.asarray(fused_points, dtype=float)
+        cameras = self._cameras + [self._camera(calibration, c)
+                                   for c in range(len(self._cameras), len(seen))]
         for side in range(2):
-            views = [(self._cameras[c], hands[side]) for c, hands in enumerate(seen) if side in hands]
+            views = [(cameras[c], hands[side]) for c, hands in enumerate(seen) if side in hands]
             wrist = fused_points[self._wrists[side]].mean(axis=0)
             self._forget(side, advance)
             if len(views) >= 2 and np.isfinite(wrist).all():

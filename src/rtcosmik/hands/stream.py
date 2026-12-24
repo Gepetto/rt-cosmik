@@ -118,8 +118,9 @@ class HandStream:
             ``is_right``, ``wrist`` and ``elbow`` (px in the image as the lens
             bent it; the midpoints of the two landmarks of each); a forearm
             whose hand NLF is unsure of in that view (:data:`HAND_SEEN`) is left
-            out. A front end without uncertainties leaves none out.
-        placement: a callable ``(seen, fused_points, advance) -> shift``, as
+            out. A front end without uncertainties leaves none out. None for a
+            worn camera's image: the estimator then looks for the hands itself.
+        placement: a callable ``(seen, fused_points, advance, calibration) -> shift``, as
             :class:`~rtcosmik.hands.placement.BodyPlacement` is: moves the body
             onto the hands (``Hands.shift``), which are then placed at the
             wrists of the moved body. None: the body stays.
@@ -130,12 +131,13 @@ class HandStream:
     """
 
     def __init__(self, calibration, marker_names, estimator, placement=None, fs=40.0, length=None):
-        self.calibration = calibration
+        self._rig = calibration
+        self._use(calibration)
         self.estimator = estimator
         self.placement = placement
-        cameras = calibration.num_cameras
-        self._distortions = (calibration.distortions if calibration.distortions is not None
-                             else [np.zeros(5)] * cameras)
+        # The body's last move, the mean of its landmarks': one hand found then
+        # helps find the other in a worn camera's image.
+        self._moved = 0.0
         self._wrists = _side_landmarks(marker_names)
         self._elbows = _side_landmarks(marker_names, "elbow", ("ELB", "MELB"))
         self._hands = _side_landmarks(marker_names, "hand", ("THU", "MID", "PIN"))
@@ -145,7 +147,13 @@ class HandStream:
         # Each side's last hand, its trust and how recent it is (_shape).
         self._past = [None, None]
 
-    def __call__(self, frames, views, fused_points, offline=(), advance=1):
+    def _use(self, calibration):
+        """The cameras of the frame in hand: the rig's, and the worn one if any."""
+        self.calibration = calibration
+        self._distortions = (calibration.distortions if calibration.distortions is not None
+                             else [np.zeros(5)] * calibration.num_cameras)
+
+    def __call__(self, frames, views, fused_points, offline=(), advance=1, worn=None):
         """The :class:`Hands` of one frame set.
 
         Args:
@@ -156,8 +164,12 @@ class HandStream:
             fused_points: the fused body landmarks, (J, 3) in the world frame.
             offline: the cameras that gave no image.
             advance: the camera frames since the previous call.
+            worn: the image of a camera the person wears, with its pose
+                (:class:`~rtcosmik.calibration.worn_camera.WornView`), or None:
+                one more view of the hands. It sees no body: the fused one, where
+                it lands in that image, tells whose hands are there and which.
         """
-        cameras = self.calibration.num_cameras
+        cameras = self._rig.num_cameras
         if frames is None:
             if not self._said_no_images:
                 LOGGER.warning("[HANDS] the frames come without images: no hands are estimated")
@@ -172,9 +184,17 @@ class HandStream:
             hands = self.estimator(frames[c], self.calibration.intrinsics[c], self._arms(
                 c, views.keypoints[c], None if views.uncertainties is None else views.uncertainties[c]))
             seen[c] = self._sides(c, hands, views.keypoints[c])
+        if worn is None or worn.pose is None:
+            self._use(self._rig)
+        else:
+            self._use(self._rig.with_camera(worn.camera_matrix, worn.dist_coeffs, worn.pose))
+            seen.append(self._sides(cameras, self.estimator(worn.image, worn.camera_matrix, None),
+                                    self._on_pinhole(cameras, fused_points + self._moved)))
+            cameras += 1
         shift = None
         if self.placement is not None:
-            shift = self.placement(seen, fused_points, advance)
+            shift = self.placement(seen, fused_points, advance, self.calibration)
+            self._moved = shift.mean(axis=0)
             fused_points = fused_points + shift
         faded = np.exp(-advance / (self._fs * PAST))
         self._past = [past and (past[0], past[1] * faded, past[2] * faded) for past in self._past]
@@ -314,6 +334,16 @@ class HandStream:
             calibration.world_R).reshape(3, 3)
         P = np.asarray(calibration.projections[camera])
         return reference @ P[:, :3].T + P[:, 3]
+
+    def _on_pinhole(self, camera, world):
+        """Where ``world`` points land in ``camera``'s image without its lens, as
+        the front end's pixels are; infinitely far for those behind it or not known."""
+        points = self._in_camera(camera, world)
+        pixels = np.full((len(points), 2), np.inf)
+        ahead = points[:, 2] > 0
+        K = np.asarray(self.calibration.intrinsics[camera], dtype=float)
+        pixels[ahead] = points[ahead, :2] / points[ahead, 2:] * [K[0, 0], K[1, 1]] + K[:2, 2]
+        return pixels
 
     def _to_world(self, camera, points):
         """``camera``-frame ``points`` in the world."""

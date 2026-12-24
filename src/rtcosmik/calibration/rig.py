@@ -40,6 +40,21 @@ class Calibration:
     def num_cameras(self):
         return len(self.projections)
 
+    def with_camera(self, camera_matrix, dist_coeffs, pose):
+        """This calibration with one more camera, the last, at ``pose``: (3, 4),
+        world to camera (m). ``dist_coeffs``: its distortion, or None."""
+        pose = np.asarray(pose, dtype=float)
+        world = np.c_[np.reshape(self.world_R, (3, 3)), np.ravel(self.world_T)]
+        projection = pose @ np.vstack([world, [0.0, 0.0, 0.0, 1.0]])
+        none = np.zeros(5)
+        return Calibration(
+            intrinsics=[*self.intrinsics, camera_matrix],
+            projections=np.concatenate([self.projections, projection[None]]),
+            world_R=self.world_R, world_T=self.world_T,
+            distortions=[*(self.distortions if self.distortions is not None
+                           else [none] * self.num_cameras),
+                         none if dist_coeffs is None else dist_coeffs])
+
     @classmethod
     def load(cls, folder, cameras, require_world_pose=False):
         """The calibration of ``cameras`` (calibration ids) in ``folder``.

@@ -41,7 +41,11 @@ class FAHEstimator:
             hand in any box, there or not: the stream gives it only the
             forearms whose hand NLF is sure of. The fingertips are not
             stretched to the detector's outline of the hand, which there is
-            none of.
+            none of. An image given without forearms (``arms`` None: a worn
+            camera's) is looked at with the detector all the same: from the
+            head, a forearm is seen from its end, and on OakInk2's eight people
+            the hand in its box was right in 68 % of the images, for 90 % with
+            the detector.
 
     Raises:
         RuntimeError: FAH is not installed.
@@ -80,6 +84,9 @@ class FAHEstimator:
 
     def __call__(self, image, K, arms=()):
         if self._forearms is None:
+            return self._model(image, K)
+        self._model.method.schedule = None if arms is None else self._forearms
+        if arms is None:
             return self._model(image, K)
         rois = self._wrist_rois([dict(arm, length=float(np.linalg.norm(
             np.asarray(arm["wrist"]) - np.asarray(arm["elbow"])))) for arm in arms], hw=image.shape[:2])

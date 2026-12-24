@@ -336,7 +336,7 @@ class FramePipeline:
         self._calibrated_frame = None
         self._logger.info("[IK] recalibrating on the next frame the person is tracked in")
 
-    def process(self, frames, advance=1):
+    def process(self, frames, advance=1, worn=None):
         """Run one synchronized set of frames (one per camera, in reference order).
 
         ``advance``: how many camera frames (at ``settings.fs``) went by since
@@ -345,6 +345,10 @@ class FramePipeline:
         (:class:`~rtcosmik.filtering.iir.MarkerFilter`): a loop that falls
         behind does not make them lag more. After a gap they restart from the
         returning frame, whatever ``advance`` is.
+
+        ``worn``: the image of a camera the person wears, taken with these, and
+        its pose (:class:`~rtcosmik.calibration.worn_camera.WornView`), for the
+        hands only; None without one.
 
         On the first fused frame after a gap (one or more LOST frames), once
         calibrated, the filter restarts from that frame, whatever the gap's
@@ -419,7 +423,8 @@ class FramePipeline:
             # In the views the person was fused from only: the others may show
             # someone else's hands, or none, or a black image.
             hands = self._hands(frames, views, fused.points, offline=tuple(
-                c for c in range(self.calibration.num_cameras) if c not in fused_views), advance=advance)
+                c for c in range(self.calibration.num_cameras) if c not in fused_views),
+                advance=advance, worn=worn)
             if hands.shift is not None:
                 fused = fused._replace(points=fused.points + hands.shift)
             timings["hands"] = (time.perf_counter() - t_hands) * 1e3
