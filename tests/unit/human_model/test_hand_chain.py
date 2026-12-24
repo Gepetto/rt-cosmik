@@ -10,7 +10,7 @@ import pytest
 
 from rtcosmik.hands.stream import HAND_MARKERS
 from rtcosmik.human_model.hand_chain import (HAND_JOINTS, add_hand_chains, chain_lengths,
-                                             default_hand_lengths, hand_lengths_from_markers,
+                                             default_hand_lengths, hand_length, hand_lengths_from_markers,
                                              hand_visuals, joint_indices, retarget, scale_hand_chains,
                                              with_hands)
 
@@ -291,6 +291,12 @@ def test_joints_are_found_by_name_in_any_order(model):
     assert len(iq) == len(iv) == len(HAND_JOINTS)
     with pytest.raises(ValueError, match="right_wrist_W"):
         joint_indices(model, ["right_wrist_W"])
+
+
+@pytest.mark.parametrize("height, gender", [(1.60, "f"), (1.75, "m"), (1.95, "m")])
+def test_a_persons_hand_is_as_long_as_their_models(body, height, gender):
+    base, bones = chain_lengths(with_hands(body, height, gender), "right")["MIDDLE"]
+    assert hand_length(height, gender) == pytest.approx(np.linalg.norm(base) + sum(bones))
 
 
 def test_a_chains_lengths_are_read_from_the_model_whatever_built_it(body):

@@ -23,6 +23,8 @@ HAND_MARKERS = tuple(name for side in "RL" for name in
                      [f"{side}HAND_WRIST"] + [f"{side}{finger}{k}" for finger in FINGERS
                                               for k in range(1, 5)])
 JOINTS = 21
+#: The joints a hand's length is measured along: the wrist, the middle finger's.
+_LENGTH = [0, 9, 10, 11, 12]
 #: How far a hand's wrist may be from the tracked person's wrist in an image, in
 #: the hand's own box sizes, to be theirs: farther, it is someone else's.
 SIDE_GATE = 2.0
@@ -122,9 +124,12 @@ class HandStream:
             onto the hands (``Hands.shift``), which are then placed at the
             wrists of the moved body. None: the body stays.
         fs: the cameras' frame rate.
+        length: the person's hand, from the wrist to the middle finger's tip
+            joint after joint (m): a hand the estimator draws smaller is given
+            that size. None: the estimator's size.
     """
 
-    def __init__(self, calibration, marker_names, estimator, placement=None, fs=40.0):
+    def __init__(self, calibration, marker_names, estimator, placement=None, fs=40.0, length=None):
         self.calibration = calibration
         self.estimator = estimator
         self.placement = placement
@@ -136,6 +141,7 @@ class HandStream:
         self._hands = _side_landmarks(marker_names, "hand", ("THU", "MID", "PIN"))
         self._said_no_images = False
         self._fs = fs
+        self._length = length
         # Each side's last hand, its trust and how recent it is (_shape).
         self._past = [None, None]
 
@@ -245,6 +251,13 @@ class HandStream:
         from the other views' and from the last frames' (the median of these
         turns). Those last frames count too (:data:`PAST_SHARE`), as far as they
         are to be trusted: as the views agreed with them, fading (:data:`PAST`).
+
+        It is no smaller than the person's (``length``). The estimator draws a
+        small, distant hand too small: 15 cm long on COMFI and on a lab
+        recording, where the person's height gives 16 to 18; given that length,
+        the lab recording's is 2.6 px from where the views saw it, for 4.2 px.
+        It draws a larger one as long as it is, within 4 % (OakInk2, SHOW3D),
+        nearer than the height tells on OakInk2: that one keeps its size.
         """
         world_R = np.asarray(self.calibration.world_R, dtype=float).reshape(3, 3)
         shapes = []
@@ -266,6 +279,9 @@ class HandStream:
             shape = np.average(shapes + [last], axis=0, weights=weights + [PAST_SHARE * trust])
             trust = max(trust, *agreement)
         self._past[side] = (shape, trust, 1.0)
+        if self._length is not None:
+            own = np.linalg.norm(np.diff(shape[_LENGTH], axis=0), axis=1).sum()
+            shape = shape * max(1.0, self._length / own)
         return weights, shape
 
     def _place(self, observed, weights, body_wrist):

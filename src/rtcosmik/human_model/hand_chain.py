@@ -190,8 +190,19 @@ def with_hands(model, height, gender):
     The one place a model gets its hands, for the solver and the generated OCP
     alike; a body model that comes with them would only need its hand markers.
     """
+    return add_hand_chains(model, _hand_lengths(height, gender))
+
+
+def hand_length(height, gender):
+    """How long (m) that person's hand is in :func:`with_hands`, from the wrist
+    to the middle finger's tip, joint after joint."""
+    base, bones = _hand_lengths(height, gender)["MIDDLE"]
+    return float(np.linalg.norm(base) + sum(bones))
+
+
+def _hand_lengths(height, gender):
     length = HAND_LENGTH_PER_HEIGHT["f" if gender == "f" else "m"] * height
-    return add_hand_chains(model, default_hand_lengths(length, BREADTH_PER_LENGTH * length))
+    return default_hand_lengths(length, BREADTH_PER_LENGTH * length)
 
 
 def add_hand_chains(model, lengths):

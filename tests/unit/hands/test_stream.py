@@ -197,6 +197,51 @@ def test_a_hand_one_view_sees_keeps_its_shape_at_the_body_wrist():
     assert hands.views.tolist() == [1, 0] and np.isnan(hands.err_px).all()
 
 
+def _length(hand):
+    """From the wrist to the middle finger's tip, joint after joint."""
+    return np.linalg.norm(np.diff(hand[[0, 9, 10, 11, 12]], axis=0), axis=1).sum()
+
+
+@pytest.mark.parametrize("length", [0.15, 0.19])
+def test_hands_drawn_too_small_are_given_the_persons_size(length):
+    # FAH takes a small, distant hand for a smaller one, by a fifth or so, and
+    # not the same in every view: only the size changes, about the wrist.
+    calibration = _rig()
+    world, views = _body(calibration)
+    right, left = _right_hand(), _left_hand()
+    seen = [[_fah_hand(calibration, c, right, True), _fah_hand(calibration, c, left, False)] for c in range(2)]
+    for c, size in enumerate((0.82, 0.7)):
+        for hand in seen[c]:
+            hand["joints3d"] = size * hand["joints3d"]
+    stream = HandStream(calibration, BODY, FakeFAH(seen), length=length)
+
+    for _ in range(3):                                   # nor does it drift with the frames
+        hands = stream([0, 1], views, world)
+        for points, truth, wrist in ((hands.points[:21], right, RIGHT), (hands.points[21:], left, LEFT)):
+            assert _length(points) == pytest.approx(length)
+            np.testing.assert_allclose(points, wrist + (truth - wrist) * length / _length(truth), atol=1e-6)
+
+
+def test_a_hand_larger_than_the_persons_height_tells_keeps_its_size():
+    # Seen close, FAH's size is nearer the truth than the height's.
+    calibration = _rig()
+    good = [_fah_hand(calibration, c, _right_hand()) for c in range(2)]
+
+    points = _replay([good], length=0.9 * _length(SHAPE))
+
+    np.testing.assert_allclose(points[0], _right_hand(), atol=1e-6)
+
+
+def test_views_that_disagree_do_not_shrink_the_hand():
+    # Averaged, two hands turned from each other make a shorter one.
+    calibration = _rig()
+    good = [_fah_hand(calibration, c, _right_hand()) for c in range(2)]
+
+    points = _replay([[good[0], _turned(good[1], 40.0)]] * 3, length=0.19)
+
+    assert [_length(hand) for hand in points] == pytest.approx([0.19] * 3)
+
+
 def test_an_offline_camera_gives_no_hand():
     calibration = _rig()
     world, views = _body(calibration)

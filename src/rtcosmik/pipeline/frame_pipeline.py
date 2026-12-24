@@ -31,6 +31,7 @@ import numpy as np
 from rtcosmik.ergonomics.reba import PostureReba
 from rtcosmik.filtering.iir import MarkerFilter
 from rtcosmik.human_model.collision_body import LAYOUT, fit_collision_body, surface_points
+from rtcosmik.human_model.hand_chain import hand_length
 from rtcosmik.pipeline.solver import HumanSolver
 from rtcosmik.fusion import FUSION_RULES, Fusion
 from rtcosmik.hands.placement import BodyPlacement, surface_shift
@@ -257,7 +258,9 @@ class FramePipeline:
             hands = HandStream(calibration, settings.marker_names,
                                FAHEstimator(settings.fah_dir, settings.hand_boxes),
                                BodyPlacement(calibration, settings.marker_names, settings.fs),
-                               fs=settings.fs)
+                               fs=settings.fs, length=hand_length(
+                                   settings.human_height if height is None else height,
+                                   settings.human_gender if gender is None else gender))
         self._hands = hands
         self._hand_filter = None if hands is None else HandFilter(settings.marker_names, settings)
         if not front_end:

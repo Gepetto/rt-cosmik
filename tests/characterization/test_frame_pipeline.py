@@ -5,6 +5,7 @@ with an injected front end and compares to ``reference.npz``, which was written
 by today's chain (see replay.py). The behaviour tests use synthetic views and
 stub the solver, so they run without the fixture.
 """
+import dataclasses
 import json
 import logging
 import types
@@ -1034,6 +1035,34 @@ def test_fah_hands_without_fah_are_refused_before_the_front_end_loads(stub_solve
     monkeypatch.setattr(estimator, "EstimatorFrontEnd", lambda *a, **k: pytest.fail("loaded"))
     with pytest.raises(RuntimeError, match="hand_estimator = 'fah' needs FAH"):
         FramePipeline(_settings_with(hand_estimator="fah"), _calibration())
+
+
+@pytest.mark.parametrize("subject, person", [((1.60, 55.0, "f"), (1.60, "f")), (None, None),
+                                             ((None, None, None), None)])
+def test_fahs_small_hands_are_given_the_size_of_the_persons_model(stub_solver, monkeypatch, subject, person):
+    from rtcosmik.config_loader import settings
+    from rtcosmik.human_model.hand_chain import hand_length
+    import rtcosmik.hands.fah as fah
+    K = np.array([[700.0, 0.0, 640.0], [0.0, 700.0, 360.0], [0.0, 0.0, 1.0]])
+    joints = np.array([0.0, 0.0, 3.0]) + np.random.default_rng(1).normal(scale=0.01, size=(21, 3))
+    pixels = joints[:, :2] / joints[:, 2:] * 700.0 + [640.0, 360.0]
+    hand = {"is_right": True, "score": 0.9, "joints2d": pixels, "joints3d": joints,
+            "bbox": np.concatenate([pixels.min(axis=0), pixels.max(axis=0)])}
+    monkeypatch.setattr(fah, "FAHEstimator", lambda *a, **k: lambda image, K, arms: [hand])
+    body = _seen()
+    body = body._replace(keypoints=[np.tile(pixels[0], (J, 1))] * C,
+                         poses3d=[pose + [0.0, 0.0, 3.0] for pose in body.poses3d])
+    pipeline = FramePipeline(_settings_with(hand_estimator="fah"),
+                             dataclasses.replace(_calibration(), intrinsics=[K] * C), subject=subject,
+                             front_end=RecordedFrontEnd([body]))
+
+    # _calibration's cameras are all at one place: only one sees the hand.
+    points = pipeline.process([np.full((2, 2, 3), 9, np.uint8)] + [None] * (C - 1)).hands.points
+    drawn = points[:21] if np.isfinite(points[:21]).all() else points[21:]
+
+    height, gender = person or (settings.human_height, settings.human_gender)
+    assert np.linalg.norm(np.diff(drawn[[0, 9, 10, 11, 12]], axis=0), axis=1).sum() == pytest.approx(
+        hand_length(height, gender))
 
 
 def test_the_ik_fits_the_hands_it_is_given(stub_solver):
