@@ -31,6 +31,8 @@ FRAMES = 80
 #: joint moves its one marker 2 cm per radian: 3.75 deg off at most, for good
 #: (median 0.27 deg).
 TOLERANCE_DEG = {"mhe-acados": 1.0, "mhe-fatrop-c": 4.0, "mhe-fatrop-python": 4.0, "sbs": 1.0}
+#: Frames a hand takes to weigh fully once seen, and nothing once lost (0.4 s).
+LOST = 16
 
 
 @pytest.fixture(params=[("mhe", "acados", "c"), ("mhe", "fatrop", "c"), ("mhe", "fatrop", "python"),
@@ -125,7 +127,8 @@ def test_a_thumb_close_to_the_palm_is_followed(subject_and_frame, request):
 
 
 def test_a_hand_no_frame_of_the_horizon_saw_keeps_its_fingers(subject_and_frame, request):
-    # The MHE still estimates a hand its older nodes saw; then it holds it.
+    # A hand just lost is eased out, and the MHE still estimates one its older
+    # nodes have; then its fingers are held.
     subject, frame = subject_and_frame
     solver = _solver(subject, hands=True)
     q = solver.solve(frame)
@@ -135,7 +138,7 @@ def test_a_hand_no_frame_of_the_horizon_saw_keeps_its_fingers(subject_and_frame,
     left = {name: xyz for name, xyz in _hand_markers(solver, q, then).items() if name[0] == "L"}
     for k in range(1, FRAMES + 1):             # the right hand gone, the left hand moved
         solver.solve({**frame, **left})
-        if k == solver.settings.N:
+        if k == LOST + solver.settings.N:
             held = solver.fingers.copy()
     right = np.arange(len(HAND_JOINTS)) < len(HAND_JOINTS) // 2
     assert np.array_equal(solver.fingers[right], held[right])
@@ -166,7 +169,7 @@ def test_a_hand_drawn_small_and_off_the_wrist_is_fitted_at_the_models_size(subje
 def test_a_hand_seen_again_is_weighed_in_and_one_seen_throughout_is_not(subject_and_frame, request, monkeypatch):
     # Against the same solver weighing a hand fully as soon as it is seen
     # (HAND_RAMP_SECONDS 0): a hand seen from the calibration on is fitted alike;
-    # once gone for a frame, it moves less towards its new fingers in the first
+    # once gone for good, it moves less towards its new fingers in the first
     # frame back, and gets there all the same. Every IK moves the fingers some
     # way only in a frame (the sample-by-sample one at most about 0.1 rad), so
     # the first frame back moves less, not 1/16 as much.
@@ -183,11 +186,12 @@ def test_a_hand_seen_again_is_weighed_in_and_one_seen_throughout_is_not(subject_
     for _ in range(FRAMES):
         eased.solve(before), at_once.solve(before)
     assert np.array_equal(eased.fingers, at_once.fingers)
-    eased.solve(frame), at_once.solve(frame)
-    start = eased.fingers.copy()
+    for _ in range(LOST + 1):
+        eased.solve(frame), at_once.solve(frame)
+    starts = [solver.fingers.copy() for solver in (eased, at_once)]
     eased.solve(after), at_once.solve(after)
-    moved = lambda solver: np.abs(solver.fingers - start).max()
-    assert moved(eased) < 0.8 * moved(at_once)
+    moved = [np.abs(solver.fingers - start).max() for solver, start in zip((eased, at_once), starts)]
+    assert moved[0] < 0.8 * moved[1]
     for _ in range(FRAMES):
         eased.solve(after)
     assert np.degrees(np.abs(eased.fingers - then)).max() < request.node.tolerance
@@ -243,3 +247,56 @@ def test_the_wrist_bends_with_a_hand_seen_against_the_bodys_hand_landmarks(subje
     for _ in range(FRAMES):
         back = solver.solve(frame)
     assert np.degrees(np.abs(back[wrists] - q[wrists])).max() < 2.0
+
+
+def _bent_hands(solver, frame):
+    """Settle ``solver`` on hands bent 30 deg from where the body's hand landmarks
+    of ``frame`` have them. Returns the wrists' angles before and then, their
+    indices, and the frame with the hands."""
+    for _ in range(FRAMES):
+        q = solver.solve(frame)
+    wrists = [solver.model.joints[solver.model.getJointId(f"{side}_wrist_Z")].idx_q
+              for side in ("right", "left")]
+    bent = q.copy()
+    bent[wrists] -= np.radians(30)
+    seen = {**frame, **_hand_markers(solver, bent, _fingers(solver, 5))}
+    for _ in range(FRAMES):
+        followed = solver.solve(seen)
+    return q[wrists], followed[wrists], wrists, seen
+
+
+def test_a_hand_lost_for_three_frames_does_not_jerk(subject_and_frame):
+    # On a lab recording, a hand in plain view was lost for 1 to 4 frames 59
+    # times in 80 s: the body's landmarks, weighing fully at once, turned the
+    # palm by 25 deg (median), and it came back.
+    subject, frame = subject_and_frame
+    solver = _solver(subject, hands=True)
+    _, followed, wrists, seen = _bent_hands(solver, frame)
+    angles = [solver.solve(f)[wrists] for f in [frame] * 3 + [seen] * 5]
+    # 21 deg when it was dropped at once.
+    assert np.degrees(np.abs(np.array(angles) - followed)).max() < 8.0
+
+
+def test_a_hand_lost_for_good_is_let_go_step_by_step(subject_and_frame):
+    subject, frame = subject_and_frame
+    solver = _solver(subject, hands=True)
+    flat, followed, wrists, _ = _bent_hands(solver, frame)
+    angles = np.degrees([followed] + [solver.solve(frame)[wrists] for _ in range(2 * LOST)])
+    assert np.abs(np.diff(angles, axis=0)).max() < 6.0
+    assert np.abs(angles[-1] - np.degrees(flat)).max() < 3.0
+
+
+def test_a_hand_seen_before_a_gap_does_not_come_back_after_it(subject_and_frame):
+    subject, frame = subject_and_frame
+    solver = _solver(subject, hands=True)
+    flat, _, wrists, _ = _bent_hands(solver, frame)
+    angles = [solver.start_trial(frame)[wrists]] + [solver.solve(frame)[wrists] for _ in range(5)]
+    assert np.degrees(np.abs(np.array(angles) - flat)).max() < 3.0
+
+
+def test_a_hand_never_seen_changes_nothing(subject_and_frame):
+    subject, frame = subject_and_frame
+    alone, solver = _solver(subject, hands=False), _solver(subject, hands=True)
+    for _ in range(5):
+        q, q_alone = solver.solve(frame), alone.solve(frame)
+    assert np.degrees(np.abs(q[7:] - q_alone[7:])).max() < 0.5

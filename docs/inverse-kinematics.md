@@ -196,11 +196,16 @@ angles are written after the body's ([Outputs](outputs.md#joint_anglescsv)).
 - **Weighed where seen.** In the moving-horizon problem, a hand's markers weigh
   nothing at the frames of the horizon that did not see the hand. Once no frame
   of the horizon saw it, its fingers keep their last angles.
-- **Weighed in.** A hand seen again weighs `k / 16` (0.4 s at 40 fps) in the
+- **Weighed in, and out.** A hand seen again weighs `k / 16` (0.4 s at 40 fps) in the
   `k`-th frame since, so the fingers ease to where FAH now puts them instead of
   jumping there. On a lab recording, over 82 returns of a hand, the largest
   change of its finger angles from the last frame it was seen to the first frame
   back fell from 72° to 46° (90th percentile 40° to 22°).
+  A hand lost keeps its last shape, at the model's wrist, and loses its weight by
+  the same steps; seen again before that, it goes on from the weight it had. A
+  hand in plain view is often lost for a few frames: on a lab recording,
+  the palm of the hand most often lost turned by more than 15° in a frame 11
+  times per 1000 frames instead of 36.
   The sample-by-sample IK has no weights: it is given the hand that fraction of
   the way from the model's hand to the measured one, the body's hand landmarks
   their weight of it, and the two wrist landmarks until the hand counts fully.
