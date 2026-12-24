@@ -56,6 +56,17 @@ Visualization Manager:
       Namespaces:
         rtcosmik_markers: true
     - Class: rviz_default_plugins/MarkerArray
+      Name: Hand Markers
+      Enabled: true
+      Topic:
+        Value: /rtcosmik/hand_markers
+        Depth: 1
+        Durability Policy: Volatile
+        History Policy: Keep Last
+        Reliability Policy: Reliable
+      Namespaces:
+        rtcosmik_hand_markers: true
+    - Class: rviz_default_plugins/MarkerArray
       Name: Collision Capsules
       Enabled: true
       Topic:

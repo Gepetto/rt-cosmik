@@ -81,6 +81,7 @@ the calibrated ids. This is RT-COSMIK's own selection
 | `/rtcosmik/q` | `Float64MultiArray` | full configuration vector |
 | `/rtcosmik/joint_states` | `JointState` | for `robot_state_publisher` |
 | `/rtcosmik/markers` | `MarkerArray` | estimated markers |
+| `/rtcosmik/hand_markers` | `MarkerArray` | with `hand_estimator` only: each hand's measured joints |
 | `/rtcosmik/collision_poses` | `PoseArray` | collision capsule poses |
 | `/rtcosmik/collision_markers` | `MarkerArray` | the same, drawable |
 | `/rtcosmik/collision_pose/<capsule>` | `Pose` | one capsule's pose |
@@ -89,6 +90,9 @@ the calibrated ids. This is RT-COSMIK's own selection
 The node also writes a scaled URDF for the calibrated subject and hands it to
 `robot_state_publisher`, so RViz shows a body the right size rather than the
 default one.
+
+With `hand_estimator`, the URDF, the joint states and TF have the fingers:
+`docs/howto/ros2.md`, "The hands".
 
 The collision body is twenty capsules fitted to the person's own surface, 2 s
 after calibration (nothing is published on the collision topics until then):

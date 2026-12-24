@@ -273,31 +273,25 @@ def joint_indices(model, names):
             np.concatenate([np.arange(j.idx_v, j.idx_v + j.nv) for j in joints]))
 
 
-#: The capsules :func:`hand_visuals` draws: their radius, a fraction of the
+#: The capsules of :func:`hand_links`: their radius, a fraction of the
 #: wrist's distance to the middle finger's base.
 CAPSULE_PER_PALM = 0.08
 
 
-def hand_visuals(model, visual_model):
-    """A copy of the body's ``visual_model`` for ``model``, the body with its
-    hands' chains (:func:`add_hand_chains`, which keeps the body's joints and
-    frames where they were), each hand's mesh, a hand whose fingers do not
-    bend, replaced by the chain's: a capsule a link between two of its markers,
-    in the mesh's colour. A phalanx moves with its joint; the palm, from the
-    wrist to each digit's base and across the knuckles, with the wrist. A model
-    that comes with hand meshes keeps its own.
+def hand_links(model):
+    """The links of the hands' chains of ``model`` (:func:`add_hand_chains`), as
+    the capsules that draw them: ``[(name, joint, start, end, radius)]``, a
+    capsule between two of its markers, whose names make its own, in the frame
+    of the joint (an index) it moves with. A phalanx moves with its joint; the
+    palm, from the wrist to each digit's base and across the knuckles, with the
+    wrist.
     """
     data = model.createData()
     pin.framesForwardKinematics(model, data, pin.neutral(model))
     at = lambda name: data.oMf[model.getFrameId(name)].translation
-    wrists = {model.getJointId(f"{side}_wrist_X"): (side, prefix) for side, prefix in SIDES}
-    visuals, colours = pin.GeometryModel(), {}
-    for geometry in visual_model.geometryObjects:
-        if geometry.parentJoint in wrists:
-            colours[geometry.parentJoint] = geometry.meshColor
-        else:
-            visuals.addGeometryObject(geometry)
-    for wrist, (side, prefix) in wrists.items():
+    capsules = []
+    for side, prefix in SIDES:
+        wrist = model.getJointId(f"{side}_wrist_X")
         links = [("HAND_WRIST", f"{digit}1", wrist) for digit in FINGERS] + [("INDEX1", "PINKY1", wrist)]
         for digit in FINGERS:
             # Link k, from the digit's marker k to k + 1, moves with its joint k
@@ -307,10 +301,29 @@ def hand_visuals(model, visual_model):
         radius = CAPSULE_PER_PALM * np.linalg.norm(at(f"{prefix}MIDDLE1") - at(f"{prefix}HAND_WRIST"))
         for start, end, joint in links:
             start, end, inverse = prefix + start, prefix + end, data.oMi[joint].inverse()
-            visuals.addGeometryObject(pin.GeometryObject(
-                f"{start}_{end}", joint, model.getFrameId(model.names[joint]), pin.SE3.Identity(),
-                _capsule(inverse * at(start), inverse * at(end), radius), "", np.ones(3), False,
-                colours[wrist]))
+            capsules.append((f"{start}_{end}", joint, inverse * at(start), inverse * at(end), radius))
+    return capsules
+
+
+def hand_visuals(model, visual_model):
+    """A copy of the body's ``visual_model`` for ``model``, the body with its
+    hands' chains (:func:`add_hand_chains`, which keeps the body's joints and
+    frames where they were), each hand's mesh, a hand whose fingers do not
+    bend, replaced by the chain's links (:func:`hand_links`), in the mesh's
+    colour. A model that comes with hand meshes keeps its own.
+    """
+    wrists = {f"{side}_wrist_X" for side, _ in SIDES}
+    visuals, colours = pin.GeometryModel(), {}
+    for geometry in visual_model.geometryObjects:
+        if model.names[geometry.parentJoint] in wrists:
+            colours[geometry.parentJoint] = geometry.meshColor
+        else:
+            visuals.addGeometryObject(geometry)
+    sides = {prefix: colours[model.getJointId(f"{side}_wrist_X")] for side, prefix in SIDES}
+    for name, joint, start, end, radius in hand_links(model):
+        visuals.addGeometryObject(pin.GeometryObject(
+            name, joint, model.getFrameId(model.names[joint]), pin.SE3.Identity(),
+            _capsule(start, end, radius), "", np.ones(3), False, sides[name[0]]))
     return visuals
 
 

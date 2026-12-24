@@ -38,7 +38,9 @@ from rtcosmik.camera.cam_utils import (
 )
 from rtcosmik.camera.recordings import paired_images
 from rtcosmik.config_loader import settings
+from rtcosmik.hands.stream import HAND_MARKERS
 from rtcosmik.human_model.collision_body import LAYOUT
+from rtcosmik.human_model.hand_chain import hand_links
 from rtcosmik.calibration import Calibration
 from rtcosmik.pipeline.frame_pipeline import FramePipeline, FrameStatus
 from rtcosmik.saver.csv_saver import status_values
@@ -128,6 +130,11 @@ class RTCosmikMarkerBridge(Node):
             '/rtcosmik/collision_markers',
             self._reliable_qos,
         )
+        # With hands, each seen hand's measured joints; its fitted fingers are in
+        # the joint states and the URDF (docs/howto/ros2.md, "The hands").
+        self._hands = settings.hand_estimator is not None
+        self.hand_marker_publisher_ = self.create_publisher(
+            MarkerArray, '/rtcosmik/hand_markers', self._reliable_qos) if self._hands else None
         # Every processed frame's status, lost ones too: no message means no
         # frame processed (docs/howto/ros2.md, "The status").
         self.status_publisher_ = self.create_publisher(
@@ -356,6 +363,7 @@ class RTCosmikMarkerBridge(Node):
         urdf_output_path: Path,
         human_visual_model=None,
         human_collision_model=None,
+        human_hand_links=(),
     ):
         """Serialize calibrated Pinocchio model to URDF used by robot_state_publisher."""
         urdf_output_path.parent.mkdir(parents=True, exist_ok=True)
@@ -365,6 +373,7 @@ class RTCosmikMarkerBridge(Node):
             scaled_model=human_model,
             visual_model=human_visual_model,
             collision_model=human_collision_model,
+            hand_links=human_hand_links,
         )
         self.get_logger().info(f'Scaled URDF generated at {output_path}')
 
@@ -593,11 +602,14 @@ class RTCosmikMarkerBridge(Node):
                     calibrated = result.calibrated_model
                     human_model, human_data = calibrated.model, calibrated.data
                     self._has_freeflyer_model = self._model_has_freeflyer(human_model)
+                    # The model as it moves: with its hands when they are estimated.
                     self._write_scaled_urdf_from_pin_model(
-                        human_model,
+                        calibrated.hand_model if self._hands else human_model,
                         self.scaled_urdf_output_path,
-                        human_visual_model=calibrated.visual_model,
+                        human_visual_model=(calibrated.hand_visual_model if self._hands
+                                            else calibrated.visual_model),
                         human_collision_model=calibrated.collision_model,
+                        human_hand_links=hand_links(calibrated.hand_model) if self._hands else (),
                     )
                     if self._init_done_announced:
                         self._update_robot_description()
@@ -612,7 +624,12 @@ class RTCosmikMarkerBridge(Node):
                     stamp=frame_stamp,
                     human_model=human_model,
                     human_data=human_data,
+                    # Not the result's, NaN for a hand not seen: left out of the
+                    # joint states, its TF would stay behind in the room.
+                    fingers=pipeline.solver.fingers if self._hands else None,
                 )
+                if self._hands:
+                    self._publish_hand_markers(result.hands, frame_stamp)
 
         except Exception as exc:
             if self.stop_event is not None:
@@ -652,7 +669,8 @@ class RTCosmikMarkerBridge(Node):
     def _publish_status(self, result, stamp, capture_times):
         """The frame's status on /rtcosmik/status: the status word, a level for
         monitoring tools, and the recording's status columns as values."""
-        values = status_values(result, settings.marker_names, self._num_cameras, capture_times)
+        values = status_values(result, settings.marker_names, self._num_cameras, capture_times,
+                               hands=self._hands)
         level = STATUS_LEVELS[result.status]
         if result.person_changed and level == DiagnosticStatus.OK:
             # Tracked with the model of someone who may have left.
@@ -662,7 +680,40 @@ class RTCosmikMarkerBridge(Node):
             values=[KeyValue(key=key, value=str(value)) for key, value in values.items()])
         self.status_publisher_.publish(DiagnosticArray(header=Header(stamp=stamp), status=[status]))
 
-    def _publish_outputs(self, markers, q_values, stamp=None, human_model=None, human_data=None):
+    def _landmark_marker(self, ns, idx, name, xyz, stamp, size=0.02, rgb=(1.0, 0.2, 0.2)):
+        marker = Marker()
+        marker.header = Header(stamp=stamp, frame_id=self.world_frame_id)
+        marker.ns = ns
+        marker.id = idx
+        marker.type = Marker.SPHERE
+        marker.action = Marker.ADD
+        marker.pose.position.x = float(xyz[0])
+        marker.pose.position.y = float(xyz[1])
+        marker.pose.position.z = float(xyz[2])
+        marker.pose.orientation.w = 1.0
+        marker.scale.x = marker.scale.y = marker.scale.z = size
+        marker.color.r, marker.color.g, marker.color.b = rgb
+        marker.color.a = 1.0
+        marker.text = name
+        return marker
+
+    def _publish_hand_markers(self, hands, stamp):
+        """Each hand's 21 measured joints, filtered as the landmarks are; those
+        of a hand no camera sees are deleted, not left where they last were."""
+        points = np.full((len(HAND_MARKERS), 3), np.nan) if hands is None else hands.points
+        marker_array = MarkerArray()
+        for idx, (name, xyz) in enumerate(zip(HAND_MARKERS, points)):
+            seen = bool(np.all(np.isfinite(xyz)))
+            marker = self._landmark_marker('rtcosmik_hand_markers', idx, name,
+                                           xyz if seen else np.zeros(3), stamp, size=0.012,
+                                           rgb=(1.0, 0.8, 0.0))
+            if not seen:
+                marker.action = Marker.DELETE
+            marker_array.markers.append(marker)
+        self.hand_marker_publisher_.publish(marker_array)
+
+    def _publish_outputs(self, markers, q_values, stamp=None, human_model=None, human_data=None,
+                         fingers=None):
         now = stamp if stamp is not None else self.get_clock().now().to_msg()
 
         try:
@@ -678,7 +729,8 @@ class RTCosmikMarkerBridge(Node):
                 self.q_publisher_.publish(q_msg)
 
                 if self.joint_names:
-                    q_joints = self._extract_joint_positions(q_array)
+                    q_joints = self._extract_joint_positions(
+                        q_array if fingers is None else np.concatenate([q_array, fingers]))
                     joint_count = min(len(self.joint_names), len(q_joints))
                     js_msg = JointState()
                     js_msg.header = Header(stamp=now, frame_id=self.world_frame_id)
@@ -696,25 +748,7 @@ class RTCosmikMarkerBridge(Node):
             for idx, (name, xyz) in enumerate(markers.items()):
                 if not np.all(np.isfinite(xyz)):
                     continue
-                marker = Marker()
-                marker.header = Header(stamp=now, frame_id=self.world_frame_id)
-                marker.ns = 'rtcosmik_markers'
-                marker.id = idx
-                marker.type = Marker.SPHERE
-                marker.action = Marker.ADD
-                marker.pose.position.x = float(xyz[0])
-                marker.pose.position.y = float(xyz[1])
-                marker.pose.position.z = float(xyz[2])
-                marker.pose.orientation.w = 1.0
-                marker.scale.x = 0.02
-                marker.scale.y = 0.02
-                marker.scale.z = 0.02
-                marker.color.r = 1.0
-                marker.color.g = 0.2
-                marker.color.b = 0.2
-                marker.color.a = 1.0
-                marker.text = name
-                marker_array.markers.append(marker)
+                marker_array.markers.append(self._landmark_marker('rtcosmik_markers', idx, name, xyz, now))
             self.marker_publisher_.publish(marker_array)
 
         if q_is_valid:
@@ -724,6 +758,7 @@ class RTCosmikMarkerBridge(Node):
         """
         Map full configuration to articulated joint values expected by JointState.
         If a free-flyer is present, RT-COSMIK q layout is [x y z qx qy qz qw joints...].
+        The hands' joints follow the body's in both (hand_chain.with_hands).
         """
         if not self.joint_names:
             return []

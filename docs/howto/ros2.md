@@ -35,6 +35,7 @@ once the model is calibrated on the person in front of the cameras.
 | `/rtcosmik/q` | `Float64MultiArray` | The model's configuration, as the columns of `joint_angles.csv` |
 | `/rtcosmik/joint_states` | `JointState` | The joint angles, for `robot_state_publisher` |
 | `/rtcosmik/markers` | `MarkerArray` | The fused landmarks |
+| `/rtcosmik/hand_markers` | `MarkerArray` | With hands only: each hand's measured joints (below) |
 | `/rtcosmik/collision_poses` | `PoseArray` | Poses of the body's collision capsules |
 | `/rtcosmik/collision_markers` | `MarkerArray` | The same capsules, drawable |
 | `/rtcosmik/collision_pose/<capsule>` | `Pose` | One capsule's pose, for each capsule of the collision body below |
@@ -42,6 +43,30 @@ once the model is calibrated on the person in front of the cameras.
 
 The node also writes a URDF of the model scaled to the person and hands it to
 `robot_state_publisher`, so RViz shows a body of the right size.
+
+## The hands
+
+With `hand_estimator = "fah"` ([configuration](../configuration.md)), the bridge
+publishes the hands too; without it, nothing below exists and the other topics
+are unchanged.
+
+- **The fingers** are in the URDF and in `/rtcosmik/joint_states`, whose 40
+  finger joints (`right_index_pip_flexion`, ...) follow the body's 36. TF then
+  has every phalanx (`right_index_pip_flexion_link`, the segment that joint
+  moves) and every hand joint by its name in `markers.csv`: `RINDEX4` is the
+  right index's tip. A hand no camera sees keeps its last finger angles.
+- **The measured joints**, 21 a hand, are on `/rtcosmik/hand_markers` (namespace
+  `rtcosmik_hand_markers`, `text` the joint's name, ids 0 to 20 the right hand,
+  21 to 41 the left), low-passed as the landmarks are. Those of a hand no camera
+  sees come with the action `DELETE`: read the position of `ADD` markers only.
+- **The status** has the recordings' hand columns: `RHAND_views` and
+  `LHAND_views`, how many cameras saw each hand, 0 for none, and
+  `RHAND_err_px`, `LHAND_err_px`, how well they agree, in pixels.
+
+TF gives the fitted model, `hand_markers` what the cameras measured: the
+fingertips of the two are 2 cm apart (median; 3 cm at the 95th percentile) on
+the sample and on a two-camera recording. `/rtcosmik/q` stays the body's
+configuration, without the fingers, and the collision body its twenty capsules.
 
 ## The status
 
