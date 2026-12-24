@@ -168,6 +168,17 @@ hand, 20 degrees of freedom a hand, and every inverse kinematics (`"mhe"` with
 either backend, and `"sbs"`) fits them with the body, to FAH's 21 joints a hand ([Outputs](outputs.md#markerscsv)). The finger
 angles are written after the body's ([Outputs](outputs.md#joint_anglescsv)).
 
+- **The body goes to its hands first.** The pose estimator guesses how far a
+  person is, and the fused body stands beside them. A hand two or more cameras
+  see is where their rays meet, so all the landmarks are moved, before the
+  filter, for the wrists to be there: the body by the mean of the two sides, each
+  wrist and hand by its own, each elbow half-way. Each direction counts for what
+  the cameras tell of it: two cameras close together correct sideways and hardly
+  in depth. A camera whose hand is turned away from the other cameras' counts
+  less: FAH draws a hand even where an object hides it. A hand fewer than two
+  cameras see moves nothing, and a body whose hands are hidden goes back to
+  where it was fused in a few seconds. It relies on the cameras' calibration
+  where the person stands ([ADR-0009](https://github.com/Gepetto/rt-cosmik/blob/main/docs/adr/0009-the-body-is-moved-onto-the-hands-the-cameras-see.md)).
 - **At the model's size.** The chain is sized from the person's height and sex.
   On each frame, a hand whose 21 joints were all seen is rebuilt at the chain's
   lengths, keeping the directions FAH gave its bones, with its wrist at the

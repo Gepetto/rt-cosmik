@@ -7,7 +7,7 @@ well those views agree. :class:`HandFilter` low-passes them as the body's
 landmarks are, in step with them.
 """
 import logging
-from typing import NamedTuple
+from typing import NamedTuple, Optional
 
 import cv2
 import numpy as np
@@ -45,10 +45,14 @@ class Hands(NamedTuple):
     how many views saw the right and the left hand. ``err_px``: (2,) the mean
     distance, in pixels, between where those views saw each hand's joints and
     where its joints land in them; NaN for a hand fewer than two views saw.
+    ``shift``: (J, 3) what to add to the fused body landmarks for the body to be
+    on these hands (:class:`~rtcosmik.hands.placement.BodyPlacement`), None to
+    leave them.
     """
     points: np.ndarray
     views: np.ndarray
     err_px: np.ndarray
+    shift: Optional[np.ndarray] = None
 
 
 def _side_landmarks(marker_names, joint="wrist", suffixes=("WRI", "MWRI")):
@@ -96,11 +100,16 @@ class HandStream:
             bent it; the midpoints of the two landmarks of each); a forearm
             whose hand NLF is unsure of in that view (:data:`HAND_SEEN`) is left
             out. A front end without uncertainties leaves none out.
+        placement: a callable ``(seen, fused_points, advance) -> shift``, as
+            :class:`~rtcosmik.hands.placement.BodyPlacement` is: moves the body
+            onto the hands (``Hands.shift``), which are then placed at the
+            wrists of the moved body. None: the body stays.
     """
 
-    def __init__(self, calibration, marker_names, estimator):
+    def __init__(self, calibration, marker_names, estimator, placement=None):
         self.calibration = calibration
         self.estimator = estimator
+        self.placement = placement
         cameras = calibration.num_cameras
         self._distortions = (calibration.distortions if calibration.distortions is not None
                              else [np.zeros(5)] * cameras)
@@ -109,7 +118,7 @@ class HandStream:
         self._hands = _side_landmarks(marker_names, "hand", ("THU", "MID", "PIN"))
         self._said_no_images = False
 
-    def __call__(self, frames, views, fused_points, offline=()):
+    def __call__(self, frames, views, fused_points, offline=(), advance=1):
         """The :class:`Hands` of one frame set.
 
         Args:
@@ -119,6 +128,7 @@ class HandStream:
             views: the front end's :class:`~rtcosmik.front_end.views.Views` of them.
             fused_points: the fused body landmarks, (J, 3) in the world frame.
             offline: the cameras that gave no image.
+            advance: the camera frames since the previous call.
         """
         cameras = self.calibration.num_cameras
         if frames is None:
@@ -135,6 +145,10 @@ class HandStream:
             hands = self.estimator(frames[c], self.calibration.intrinsics[c], self._arms(
                 c, views.keypoints[c], None if views.uncertainties is None else views.uncertainties[c]))
             seen[c] = self._sides(c, hands, views.keypoints[c])
+        shift = None
+        if self.placement is not None:
+            shift = self.placement(seen, fused_points, advance)
+            fused_points = fused_points + shift
         points = np.full((2 * JOINTS, 3), np.nan)
         counts = np.zeros(2, dtype=int)
         err_px = np.full(2, np.nan)
@@ -148,7 +162,7 @@ class HandStream:
                 err_px[side] = np.mean([np.linalg.norm(self._project(c, joints) - np.asarray(
                     hand["joints2d"], dtype=float), axis=1).mean() for c, hand in observed.items()])
             points[side * JOINTS:(side + 1) * JOINTS] = joints
-        return Hands(points, counts, err_px)
+        return Hands(points, counts, err_px, shift)
 
     def _arms(self, camera, body, uncertainty=None):
         """The forearms in camera ``camera``'s image (``body``: the front end's

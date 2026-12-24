@@ -4,7 +4,8 @@
 (docs/adr/0005-one-per-frame-pipeline-shared-by-standalone-and-ros.md):
 
     front end (detector + pose estimator) -> fusion
-    -> reference-camera-to-world transform -> marker filter
+    -> reference-camera-to-world transform
+    -> hands, when estimated, and the body moved onto them -> marker filter
     -> IK: calibrate on the first fused frame, step after
 
 and nothing else. Reading frames, shared memory, frame counters, recording,
@@ -29,9 +30,10 @@ import numpy as np
 
 from rtcosmik.ergonomics.reba import PostureReba
 from rtcosmik.filtering.iir import MarkerFilter
-from rtcosmik.human_model.collision_body import fit_collision_body, surface_points
+from rtcosmik.human_model.collision_body import LAYOUT, fit_collision_body, surface_points
 from rtcosmik.pipeline.solver import HumanSolver
 from rtcosmik.fusion import FUSION_RULES, Fusion
+from rtcosmik.hands.placement import BodyPlacement, surface_shift
 from rtcosmik.hands.stream import HAND_MARKERS, JOINTS, HandFilter, HandStream
 
 LOGGER = logging.getLogger(__name__)
@@ -128,7 +130,8 @@ class FrameResult:
 
     Attributes:
         status: see :class:`FrameStatus`.
-        fused: (J, 3) fused landmarks in the world frame, before the filter;
+        fused: (J, 3) fused landmarks in the world frame, before the filter, moved
+            onto the hands when they are estimated (``hands.shift``);
             NaN for a landmark no view saw.
         markers: (J, 3) filtered landmarks in the world frame, as given to the IK.
         q: the IK configuration; on the CALIBRATING frame, the one calibration
@@ -217,7 +220,7 @@ class FramePipeline:
             :class:`~rtcosmik.front_end.estimator.EstimatorFrontEnd` with
             ``surface``, which None builds.
         hands: estimates the person's hands in each frame (``FrameResult.hands``):
-            a callable ``(frames, views, fused_points, offline) -> Hands`` as
+            a callable ``(frames, views, fused_points, offline, advance) -> Hands`` as
             :class:`~rtcosmik.hands.stream.HandStream` is. None builds that on
             FAH when ``settings.hand_estimator`` is ``"fah"``; otherwise no hands.
 
@@ -252,7 +255,8 @@ class FramePipeline:
             # optional, and missing it must not cost the front end's loading.
             from rtcosmik.hands.fah import FAHEstimator
             hands = HandStream(calibration, settings.marker_names,
-                               FAHEstimator(settings.fah_dir, settings.hand_boxes))
+                               FAHEstimator(settings.fah_dir, settings.hand_boxes),
+                               BodyPlacement(calibration, settings.marker_names, settings.fs))
         self._hands = hands
         self._hand_filter = None if hands is None else HandFilter(settings.marker_names, settings)
         if not front_end:
@@ -411,7 +415,9 @@ class FramePipeline:
             # In the views the person was fused from only: the others may show
             # someone else's hands, or none, or a black image.
             hands = self._hands(frames, views, fused.points, offline=tuple(
-                c for c in range(self.calibration.num_cameras) if c not in fused_views))
+                c for c in range(self.calibration.num_cameras) if c not in fused_views), advance=advance)
+            if hands.shift is not None:
+                fused = fused._replace(points=fused.points + hands.shift)
             timings["hands"] = (time.perf_counter() - t_hands) * 1e3
         if not fused_views:
             self._lost += 1
@@ -473,7 +479,7 @@ class FramePipeline:
             # Held until the next calibration (see the docstring).
             self._person_changed, self._change = self._change, None
         if self._fits_body:
-            self._sample_surface(status, q, offline, timings)
+            self._sample_surface(status, q, offline, timings, None if hands is None else hands.shift)
         # A copy: the solver may return a view of a state it overwrites next frame.
         q = np.array(q, copy=True)
         fingers = None
@@ -491,10 +497,11 @@ class FramePipeline:
                            calibrated_model=calibrated_model, reba=reba, hands=hands,
                            fingers=fingers)
 
-    def _sample_surface(self, status, q, offline, timings):
+    def _sample_surface(self, status, q, offline, timings, shift):
         """Sample the person's surface on this tracked frame, and fit their
         collision body (``collision_body``) once there are enough samples (see
-        the module's SURFACE_EVERY)."""
+        the module's SURFACE_EVERY). The surface moves as the body did, by the
+        hands' ``shift`` (None: it did not)."""
         if status is FrameStatus.CALIBRATING:
             self.collision_body, self._surface_samples = None, []
             self._calibrated_frame = self._frame
@@ -506,7 +513,11 @@ class FramePipeline:
         timings["surface"] = (time.perf_counter() - t0) * 1e3
         if not surface.views:
             return
-        self._surface_samples.append((np.array(q, copy=True), surface.points))
+        points = surface.points
+        if shift is not None:
+            points = points + surface_shift(shift, self.settings.marker_names,
+                                            [bone.name for bone in LAYOUT])[self._surface_owner]
+        self._surface_samples.append((np.array(q, copy=True), points))
         if len(self._surface_samples) < SURFACE_SAMPLES:
             return
         t0 = time.perf_counter()

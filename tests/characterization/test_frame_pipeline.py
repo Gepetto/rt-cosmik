@@ -7,6 +7,7 @@ stub the solver, so they run without the fixture.
 """
 import json
 import logging
+import types
 
 import numpy as np
 import pytest
@@ -775,7 +776,6 @@ class SurfaceFrontEnd(RecordedFrontEnd):
 @pytest.fixture
 def fake_fit(monkeypatch):
     """Replace the fit; yields how many samples each fit was given."""
-    import types
     import rtcosmik.pipeline.frame_pipeline as module
     fits = []
 
@@ -884,7 +884,7 @@ class StubHands:
     def __init__(self):
         self.calls = []
 
-    def __call__(self, frames, views, fused_points, offline=()):
+    def __call__(self, frames, views, fused_points, offline=(), advance=1):
         self.calls.append({"frames": frames, "views": views, "fused": fused_points,
                            "offline": offline})
         return Hands(np.full((42, 3), np.nan), np.array([len(self.calls), 0]), np.full(2, np.nan))
@@ -917,7 +917,7 @@ class HandsOnTheWrist:
         self._wrist = [list(marker_names).index(name) for name in ("RWRI", "RMWRI")]
         self._unseen, self._calls = set(unseen), 0
 
-    def __call__(self, frames, views, fused_points, offline=()):
+    def __call__(self, frames, views, fused_points, offline=(), advance=1):
         self._calls += 1
         points = np.full((42, 3), np.nan)
         if self._calls not in self._unseen:
@@ -969,6 +969,56 @@ def test_a_loop_that_processes_one_camera_frame_in_three_lags_no_more(stub_solve
         np.testing.assert_allclose(result.hands.points[:21],
                                    result.markers[wrist].mean(axis=0) + HandsOnTheWrist.SHAPE,
                                    rtol=0, atol=1e-9, err_msg=f"frame {frame}")
+
+
+class HandsBesideTheBody(HandsOnTheWrist):
+    """Hands that ask the body to move by SHIFT, itself moved there."""
+    SHIFT = np.array([0.05, -0.02, 0.1])
+
+    def __init__(self, marker_names):
+        super().__init__(marker_names)
+        self.advances = []
+
+    def __call__(self, frames, views, fused_points, offline=(), advance=1):
+        self.advances.append(advance)
+        shift = np.tile(self.SHIFT, (len(fused_points), 1))
+        return super().__call__(frames, views, fused_points + shift)._replace(shift=shift)
+
+
+def test_the_body_is_moved_onto_the_hands_before_anything_reads_it(stub_solver):
+    from rtcosmik.config_loader import settings
+    offsets = [0.0, 0.05, 0.2]
+    hands = HandsBesideTheBody(settings.marker_names)
+    moved = FramePipeline(settings, _calibration(), hands=hands,
+                          front_end=RecordedFrontEnd([_seen_at(o) for o in offsets]))
+    apart = FramePipeline(settings, _calibration(), hands=HandsOnTheWrist(settings.marker_names),
+                          front_end=RecordedFrontEnd([_seen_at(o) for o in offsets]))
+
+    for advance in (1, 2, 1):
+        result, reference = moved.process(None, advance), apart.process(None, advance)
+        for name in ("fused", "markers"):
+            np.testing.assert_allclose(getattr(result, name), getattr(reference, name) + hands.SHIFT,
+                                       rtol=0, atol=1e-6)
+        np.testing.assert_allclose(result.hands.points[:21], reference.hands.points[:21] + hands.SHIFT,
+                                   rtol=0, atol=1e-6)
+    assert hands.advances == [1, 2, 1]
+
+
+def test_the_surface_sampled_moves_with_the_body(stub_solver, monkeypatch):
+    from rtcosmik.config_loader import settings
+    import rtcosmik.pipeline.frame_pipeline as module
+    given = []
+    monkeypatch.setattr(module, "fit_collision_body", lambda model, samples, owner: (
+        given.append(samples), types.SimpleNamespace(capsules=()))[1])
+    for hands in (HandsOnTheWrist, HandsBesideTheBody):
+        pipeline = FramePipeline(settings, _calibration(), front_end=SurfaceFrontEnd([_seen()] * 80),
+                                 collision_body=True, hands=hands(settings.marker_names))
+        for _ in range(80):
+            pipeline.process(None)
+
+    (reference, moved) = given
+    for (_, still), (_, points) in zip(reference, moved):
+        np.testing.assert_allclose(points, still + HandsBesideTheBody.SHIFT, rtol=0, atol=1e-6)
 
 
 def test_without_a_hand_stream_there_are_no_hands(stub_solver):

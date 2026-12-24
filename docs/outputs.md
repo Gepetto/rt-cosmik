@@ -107,7 +107,9 @@ landmarks of the setting `marker_names`, then the
 
 The names follow the usual motion capture conventions (`ASI`: anterior superior
 iliac spine, `M...`: medial, `5MHD`: fifth metatarsal head, ...). They are
-points of NLF's body template, placed where these markers would be.
+points of NLF's body template, placed where these markers would be. With hands,
+they are moved onto the hands the cameras see
+([Inverse kinematics](inverse-kinematics.md#hands)).
 
 With `hand_estimator = "fah"` ([Configuration](configuration.md#pose-estimation)),
 each hand's 21 joints follow, as `<name>_x`, `<name>_y`, `<name>_z` too:
