@@ -164,7 +164,7 @@ def marker_fk_expr(cmodel, cq, frame_ids):
 
 
 def describe(pin_model, keys_to_track, N, dt, with_freeflyer, joint_ids, frame_ids,
-             solver_options=None, node_weights=False):
+             solver_options=None, node_weights=False, unit_quaternion=False):
     """Everything baked into generated code, as a comparable dict.
 
     Args:
@@ -183,6 +183,8 @@ def describe(pin_model, keys_to_track, N, dt, with_freeflyer, joint_ids, frame_i
 
     ``node_weights``: fatrop's OCP takes a marker weight per node, a different
     function; recorded only when on, so that the other descriptions stay as they were.
+    ``unit_quaternion``: fatrop's OCP constrains the free flyer's quaternion to
+    length 1; likewise.
     """
     description = {
         "joint_names": [str(n) for n in pin_model.names],
@@ -206,6 +208,8 @@ def describe(pin_model, keys_to_track, N, dt, with_freeflyer, joint_ids, frame_i
     }
     if node_weights:
         description["node_weights"] = True
+    if unit_quaternion:
+        description["unit_quaternion"] = True
     return description
 
 

@@ -78,7 +78,8 @@ def current_description(settings, model, keys, backend, profile, hands=False):
                **ocp_model.profile_options(backend, profile)}
     return ocp_model.describe(model, keys, settings.N, dt, True,
                               joint_ids, frame_ids, solver_options=options,
-                              node_weights=hands and backend == "fatrop")
+                              node_weights=hands and backend == "fatrop",
+                              unit_quaternion=backend == "fatrop")
 
 
 def artefacts(variants, backends, profiles, hands=False):

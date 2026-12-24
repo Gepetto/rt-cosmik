@@ -460,7 +460,8 @@ class RT_SWIKA_FATROP:
                                   None, self._with_freeflyer,
                                   self._joint_ids, self._frame_ids,
                                   solver_options=self._solver_options,
-                                  node_weights=self._by_node)
+                                  node_weights=self._by_node,
+                                  unit_quaternion=self._with_freeflyer)
 
     def create_ocp(self):
         """Build the moving-horizon problem as a CasADi function, solved by fatrop."""
@@ -543,7 +544,12 @@ class RT_SWIKA_FATROP:
 
                 # Multiple shooting gap-closing constraint
                 opti.subject_to(X[k+1]==xkp1)
-                
+
+            # The free flyer's quaternion of length 1: the dynamics keep the next
+            # nodes' there, to first order (cpin.integrate).
+            if k == 0 and self._with_freeflyer:
+                opti.subject_to(casadi.sumsqr(X[k][3:7])==1)
+
             # Set the constraint for the joint limits
             for i in range(start, self._nq):
                 opti.subject_to(opti.bounded(lower[i - start], X[k][i], upper[i - start]))

@@ -237,7 +237,7 @@ class HumanSolver:
         for _ in range(START_PASSES):
             x, u = self._seed_ik.solve(self._x, self._u, measurements, self._x[:, -1],
                                        settings.cost_weights, settings.dt)
-            self._x, self._u = np.array(x), np.array(u)
+            self._x, self._u = self._solved(x, u)
         if self.hand_model is not None:           # the fingers as the gap left them
             self._enter_hands(mks_dict, self.fingers)
         # A shoulder held before the gap is not held after it.
@@ -476,8 +476,6 @@ class HumanSolver:
         """Keep, still, the fingers of a hand that no node of the horizon has
         (``seen``: (N, 2)) where they were: nothing measures them, and fatrop's
         barrier would draw them towards the middle of their range."""
-        # fatrop returns CasADi matrices.
-        self._x, self._u = np.array(self._x, dtype=float), np.array(self._u, dtype=float)
         per_hand = len(HAND_JOINTS) // 2
         for side in np.flatnonzero(~seen.any(axis=0)):
             hand = slice(side * per_hand, (side + 1) * per_hand)
@@ -572,7 +570,7 @@ class HumanSolver:
                         joint_ids, frame_ids,
                         solver_options={**RT_SWIKA_FATROP.DEFAULT_SOLVER_OPTIONS,
                                         **options},
-                        node_weights=self.hands),
+                        node_weights=self.hands, unit_quaternion=True),
                     "fatrop")
                 solver = RT_SWIKA_FATROP(
                     model, keys, settings.N, code="c",
@@ -662,16 +660,26 @@ class HumanSolver:
         self._x, self._u = self._ik.solve(
             self._x, self._u, measurements, self._x[:, -1],
             settings.cost_weights, settings.dt)
+        self._x, self._u = self._solved(self._x, self._u)
         if self._reseed is not None:
-            # The re-seed rewrites the window in place; fatrop returns CasADi matrices.
-            self._x, self._u = np.array(self._x), np.array(self._u)
-            self._reseed(self._x, self._u)
+            self._reseed(self._x, self._u)        # rewrites the window in place
         if hands:
             self._hold_unseen(seen)
 
         q = pin.neutral(self.model)
         q[:] = self._newest()
         return q
+
+    @staticmethod
+    def _solved(x, u):
+        """A solver's trajectory as arrays (fatrop returns CasADi matrices), the
+        pelvis quaternions back to length 1. Nothing held the horizon's first one
+        there (pinocchio's integrate normalises the next ones, to first order):
+        with two nodes it drifted, the pelvis's rotation stretched to follow the
+        landmarks, up to 163 deg off on COMFI once normalised."""
+        x, u = np.array(x, dtype=float), np.array(u, dtype=float)
+        x[3:7] /= np.linalg.norm(x[3:7], axis=0)
+        return x, u
 
     def _newest(self):
         """The body's configuration at the horizon's newest node; with hands, the

@@ -27,6 +27,11 @@ $\boldsymbol{\theta}$ the person's anthropometry, $\bar{\mathbf{x}}$ the
 previous estimate and $\boldsymbol{\alpha}$ the joint angles. The weights
 $(w_y, w_x, w_u)$ are `cost_weights` in `settings.py`, and the horizon is `N`.
 
+The pelvis's orientation is a quaternion, set back to length 1 after every solve
+(fatrop's problem also constrains it): at another length its rotation is
+stretched, and the fit would use that to follow landmarks the model does not
+reach.
+
 ## Shoulder branch
 
 The shoulder's three angles, flexion $z$, abduction $x$ and rotation $y$ in that
