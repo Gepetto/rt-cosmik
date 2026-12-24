@@ -177,6 +177,23 @@ def _fit_marker(views, R, t, iterations=30):
     return errors, R, t
 
 
+def marker_fits(views):
+    """The marker's poses that explain ``views`` of it, as :func:`_fit_marker` takes
+    and gives them: one from each start.
+
+    A square seen from afar has two likely poses, its tilt mirrored: both are
+    tried, from each view.
+    """
+    fits = []
+    for seen, (camera_matrix, dist_coeffs), (R_i, T_i) in views:
+        _, rvecs, tvecs, _ = cv.solvePnPGeneric(
+            marker_points(), seen, camera_matrix, dist_coeffs, flags=cv.SOLVEPNP_IPPE_SQUARE)
+        fits += [_fit_marker(views, R_i.T @ cv.Rodrigues(rvec)[0],
+                             R_i.T @ (tvec.reshape(3) - T_i))
+                 for rvec, tvec in zip(rvecs, tvecs)]
+    return fits
+
+
 def wand_positions(corners, intrinsics, relative_poses):
     """The wand's tip at each pointed position, from all the cameras together.
 
@@ -201,15 +218,7 @@ def wand_positions(corners, intrinsics, relative_poses):
     positions, errors = [], []
     for at_position in zip(*corners.values()):
         views = [(seen, intrinsics[c], relative[c]) for c, seen in zip(corners, at_position)]
-        fits = []
-        for seen, (camera_matrix, dist_coeffs), (R_i, T_i) in views:
-            # A square seen from afar has two likely poses, its tilt mirrored: try both.
-            _, rvecs, tvecs, _ = cv.solvePnPGeneric(
-                marker_points(), seen, camera_matrix, dist_coeffs, flags=cv.SOLVEPNP_IPPE_SQUARE)
-            fits += [_fit_marker(views, R_i.T @ cv.Rodrigues(rvec)[0],
-                                 R_i.T @ (tvec.reshape(3) - T_i))
-                     for rvec, tvec in zip(rvecs, tvecs)]
-        error, R, t = min(fits, key=lambda fit: np.sum(fit[0] ** 2))
+        error, R, t = min(marker_fits(views), key=lambda fit: np.sum(fit[0] ** 2))
         positions.append(R @ np.asarray(settings.wand_tip_offset, dtype=float) + t)
         errors.append(error)
     rms = np.sqrt(np.mean(np.sum(np.square(errors), axis=-1), axis=(0, 2)))
