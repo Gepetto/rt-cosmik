@@ -43,6 +43,8 @@ PLACED_FROM = 10
 #: Farther than this (px, the mean of its corners) from where it was placed, in
 #: this many images in a row, the marker was moved.
 MOVED_PX, MOVED_IMAGES = 4.0, 3
+#: Not placed after this long (s), the marker is said to be missing.
+MISSING = 5.0
 
 
 class Marker(NamedTuple):
@@ -198,6 +200,9 @@ class WornTracker:
         self._away = 0                                          # images in a row it was elsewhere in
         self._last = None                                       # its corners in the last worn image
         self._unsure = False                                    # said that its tilt is not sure
+        self._wait_frames = MISSING * fs
+        self._waited = self._glimpsed = 0       # frames it is not placed for, and since a fixed camera saw it
+        self._missing = False                                   # said that it is not placed
 
     def view(self, images, worn_image, advance=1):
         """The :class:`WornView` of one frame set.
@@ -211,6 +216,8 @@ class WornTracker:
         self._turn = (self._turn + 1) % len(images)
         self._watch(self._turn, images[self._turn])
         self._last = None if worn_image is None else self._find(worn_image, self._last, small=True)
+        if self.marker is None:
+            self._miss(advance)
         pose = self._camera.pose(self._last, self.marker, advance)
         if worn_image is None:
             return None
@@ -239,14 +246,32 @@ class WornTracker:
             seen.clear()
         if found is not None:
             seen.append(found)
+            self._glimpsed = 0
         if min(self._looks) >= PLACED_FROM and c == len(self._seen) - 1:
             self._place()
 
     def _forget(self):
         self._away, self._unsure = 0, False
+        self._waited, self._glimpsed, self._missing = 0, 0, False
         for c, seen in enumerate(self._seen):
             seen.clear()
             self._looks[c], self._placed_at[c] = 0, None
+
+    def _miss(self, advance):
+        """Say once that the marker is not placed after :data:`MISSING`, and why."""
+        self._waited += advance
+        self._glimpsed += advance
+        if self._waited < self._wait_frames or self._missing or self._unsure:
+            return
+        self._missing = True
+        if self._glimpsed < min(self._waited, self._wait_frames / 5):
+            why = "a fixed camera sees it, but not still: let it lie, well lit"
+        else:
+            why = ("no fixed camera sees it whole, with its white border"
+                   + ("" if self._last is None else " (the worn camera does)")
+                   + ": move it into their view")
+        self._logger.warning(f"[WORN] the marker{expected_marker()} is not placed, so the worn "
+                             f"camera is not used: {why}")
 
     def _place(self):
         """Place the marker, once every fixed camera that sees it has seen it still."""

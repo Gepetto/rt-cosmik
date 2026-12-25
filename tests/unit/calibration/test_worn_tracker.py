@@ -121,6 +121,43 @@ def test_a_marker_being_carried_is_not_placed(tracker):
     assert tracker.marker is None
 
 
+def warned(caplog):
+    return [r.getMessage() for r in caplog.records if r.levelno == logging.WARNING]
+
+
+@pytest.mark.parametrize("worn, said", [(BLANK, False), (photo(looking(AT, MARKER_T)), True)])
+def test_a_marker_no_fixed_camera_sees_is_said_once(tracker, caplog, worn, said):
+    for _ in range(199):
+        tracker.view([BLANK, BLANK], worn)
+    assert not warned(caplog)                                        # 5 s at 40 fps, not yet
+
+    for _ in range(300):
+        tracker.view([BLANK, BLANK], worn)
+
+    message, = warned(caplog)
+    assert "no fixed camera sees" in message and ("worn camera does" in message) == said
+
+
+def test_the_frames_missed_count_in_how_long_it_is_waited_for(tracker, caplog):
+    for _ in range(50):
+        tracker.view([BLANK, BLANK], BLANK, advance=4)
+    assert len(warned(caplog)) == 1
+
+
+def test_a_marker_never_still_is_said_to_be_so(tracker, caplog):
+    images = [fixed_images(np.array([x, 0.0, 0.0])) for x in (0.0, 0.05)]
+    for step in range(200):
+        tracker.view(images[step // 2 % 2], None)
+    message, = warned(caplog)
+    assert "still" in message
+
+
+def test_nothing_is_said_of_a_marker_placed_in_time(tracker, caplog):
+    place(tracker, fixed_images())
+    place(tracker, [BLANK, BLANK], frames=300)                       # hidden since: it lies there
+    assert not warned(caplog)
+
+
 def test_the_worn_camera_has_its_own_calibration(tmp_path):
     save_intrinsics(K, DISTORTION, 0.2, 4, str(tmp_path))
 

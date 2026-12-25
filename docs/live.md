@@ -94,7 +94,8 @@ marker is not seen, the worn camera is taken to be where it was for half a secon
 after that its images are not used until it sees the marker again. Unplugged, it is
 not used either, and the run goes on. If the log
 says the marker is not seen surely enough, turn it a little: from far away, one
-camera cannot always tell its tilt.
+camera cannot always tell its tilt. Not placed after 5 s, the log says why: most
+often a fixed camera's image cuts it, or its white border.
 
 It skips the person detector and the pose estimator, and costs about 9 ms a frame
 while it is located. Measured on a replay at 40 fps with the budget preset (RTX
