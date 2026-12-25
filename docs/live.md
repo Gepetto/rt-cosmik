@@ -89,8 +89,10 @@ changed little: 29 to 28 mm.
 The viewer draws the worn camera and the marker in orange where they are, its
 image with the points on it, and says under `worn camera` whether it is located.
 
-Leave the marker where it lies; moved, it is placed again. An image without the
-marker, or a worn camera unplugged, is not used, and the run goes on. If the log
+Leave the marker where it lies; moved, it is placed again. When the
+marker is not seen, the worn camera is taken to be where it was for half a second;
+after that its images are not used until it sees the marker again. Unplugged, it is
+not used either, and the run goes on. If the log
 says the marker is not seen surely enough, turn it a little: from far away, one
 camera cannot always tell its tilt.
 

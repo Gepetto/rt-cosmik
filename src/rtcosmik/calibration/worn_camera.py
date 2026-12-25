@@ -29,6 +29,12 @@ MAX_PX = 3.0
 #: How long after a pose (s) it still tells two tilts apart. A head turns at some
 #: 40 deg/s (95th percentile on COMFI), and the two tilts are often 30 deg apart.
 RECENT = 0.2
+#: How long the last pose is held once the marker is not seen (s). On OakInk2 (8
+#: people, one fixed camera, the marker flat on the table), the pose was then 2 deg
+#: off (median, 5 at the 90th percentile), and the hands in the first second
+#: without the marker 36 mm from the motion capture's for 40 (90th percentile: 88
+#: for 149); carried by the body's head landmarks instead, no better.
+HELD = 0.5
 #: The fit's iterations, one image at a time: converged in 3 on OakInk2's images.
 FITTED = 8
 #: The marker is placed from this many images of each fixed camera that sees it,
@@ -51,11 +57,13 @@ class WornView(NamedTuple):
     """One image of the worn camera, for the hands
     (:class:`~rtcosmik.hands.stream.HandStream`): the image as it came, the
     camera's calibration (``dist_coeffs`` or None), and its ``pose`` then
-    (:meth:`WornCamera.pose`), None when it is not known: the image is not used."""
+    (:meth:`WornCamera.pose`), None when it is not known: the image is not used.
+    ``held``: the pose is the last one known, the marker not being seen in this image."""
     image: np.ndarray
     camera_matrix: np.ndarray
     dist_coeffs: Optional[np.ndarray]
     pose: Optional[np.ndarray]
+    held: bool = False
 
 
 def _turn(a, b):
@@ -145,6 +153,10 @@ class WornCamera:
         self._last, self._since = poses[0], 0
         return poses[0]
 
+    def held(self):
+        """The last pose, for :data:`HELD` after it; then None."""
+        return self._last if self._since <= HELD * self._fs else None
+
 
 def worn_calibration(folder, camera_id):
     """The worn camera's ``(camera_matrix, dist_coeffs)``, from the calibration
@@ -200,7 +212,11 @@ class WornTracker:
         self._watch(self._turn, images[self._turn])
         self._last = None if worn_image is None else self._find(worn_image, self._last, small=True)
         pose = self._camera.pose(self._last, self.marker, advance)
-        return None if worn_image is None else WornView(worn_image, *self._intrinsics, pose)
+        if worn_image is None:
+            return None
+        held = self._camera.held() if pose is None and self.marker is not None else None
+        return WornView(worn_image, *self._intrinsics, held if pose is None else pose,
+                        held is not None)
 
     def _watch(self, c, image):
         """Look for the marker in fixed camera ``c``'s image: place it, or see that it moved."""

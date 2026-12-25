@@ -171,6 +171,8 @@ def test_a_worn_camera_is_drawn_where_it_is_while_it_is_known(worn_view):
     assert worn_view._worn.visible and worn_view._worn_status.value == "located"
     np.testing.assert_allclose(worn_view._worn.position, [0.5, 0.2, 1.7], atol=1e-9)
     np.testing.assert_allclose(worn_view._marker.position, marker.t)
+    worn_view.show(result, [IMAGE, IMAGE], START + 0.3, WornView(IMAGE, K, None, pose, True), marker)
+    assert worn_view._worn.visible and worn_view._worn_status.value == "marker not seen, last place held"
     worn_view.show(result, [IMAGE, IMAGE], START + 0.4, WornView(IMAGE, K, None, None), marker)
     assert not worn_view._worn.visible and worn_view._worn_status.value == "marker not seen"
     worn_view.show(result, [IMAGE, IMAGE], START + 0.6, None, marker)

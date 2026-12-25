@@ -248,7 +248,8 @@ class PipelineProcess(Process):
                         recent["ik"].append(stage_ms["ik"][-1])
                         recent["skip"].append(skipped[-1] if skipped else 1)
                         if worn is not None:
-                            recent["worn"].append(worn_view is not None and worn_view.pose is not None)
+                            recent["worn"].append(worn_view is not None and worn_view.pose is not None
+                                                  and not worn_view.held)
                         now = time.perf_counter()
                         if now - t_report >= self.report_every:
                             self._log_live(recent, now - t_report)

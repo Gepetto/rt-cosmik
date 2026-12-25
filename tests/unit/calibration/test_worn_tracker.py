@@ -77,6 +77,26 @@ def test_no_pose_without_the_marker_or_the_worn_camera(tracker):
     assert tracker.view([None, None], photo(looking(AT, MARKER_T))).pose is not None
 
 
+def test_the_last_pose_is_held_a_moment_after_the_marker(tracker):
+    place(tracker, fixed_images())
+    seen = tracker.view(fixed_images(), photo(looking(AT, MARKER_T)))
+    assert seen.pose is not None and not seen.held
+
+    for _ in range(20):                                              # 0.5 s at 40 fps
+        view = tracker.view(fixed_images(), BLANK)
+        assert view.held and np.array_equal(view.pose, seen.pose)
+    view = tracker.view(fixed_images(), BLANK)
+    assert view.pose is None and not view.held
+
+
+def test_the_frames_missed_count_in_how_long_a_pose_is_held(tracker):
+    place(tracker, fixed_images())
+    tracker.view(fixed_images(), photo(looking(AT, MARKER_T)))
+
+    assert tracker.view(fixed_images(), BLANK, advance=15).held
+    assert tracker.view(fixed_images(), BLANK, advance=6).pose is None
+
+
 def test_a_marker_moved_is_placed_again(tracker, caplog):
     place(tracker, fixed_images())
     moved = np.array([0.25, 0.1, 0.0])

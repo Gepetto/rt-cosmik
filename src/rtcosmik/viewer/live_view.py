@@ -118,7 +118,8 @@ class LiveView(LivePage):
         """The worn camera and the marker where they are; hidden when not known."""
         pose = None if worn is None else worn.pose
         self._worn_status.value = (
-            "no image" if worn is None else "located" if pose is not None
+            "no image" if worn is None else "marker not seen, last place held" if worn.held
+            else "located" if pose is not None
             else "marker not placed yet" if marker is None else "marker not seen")
         self._worn.visible, self._marker.visible = pose is not None, marker is not None
         if pose is not None:
