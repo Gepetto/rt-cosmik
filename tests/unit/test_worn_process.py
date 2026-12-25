@@ -1,5 +1,8 @@
 """The worn camera's tracker in a process of its own: the same views, and a run that outlives it."""
 import logging
+import os
+import signal
+from types import SimpleNamespace
 
 import numpy as np
 import pytest
@@ -41,6 +44,52 @@ def test_it_gives_what_the_tracker_does(process, rig):  # noqa: F811
     assert view.by == "marker" and sought is not None
     np.testing.assert_allclose(view.pose, alone.pose, atol=1e-6)
     np.testing.assert_allclose(process.marker.t, tracker.marker.t, atol=1e-6)
+
+
+@pytest.mark.parametrize("ask", [True, False])
+def test_a_frame_is_processed_while_it_is_located(process, monkeypatch, ask):
+    """``ask``: whether the pipeline comes to the hands."""
+    calls = []
+    monkeypatch.setattr(process, "start", lambda images, worn_image, advance, hands: (
+        calls.append((images, worn_image, advance, hands)), "sought" if worn_image else None)[1])
+    monkeypatch.setattr(process, "view", lambda: "view")
+    seen = []
+
+    def body(images, advance, worn=None, locate=None):
+        seen.append((images, advance, locate() if ask and locate is not None else worn))
+        return SimpleNamespace(hands=SimpleNamespace(in_worn=("a hand",)) if len(seen) < 3 else None)
+
+    for worn_image in ("a", "b", None, "c"):
+        result, view = process.process(SimpleNamespace(process=body), ["fixed"], worn_image, 2)
+        assert view == "view" and (result.hands is None) == (len(seen) >= 3)
+
+    # The hands of one image are hidden in the next one.
+    assert calls == [(["fixed"], "a", 2, ()), (["fixed"], "b", 2, ("a hand",)),
+                     (["fixed"], None, 2, ("a hand",)), (["fixed"], "c", 2, ())]
+    given = "view" if ask else "sought"
+    assert seen == [(["fixed"], 2, given), (["fixed"], 2, given), (["fixed"], 2, None), (["fixed"], 2, given)]
+
+
+def test_its_messages_are_the_runs_to_log(rig):  # noqa: F811
+    said = []
+    logger = SimpleNamespace(info=said.append, warning=said.append, error=said.append)
+    process = WornProcess(rig, K, DISTORTION, 40, (720, 1280, 3), logger)
+    try:
+        for _ in range(45):
+            process.start(fixed_images(), photo(looking(AT, MARKER_T)))
+            process.view()
+    finally:
+        process.close()
+    assert len(said) == 1 and said[0].startswith("[WORN] the marker is placed, seen by 2")
+
+
+def test_ctrl_c_is_not_its_to_handle(process):
+    image = photo(looking(AT, MARKER_T))
+    process.start(fixed_images(), image)
+    assert process.view() is not None                                # started
+    os.kill(process._process.pid, signal.SIGINT)
+    process.start(fixed_images(), image)
+    assert process.view() is not None
 
 
 def test_the_run_goes_on_without_it(process, caplog):

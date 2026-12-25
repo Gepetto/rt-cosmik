@@ -92,7 +92,8 @@ The node also writes a scaled URDF for the calibrated subject and hands it to
 default one.
 
 With `hand_estimator`, the URDF, the joint states and TF have the fingers:
-`docs/howto/ros2.md`, "The hands".
+`docs/howto/ros2.md`, "The hands". With `worn_camera`, TF also has where that camera
+is, and the status what locates it: `docs/howto/ros2.md`, "The worn camera".
 
 The collision body is twenty capsules fitted to the person's own surface, 2 s
 after calibration (nothing is published on the collision topics until then):

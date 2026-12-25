@@ -68,6 +68,22 @@ fingertips of the two are 2 cm apart (median; 3 cm at the 95th percentile) on
 the sample and on a two-camera recording. `/rtcosmik/q` stays the body's
 configuration, without the fingers, and the collision body its twenty capsules.
 
+## The worn camera
+
+With `worn_camera` ([A worn camera](../live.md#a-worn-camera)), the bridge opens it
+after the fixed ones, and the hands are seen by it too. Without it, nothing below
+exists.
+
+- **Where it is** is on TF, `world` to `worn_camera_optical_frame` (x right, y down, z
+  forward), stamped like the frame's markers. Nothing is sent in a frame it is not
+  located in: TF then keeps the last one, whose stamp tells its age.
+- **What locates it** ends the status's values, as `worn_camera`: `marker`, `scene`,
+  `lost`, `not placed` (the marker, by the fixed cameras) or `no image`. The level
+  does not depend on it, nor does the body. A slow drift still reads `scene`.
+
+The other status columns and the recorded CSV files are the fixed cameras'; the hands'
+`RHAND_views` and `LHAND_views` count the worn one too.
+
 ## The status
 
 Every processed frame publishes its status on `/rtcosmik/status`, stamped like

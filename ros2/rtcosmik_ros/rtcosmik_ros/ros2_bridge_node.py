@@ -42,7 +42,9 @@ from rtcosmik.hands.stream import HAND_MARKERS
 from rtcosmik.human_model.collision_body import LAYOUT
 from rtcosmik.human_model.hand_chain import hand_links
 from rtcosmik.calibration import Calibration
+from rtcosmik.calibration.worn_camera import worn_calibration
 from rtcosmik.pipeline.frame_pipeline import FramePipeline, FrameStatus
+from rtcosmik.pipeline.worn_process import WornProcess
 from rtcosmik.saver.csv_saver import status_values
 from rtcosmik.saver.recorder import Recorder
 from rtcosmik.utils.VideoReader import OfflineVideoSource
@@ -54,6 +56,8 @@ INIT_DONE_TOKEN = "RTCOSMIK_INIT_DONE"
 # The launch file's robot_state_publisher, handed the new person's URDF after a
 # recalibration: it reads its robot_description once, at start.
 ROBOT_STATE_PUBLISHER = 'rtcosmik_robot_state_publisher'
+# The worn camera on TF: x right, y down, z forward.
+WORN_FRAME = 'worn_camera_optical_frame'
 
 
 class CoreLogger:
@@ -162,6 +166,7 @@ class RTCosmikMarkerBridge(Node):
         self._camera_locks = []
         self._frame_counters = []
         self._calibration = None
+        self._worn_intrinsics = None
         self._has_freeflyer_model = False
         self._last_invalid_warn_t = 0.0
         self._ff_rotation_correction = pin.utils.rotate('x', np.pi / 2.0)
@@ -173,6 +178,8 @@ class RTCosmikMarkerBridge(Node):
         # The person's collision body, fitted 2 s after each calibration
         # (FramePipeline's collision_body): nothing is published until then.
         self._collision_body = None
+        self._capsule_messages = None
+        self._landmark_markers = {}     # by namespace and id, made once (_landmark_marker)
 
         self._start_rtcosmik_runtime()
 
@@ -261,6 +268,14 @@ class RTCosmikMarkerBridge(Node):
             raise RuntimeError('settings.cameras is empty; at least one camera is required.')
         self._calibration = Calibration.load(cam_calib_path, settings.cameras)
         cam_ids = list(self._calibration.cameras)
+        self._num_cameras = len(cam_ids)
+        # A camera the person wears comes last, after the calibrated rig's.
+        if settings.worn_camera is not None:
+            if settings.worn_camera in cam_ids:
+                raise ValueError(f'camera {settings.worn_camera} is both worn '
+                                 '(settings.worn_camera) and fixed (settings.cameras)')
+            self._worn_intrinsics = worn_calibration(cam_calib_path, settings.worn_camera)
+            cam_ids.append(settings.worn_camera)
         if replay_dir:
             sources = recorded_videos(replay_dir, cam_ids)
             self.get_logger().info(
@@ -272,10 +287,10 @@ class RTCosmikMarkerBridge(Node):
             sources = [f'/dev/video{index}'
                        for index in select_live_cameras(cam_calib_path, cam_ids)]
         self._camera_ids = cam_ids
-        self._num_cameras = len(cam_ids)
         self.get_logger().info(
-            f'Using {self._num_cameras} camera(s): calibrated cameras {cam_ids} '
+            f'Using {len(cam_ids)} camera(s): calibrated cameras {cam_ids} '
             f'from {", ".join(sources)}'
+            + ('' if self._worn_intrinsics is None else f'; {cam_ids[-1]} is worn')
         )
 
         self._replay_sources = sources
@@ -293,7 +308,7 @@ class RTCosmikMarkerBridge(Node):
             self._frame_counters,
             camera_barrier,
             self.stop_event,
-        ) = create_camera_shared_ressources(self._num_cameras, self._frame_shape)
+        ) = create_camera_shared_ressources(len(cam_ids), self._frame_shape)
         self._camera_barrier = camera_barrier
 
         # Replay sources hold their first frame until the model is calibrated:
@@ -302,7 +317,7 @@ class RTCosmikMarkerBridge(Node):
 
         # Video recording is a stream copy alongside capture, so it costs no
         # decode and no re-encode.
-        record_paths = [None] * self._num_cameras
+        record_paths = [None] * len(cam_ids)
         if settings.SAVE_VID:
             os.makedirs(settings.SAVE_DIR, exist_ok=True)
             record_paths = [os.path.join(settings.SAVE_DIR, f'camera_{c}.mkv')
@@ -330,7 +345,7 @@ class RTCosmikMarkerBridge(Node):
                 images=None if images is None else images[i],
                 calibrated_event=self._calibrated_event if replay_dir else None,
             )
-            for i in range(self._num_cameras)
+            for i in range(len(cam_ids))
         ]
 
         self.processes = camera_processes
@@ -445,13 +460,11 @@ class RTCosmikMarkerBridge(Node):
             self._warn_throttled(f'Skipping collision capsule update: {exc}')
             return
 
-        pose_array = PoseArray()
-        pose_array.header = Header(stamp=stamp, frame_id=self.world_frame_id)
-        marker_array = MarkerArray()
+        pose_array, marker_array = self._capsule_messages
+        pose_array.header.stamp = stamp         # the markers' header too
         axis_z = np.array([0.0, 0.0, 1.0], dtype=float)
-        capsules = zip(self._collision_body.capsules, self._collision_body.ends(data),
-                       self._collision_segment_pose_publishers)
-        for idx, (capsule, (start, end), publisher) in enumerate(capsules):
+        for idx, ((start, end), publisher) in enumerate(zip(
+                self._collision_body.ends(data), self._collision_segment_pose_publishers)):
             # Its pose: the axis's middle, with z along the axis (any, for a
             # capsule without straight part: a sphere).
             center = 0.5 * (start + end)
@@ -459,18 +472,34 @@ class RTCosmikMarkerBridge(Node):
             axis_dir = (end - start) / length if length > 1e-9 else axis_z
             quat_xyzw = self._quat_xyzw_from_two_vectors(axis_z, axis_dir)
 
-            pose_msg = Pose()
-            pose_msg.position.x = float(center[0])
-            pose_msg.position.y = float(center[1])
-            pose_msg.position.z = float(center[2])
+            pose_msg = pose_array.poses[idx]    # the cylinder's too
+            self._set_position(pose_msg, center)
             pose_msg.orientation.x = float(quat_xyzw[0])
             pose_msg.orientation.y = float(quat_xyzw[1])
             pose_msg.orientation.z = float(quat_xyzw[2])
             pose_msg.orientation.w = float(quat_xyzw[3])
+            cylinder, *balls = marker_array.markers[3 * idx:3 * idx + 3]
+            cylinder.scale.z = length
+            for ball, point in zip(balls, (start, end)):
+                self._set_position(ball.pose, point)
+
+            publisher.publish(pose_msg)
+
+        self.collision_pose_array_publisher_.publish(pose_array)
+        self.collision_marker_publisher_.publish(marker_array)
+
+    def _make_capsule_messages(self, body):
+        """The capsules' ``(PoseArray, MarkerArray)``, for _publish_collision_capsules
+        to place in every frame: made once a body, as making them takes longer than
+        publishing them. Each capsule's markers are its cylinder and its two ends."""
+        pose_array = PoseArray(header=Header(frame_id=self.world_frame_id))
+        marker_array = MarkerArray()
+        for idx, capsule in enumerate(body.capsules):
+            pose_msg = Pose()
             pose_array.poses.append(pose_msg)
 
             marker = Marker()
-            marker.header = Header(stamp=stamp, frame_id=self.world_frame_id)
+            marker.header = pose_array.header
             marker.ns = 'rtcosmik_collision'
             marker.id = idx
             marker.type = Marker.CYLINDER
@@ -478,7 +507,6 @@ class RTCosmikMarkerBridge(Node):
             marker.pose = pose_msg
             marker.scale.x = float(2.0 * capsule.radius)
             marker.scale.y = float(2.0 * capsule.radius)
-            marker.scale.z = float(length)
             marker.color.r = 0.15
             marker.color.g = 0.55
             marker.color.b = 1.0
@@ -486,25 +514,23 @@ class RTCosmikMarkerBridge(Node):
             marker_array.markers.append(marker)
             # Its rounded ends, in their own namespace: the cylinders keep the
             # ids subscribers read (0, 1, 2: the right arm).
-            for cap, point in enumerate((start, end)):
+            for cap in range(2):
                 ball = Marker()
                 ball.header = marker.header
                 ball.ns = 'rtcosmik_collision_caps'
                 ball.id = 2 * idx + cap
                 ball.type = Marker.SPHERE
                 ball.action = Marker.ADD
-                ball.pose.position.x = float(point[0])
-                ball.pose.position.y = float(point[1])
-                ball.pose.position.z = float(point[2])
                 ball.pose.orientation.w = 1.0
                 ball.scale.x = ball.scale.y = ball.scale.z = float(2.0 * capsule.radius)
                 ball.color = marker.color
                 marker_array.markers.append(ball)
+        return pose_array, marker_array
 
-            publisher.publish(pose_msg)
-
-        self.collision_pose_array_publisher_.publish(pose_array)
-        self.collision_marker_publisher_.publish(marker_array)
+    @staticmethod
+    def _set_position(pose, xyz):
+        position = pose.position
+        position.x, position.y, position.z = float(xyz[0]), float(xyz[1]), float(xyz[2])
 
     def _clear_collision_markers(self, stamp):
         array = MarkerArray()
@@ -516,7 +542,8 @@ class RTCosmikMarkerBridge(Node):
 
     def _frames(self):
         """The frames to process: each a (frames, stamp, counters, capture times,
-        advance) tuple, or None when no new set is ready yet. ``advance``: how many
+        advance) tuple, or None when no new set is ready yet. The frames are every
+        camera's, the worn one's last; the rest is the fixed ones'. ``advance``: how many
         camera frames went by since the last set. With ``replay_every_frame``,
         every frame of the recordings in order, then the end; otherwise the newest
         frames of the camera processes."""
@@ -536,8 +563,10 @@ class RTCosmikMarkerBridge(Node):
                 if frame_set is None:
                     yield None
                     continue
-                yield (frame_set.frames, self._bundle_stamp(frame_set.stamps), frame_set.counters,
-                       frame_set.stamps, frame_set.advance or 1)
+                stamps, counters = (entries[:self._num_cameras]
+                                    for entries in (frame_set.stamps, frame_set.counters))
+                yield (frame_set.frames, self._bundle_stamp(stamps), counters, stamps,
+                       frame_set.advance or 1)
             return
         width, height = self._frame_shape[1], self._frame_shape[0]
         source = OfflineVideoSource(paths=self._replay_sources, size_wh=(width, height))
@@ -561,6 +590,7 @@ class RTCosmikMarkerBridge(Node):
                             logger=self._core_logger).start()
         human_model = None
         human_data = None
+        worn = None
 
         try:
             # The per-frame chain run_pipeline.py runs too: front end, fusion,
@@ -570,6 +600,9 @@ class RTCosmikMarkerBridge(Node):
             # not load the GPU stack.
             from rtcosmik.front_end.estimator import EstimatorFrontEnd
             calibration = self._calibration
+            if self._worn_intrinsics is not None:
+                worn = WornProcess(calibration, *self._worn_intrinsics, settings.fs,
+                                   self._frame_shape, self._core_logger)
             pipeline = FramePipeline(
                 settings, calibration,
                 front_end=EstimatorFrontEnd(settings, calibration.intrinsics,
@@ -586,15 +619,23 @@ class RTCosmikMarkerBridge(Node):
                 if self._recalibrate.is_set():
                     self._recalibrate.clear()
                     pipeline.recalibrate()
-                result = pipeline.process(frames, advance)
+                if worn is None:
+                    result = pipeline.process(frames, advance)
+                else:
+                    result, view = worn.process(pipeline, frames[:-1], frames[-1], advance)
+                    self._publish_worn_transform(view, frame_stamp)
                 if result.collision_body is not self._collision_body:
                     if result.collision_body is None:
                         # Recalibrated: the previous person's capsules go.
                         self._clear_collision_markers(frame_stamp)
+                    else:
+                        self._capsule_messages = self._make_capsule_messages(result.collision_body)
                     self._collision_body = result.collision_body
                 # Every processed frame is recorded and its status published, lost ones too.
                 recorder.record(counters, capture_times, result)
-                self._publish_status(result, frame_stamp, capture_times)
+                self._publish_status(result, frame_stamp, capture_times,
+                                     None if worn is None else self._worn_status(
+                                         frames[-1], view, worn.marker))
                 if result.status is FrameStatus.LOST:
                     continue
 
@@ -639,6 +680,8 @@ class RTCosmikMarkerBridge(Node):
             )
             self.failed.set()
         finally:
+            if worn is not None:
+                worn.close()
             recorder.close()
             self.get_logger().info('RT-COSMIK runtime loop terminated.')
 
@@ -666,11 +709,23 @@ class RTCosmikMarkerBridge(Node):
                                      'robot_state_publisher refused the new robot description: '
                                      f'{done.result().results[0].reason}'))
 
-    def _publish_status(self, result, stamp, capture_times):
+    @staticmethod
+    def _worn_status(image, view, marker):
+        """What locates the worn camera, or why nothing does."""
+        if image is None:
+            return 'no image'
+        if view is not None and view.pose is not None:
+            return view.by
+        return 'not placed' if view is not None and marker is None else 'lost'
+
+    def _publish_status(self, result, stamp, capture_times, worn=None):
         """The frame's status on /rtcosmik/status: the status word, a level for
-        monitoring tools, and the recording's status columns as values."""
+        monitoring tools, and the recording's status columns as values; then, with a
+        worn camera, what locates it (``worn``)."""
         values = status_values(result, settings.marker_names, self._num_cameras, capture_times,
                                hands=self._hands)
+        if worn is not None:
+            values['worn_camera'] = worn
         level = STATUS_LEVELS[result.status]
         if result.person_changed and level == DiagnosticStatus.OK:
             # Tracked with the model of someone who may have left.
@@ -681,20 +736,22 @@ class RTCosmikMarkerBridge(Node):
         self.status_publisher_.publish(DiagnosticArray(header=Header(stamp=stamp), status=[status]))
 
     def _landmark_marker(self, ns, idx, name, xyz, stamp, size=0.02, rgb=(1.0, 0.2, 0.2)):
-        marker = Marker()
-        marker.header = Header(stamp=stamp, frame_id=self.world_frame_id)
-        marker.ns = ns
-        marker.id = idx
-        marker.type = Marker.SPHERE
+        """A landmark's marker, at ``xyz``: made the first time, then moved."""
+        marker = self._landmark_markers.get((ns, idx))
+        if marker is None:
+            marker = self._landmark_markers[ns, idx] = Marker()
+            marker.header.frame_id = self.world_frame_id
+            marker.ns = ns
+            marker.id = idx
+            marker.type = Marker.SPHERE
+            marker.pose.orientation.w = 1.0
+            marker.scale.x = marker.scale.y = marker.scale.z = size
+            marker.color.r, marker.color.g, marker.color.b = rgb
+            marker.color.a = 1.0
+            marker.text = name
+        marker.header.stamp = stamp
         marker.action = Marker.ADD
-        marker.pose.position.x = float(xyz[0])
-        marker.pose.position.y = float(xyz[1])
-        marker.pose.position.z = float(xyz[2])
-        marker.pose.orientation.w = 1.0
-        marker.scale.x = marker.scale.y = marker.scale.z = size
-        marker.color.r, marker.color.g, marker.color.b = rgb
-        marker.color.a = 1.0
-        marker.text = name
+        self._set_position(marker.pose, xyz)
         return marker
 
     def _publish_hand_markers(self, hands, stamp):
@@ -804,6 +861,21 @@ class RTCosmikMarkerBridge(Node):
         msg.transform.rotation.y = float(q_corrected.y)
         msg.transform.rotation.z = float(q_corrected.z)
         msg.transform.rotation.w = float(q_corrected.w)
+        self.tf_broadcaster_.sendTransform(msg)
+
+    def _publish_worn_transform(self, view, stamp):
+        """Where the worn camera is, on TF; nothing in a frame it is not located in."""
+        if view is None or view.pose is None or self.tf_broadcaster_ is None:
+            return
+        camera = pin.SE3(view.pose[:, :3], view.pose[:, 3]).inverse()       # to the world
+        quaternion = pin.Quaternion(camera.rotation)
+        msg = TransformStamped()
+        msg.header = Header(stamp=stamp, frame_id=self.world_frame_id)
+        msg.child_frame_id = WORN_FRAME
+        for axis, value in zip('xyz', camera.translation):
+            setattr(msg.transform.translation, axis, float(value))
+        for axis in 'xyzw':
+            setattr(msg.transform.rotation, axis, float(getattr(quaternion, axis)))
         self.tf_broadcaster_.sendTransform(msg)
 
     def destroy_node(self):

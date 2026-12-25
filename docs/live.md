@@ -120,6 +120,9 @@ It runs in step with the fixed cameras, at their image size and frame rate: a
 slower camera slows them all. It is recorded as they are, and a recording with
 it is replayed with it.
 
+The ROS bridge uses it too, and says where it is
+([The worn camera](howto/ros2.md#the-worn-camera)).
+
 ## Recording
 
 Set in `settings.py`:

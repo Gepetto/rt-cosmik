@@ -5,6 +5,7 @@ thread of the pipeline's process, the two would wait for each other.
 """
 import logging
 import multiprocessing as mp
+import signal
 
 import cv2
 import numpy as np
@@ -19,11 +20,26 @@ THREADS = 4
 ANSWER = 15.0
 
 
+class _Messages(logging.Handler):
+    """The tracker's messages, kept for the run to log: each a (level, text)."""
+
+    def __init__(self):
+        super().__init__()
+        self.kept = []
+
+    def emit(self, record):
+        self.kept.append((record.levelname.lower(), record.getMessage()))
+
+
 def _follow(connection, buffers, frame_shape, *tracker):
     """The process: a :class:`WornTracker`, its images in ``buffers``, asked through
     ``connection`` until that is closed."""
+    signal.signal(signal.SIGINT, signal.SIG_IGN)    # Ctrl-C is the run's to handle
     cv2.setNumThreads(THREADS)
-    tracker = WornTracker(*tracker, LOGGER)
+    messages = _Messages()
+    logger = logging.Logger("worn camera", logging.INFO)
+    logger.addHandler(messages)
+    tracker = WornTracker(*tracker, logger)
     images = [np.frombuffer(buffer, dtype=np.uint8).reshape(frame_shape) for buffer in buffers]
     while True:
         try:
@@ -34,14 +50,16 @@ def _follow(connection, buffers, frame_shape, *tracker):
         view = tracker.view(fixed, worn, advance, hands)
         found = None if view is None else (view.pose, view.by, view.scene)
         try:
-            connection.send((found, tracker.marker))
+            connection.send((found, tracker.marker, messages.kept))
         except OSError:
             return
+        messages.kept = []
 
 
 class WornProcess:
     """A :class:`~rtcosmik.calibration.worn_camera.WornTracker` in its own process: give
-    it a frame set (:meth:`start`), then ask for the view (:meth:`view`).
+    it a frame set (:meth:`start`), then ask for the view (:meth:`view`); :meth:`process`
+    does both around a frame's processing.
 
     Should that process end, or not answer for :data:`ANSWER`, the log says so, and there
     is no worn camera from then on.
@@ -70,6 +88,18 @@ class WornProcess:
         self._waiting = False                   # for the view of the last frame set
         self._view = None
         self._placed = False                    # the marker was, once
+        self._hands = ()                        # the hands in its last image
+
+    def process(self, pipeline, images, worn_image, advance=1):
+        """One frame set through ``pipeline``
+        (:class:`~rtcosmik.pipeline.frame_pipeline.FramePipeline`), the worn camera
+        located while the body and the hands are sought. ``images``: the fixed cameras'.
+        Returns the frame's result and the worn camera's view (:meth:`view`)."""
+        sought = self.start(images, worn_image, advance, self._hands)
+        result = pipeline.process(images, advance, worn=sought,
+                                  locate=None if sought is None else self.view)
+        self._hands = () if result.hands is None else result.hands.in_worn
+        return result, self.view()
 
     def start(self, images, worn_image, advance=1, hands=()):
         """Give one frame set, as :meth:`WornTracker.view` takes it. Returns the worn
@@ -95,7 +125,9 @@ class WornProcess:
             self._waiting = False
             found = self._exchange(self._answer)
             if found:
-                view, self.marker = found
+                view, self.marker, messages = found
+                for level, text in messages:
+                    getattr(self._logger, level)(text)
                 self._placed = self._placed or self.marker is not None
                 if view is not None:
                     pose, by, scene = view

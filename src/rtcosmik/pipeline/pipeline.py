@@ -148,7 +148,6 @@ class PipelineProcess(Process):
         calibration = self.calibration
         worn = None if self.worn_camera is None else WornProcess(
             calibration, *self.worn_camera, self.settings.fs, self.frame_shape, self.logger)
-        hands_there = ()        # the hands in the worn camera's last image
         pipeline = FramePipeline(
             self.settings, calibration, subject=self.subject,
             front_end=EstimatorFrontEnd(self.settings, calibration.intrinsics,
@@ -206,12 +205,8 @@ class PipelineProcess(Process):
                     if worn is None:
                         worn_view, result = None, pipeline.process(frames, advance)
                     else:
-                        # It is located while the body and the hands are sought.
-                        sought = worn.start(frames, frame_set.frames[-1], advance, hands_there)
-                        result = pipeline.process(frames, advance, worn=sought, locate=(
-                            None if sought is None else worn.view))
-                        worn_view = worn.view()
-                        hands_there = () if result.hands is None else result.hands.in_worn
+                        result, worn_view = worn.process(
+                            pipeline, frames, frame_set.frames[-1], advance)
                     frame_ms = result.timings_ms
                     # Every processed frame is recorded, LOST ones too: their
                     # row places the gap in time (docs/outputs.md).
