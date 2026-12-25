@@ -3,12 +3,15 @@ import time as clock
 
 import numpy as np
 
-from rtcosmik.viewer.page import Page, calibrated_body, held_fingers
+from rtcosmik.config_loader import settings
+from rtcosmik.viewer.page import Page, calibrated_body, held_fingers, wxyz
 
 LANDMARKS_RGB = (230, 38, 38)
 #: The hands' joints (FrameResult.hands): smaller than the landmarks, being a
 #: few centimetres apart.
 HANDS_RGB, HANDS_SIZE = (38, 120, 230), 0.01
+#: A worn camera and the marker that locates it.
+WORN_RGB = (255, 130, 0)
 
 
 def hand_points(hands):
@@ -30,11 +33,12 @@ class LivePage(Page):
         self._image_period, self._images_due = 1.0 / images_per_s, -np.inf
         self._captured = self.server.gui.add_text("captured (UTC)", "", disabled=True)
 
-    def show_images(self, images, captured):
+    def show_images(self, images, captured, worn=None):
         """Show the camera images (BGR, in the cameras' order; None for a camera
         without one, whose last image stays), captured at ``captured`` (seconds
         since the epoch), with the points on them; unless it is too soon after
-        the last ones shown."""
+        the last ones shown. ``worn``: a worn camera's
+        :class:`~rtcosmik.calibration.worn_camera.WornView`, shown last."""
         if captured < self._images_due:
             return
         self._images_due = captured + self._image_period - 0.0125     # half a frame at 40 fps
@@ -44,6 +48,12 @@ class LivePage(Page):
         for index, image in enumerate(images):
             if image is not None:
                 self.show_image(index, self.with_points(index, image, points))
+        if worn is not None:
+            index = self.calibration.num_cameras
+            located = None if worn.pose is None else self.calibration.with_camera(
+                worn.camera_matrix, worn.dist_coeffs, worn.pose)
+            self.show_image(index, self.with_points(
+                index, worn.image, [] if located is None else points, located))
 
 
 class LiveView(LivePage):
@@ -51,9 +61,11 @@ class LiveView(LivePage):
 
     Args:
         calibration, images_per_s: as :class:`LivePage` takes them.
+        worn_matrix: the camera matrix of the camera the person wears, None
+            without one.
     """
 
-    def __init__(self, calibration, images_per_s=10):
+    def __init__(self, calibration, images_per_s=10, worn_matrix=None):
         cameras = calibration.cameras
         super().__init__(range(calibration.num_cameras) if cameras is None else cameras,
                          calibration, images_per_s)
@@ -61,11 +73,24 @@ class LiveView(LivePage):
         self._fingers = None    # its finger angles drawn, with hands (held_fingers)
         self._status = self.server.gui.add_text("status", "waiting for a person", disabled=True)
         self._reba = self.server.gui.add_text("REBA", "", disabled=True)
+        self._worn = None       # the worn camera, with one
+        if worn_matrix is not None:
+            self.camera_ids.append("worn")       # its image's label; it is no fixed camera
+            self._worn_status = self.server.gui.add_text("worn camera", "", disabled=True)
+            self._worn = self.server.scene.add_camera_frustum(
+                "/cameras/worn", fov=2 * np.arctan2(worn_matrix[1, 2], worn_matrix[1, 1]),
+                aspect=worn_matrix[0, 2] / worn_matrix[1, 2], scale=0.10, thickness=0.004,
+                color=WORN_RGB, visible=False)
+            side = settings.wand_marker_size
+            self._marker = self.server.scene.add_box(
+                "/marker", color=WORN_RGB, dimensions=(side, side, 0.004), visible=False)
 
-    def show(self, result, images, captured):
+    def show(self, result, images, captured, worn=None, marker=None):
         """Show one frame: its :class:`~rtcosmik.pipeline.frame_pipeline.FrameResult`,
         the camera images it was computed from (BGR, in the calibration's
-        order), and when it was captured, in seconds since the epoch."""
+        order), and when it was captured, in seconds since the epoch. With a worn
+        camera, its :class:`~rtcosmik.calibration.worn_camera.WornView`, None
+        when it gave no image, and the marker where it lies, None until placed."""
         # Landmarks and body move together on the page.
         with self.server.atomic():
             self._status.value = result.status.name.lower()
@@ -85,4 +110,18 @@ class LiveView(LivePage):
             # Once a frame had hands; a run without them shows what it did before.
             if result.hands is not None or "hands" in self._points:
                 self.set_points("hands", hand_points(result.hands), HANDS_RGB, HANDS_SIZE)
-        self.show_images(images, captured)
+            if self._worn is not None:
+                self._place_worn(worn, marker)
+        self.show_images(images, captured, worn)
+
+    def _place_worn(self, worn, marker):
+        """The worn camera and the marker where they are; hidden when not known."""
+        pose = None if worn is None else worn.pose
+        self._worn_status.value = (
+            "no image" if worn is None else "located" if pose is not None
+            else "marker not placed yet" if marker is None else "marker not seen")
+        self._worn.visible, self._marker.visible = pose is not None, marker is not None
+        if pose is not None:
+            self._worn.wxyz, self._worn.position = wxyz(pose[:, :3].T), -pose[:, :3].T @ pose[:, 3]
+        if marker is not None:
+            self._marker.wxyz, self._marker.position = wxyz(marker.R), marker.t

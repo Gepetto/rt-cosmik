@@ -179,26 +179,28 @@ class Page:
                 precision="float32")
         self._points[name] = (handle, colours)
 
-    def with_points(self, index, image, points):
+    def with_points(self, index, image, points, calibration=None):
         """Camera ``index``'s image (BGR) as shown: shrunk, in RGB, with the
         ``points`` it sees drawn on it: (positions, colours) pairs, as
-        :func:`finite_points` gives them."""
+        :func:`finite_points` gives them. ``calibration``: the page's by default."""
+        calibration = calibration or self.calibration
         height, width = image.shape[:2]
         scale = IMAGE_WIDTH / width
         small = cv2.cvtColor(cv2.resize(image, (IMAGE_WIDTH, int(round(height * scale))),
                                         interpolation=cv2.INTER_AREA), cv2.COLOR_BGR2RGB)
-        if self.calibration is not None:
+        if calibration is not None:
             for positions, colours in points:
-                pixels, ahead = self._pixels(index, np.asarray(positions, dtype=float))
+                pixels, ahead = self._pixels(index, np.asarray(positions, dtype=float),
+                                             calibration)
                 for (u, v), colour in zip(pixels * scale, colours[ahead]):
                     if abs(u) < 1e4 and abs(v) < 1e4:
                         cv2.circle(small, (int(round(u)), int(round(v))), 3,
                                    tuple(int(c) for c in colour), -1)
         return small
 
-    def _pixels(self, index, points):
+    def _pixels(self, index, points, calibration=None):
         """The points in front of camera ``index``, in its image (px), and which they are."""
-        calibration = self.calibration
+        calibration = calibration or self.calibration
         reference = (points - calibration.world_T) @ calibration.world_R
         R, T = calibration.projections[index][:, :3], calibration.projections[index][:, 3]
         ahead = (reference @ R.T + T)[:, 2] > 0

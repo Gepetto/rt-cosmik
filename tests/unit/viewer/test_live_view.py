@@ -146,3 +146,50 @@ def test_the_landmarks_are_drawn_where_the_camera_sees_them(view):
     assert in_front.tolist() == [True, False]
     K = view.calibration.intrinsics[1]
     np.testing.assert_allclose(pixels, [[K[0, 2], K[1, 2]]], atol=1e-6)   # on its axis
+
+
+K = np.array([[700.0, 0.0, 640.0], [0.0, 700.0, 360.0], [0.0, 0.0, 1.0]])
+
+
+@pytest.fixture
+def worn_view():
+    view = LiveView(Calibration.load(SAMPLE_CAMERAS, [0, 2]), images_per_s=10, worn_matrix=K)
+    yield view
+    view.close()
+
+
+def test_a_worn_camera_is_drawn_where_it_is_while_it_is_known(worn_view):
+    from rtcosmik.calibration.worn_camera import Marker, WornView
+    result = FrameResult(FrameStatus.TRACKING, markers=MARKERS)
+    turn = np.array([[0.0, -1.0, 0.0], [1.0, 0.0, 0.0], [0.0, 0.0, 1.0]])
+    pose = np.c_[turn, -turn @ [0.5, 0.2, 1.7]]                  # a camera at (0.5, 0.2, 1.7)
+    marker = Marker(np.eye(3), np.array([0.4, 0.1, 0.8]), 0.2)
+
+    worn_view.show(result, [IMAGE, IMAGE], START, WornView(IMAGE, K, None, None), None)
+    assert not worn_view._worn.visible and worn_view._worn_status.value == "marker not placed yet"
+    worn_view.show(result, [IMAGE, IMAGE], START + 0.2, WornView(IMAGE, K, None, pose), marker)
+    assert worn_view._worn.visible and worn_view._worn_status.value == "located"
+    np.testing.assert_allclose(worn_view._worn.position, [0.5, 0.2, 1.7], atol=1e-9)
+    np.testing.assert_allclose(worn_view._marker.position, marker.t)
+    worn_view.show(result, [IMAGE, IMAGE], START + 0.4, WornView(IMAGE, K, None, None), marker)
+    assert not worn_view._worn.visible and worn_view._worn_status.value == "marker not seen"
+    worn_view.show(result, [IMAGE, IMAGE], START + 0.6, None, marker)
+    assert not worn_view._worn.visible and worn_view._worn_status.value == "no image"
+
+
+def test_the_worn_cameras_image_has_the_points_only_when_it_is_located(worn_view, monkeypatch):
+    from rtcosmik.calibration.worn_camera import WornView
+    shown = {}
+    monkeypatch.setattr(worn_view, "show_image", lambda index, rgb: shown.update({index: rgb}))
+    result = FrameResult(FrameStatus.TRACKING, markers=np.zeros((1, 3)) + [0.0, 0.0, 2.0])
+    pose = np.c_[np.eye(3), np.zeros(3)]                         # the point 2 m ahead: the middle
+
+    worn_view.show(result, [IMAGE, IMAGE], START, WornView(IMAGE, K, None, None), None)
+    assert set(shown) == {0, 1, 2} and (shown[2] == 128).all()
+    worn_view.show(result, [IMAGE, IMAGE], START + 0.2, WornView(IMAGE, K, None, pose), None)
+    assert tuple(shown[2][180, 320]) == (230, 38, 38)
+
+
+def test_without_a_worn_camera_the_page_says_nothing_of_it(view):
+    view.show(FrameResult(FrameStatus.TRACKING, markers=MARKERS), [IMAGE, IMAGE], START)
+    assert not hasattr(view, "_worn_status")

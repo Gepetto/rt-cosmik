@@ -35,6 +35,8 @@ def run_live(monkeypatch):
                 return FrameResult(FrameStatus.LOST)
 
         class Tracker:
+            marker = None
+
             def __init__(self, calibration, camera_matrix, dist_coeffs, fs, logger):
                 got.tracker = (calibration, camera_matrix, dist_coeffs)
 

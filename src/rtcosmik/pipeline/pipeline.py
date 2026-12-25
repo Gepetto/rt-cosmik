@@ -174,7 +174,9 @@ class PipelineProcess(Process):
                             saving_flag=self.saving_flag, logger=self.logger).start()
         # Drawn on the display thread, where a viewer that fails or stops
         # answering cannot stop the session.
-        view = start_page(lambda: LiveView(calibration, LIVE_IMAGES_PER_S), self.logger)
+        view = start_page(lambda: LiveView(
+            calibration, LIVE_IMAGES_PER_S,
+            worn_matrix=None if worn is None else self.worn_camera[0]), self.logger)
         display = AsyncDisplay(enabled=view is not None, logger=self.logger)
         display.__enter__()
         reader = NewestFrames(self.frame_counters, self.camera_buffers, self.camera_locks,
@@ -217,8 +219,9 @@ class PipelineProcess(Process):
                         result, markers=None if result.markers is None else result.markers.copy(),
                         q=None if result.q is None else np.array(result.q, copy=True))
                     display.submit(lambda shown=shown, images=frames,
-                                   captured=frame_set.captured:
-                                   view.show(shown, images, captured),
+                                   captured=frame_set.captured, worn_view=worn_view,
+                                   marker=None if worn is None else worn.marker:
+                                   view.show(shown, images, captured, worn_view, marker),
                                    keep=result.calibrated_model is not None)
                     display_ms = (time.perf_counter() - t_disp0) * 1e3
                     if result.status is FrameStatus.LOST:

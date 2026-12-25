@@ -86,6 +86,9 @@ changed little: 29 to 28 mm.
    `the marker is placed`; from then on, each image of the worn camera that shows
    the marker gives where the camera is. `[TIME]` says in how many.
 
+The viewer draws the worn camera and the marker in orange where they are, its
+image with the points on it, and says under `worn camera` whether it is located.
+
 Leave the marker where it lies; moved, it is placed again. An image without the
 marker, or a worn camera unplugged, is not used, and the run goes on. If the log
 says the marker is not seen surely enough, turn it a little: from far away, one
