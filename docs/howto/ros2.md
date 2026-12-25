@@ -66,7 +66,7 @@ are unchanged.
 TF gives the fitted model, `hand_markers` what the cameras measured: the
 fingertips of the two are 2 cm apart (median; 3 cm at the 95th percentile) on
 the sample and on a two-camera recording. `/rtcosmik/q` stays the body's
-configuration, without the fingers, and the collision body its twenty capsules.
+configuration, without the fingers, and the collision body its fourteen capsules.
 
 ## The worn camera
 
@@ -131,7 +131,7 @@ The bridge runs live as [Live capture](../live.md) does:
 
 ## The collision body
 
-Twenty capsules cover the person, fitted to them: each moves with one segment
+Fourteen capsules cover the person, fitted to them: each moves with one segment
 of their model, and its axis, radius and length are fitted to their own
 surface, which the pose estimator locates at 1,024 points of the SMPL-X template over the 2 s
 after calibration (one frame in four, 20 frames). Until then, and from a
@@ -151,21 +151,19 @@ part's length, both in the markers. Each capsule has its pose topic too.
 |---|---|---|
 | 0, 1, 2 | `right_upperarm`, `right_lowerarm`, `right_hand` | shoulder to elbow, elbow to wrist, wrist to the middle and little fingers |
 | 3, 4, 5 | `left_upperarm`, `left_lowerarm`, `left_hand` | the same, left |
-| 6, 7 | `right_shoulder`, `left_shoulder` | base of the neck to the shoulder joint |
-| 8, 9 | `middle_thorax_right`, `middle_thorax_left` | the thorax, to each side of the spine |
-| 10, 11 | `middle_abdomen_right`, `middle_abdomen_left` | the abdomen, to each side of the spine |
-| 12 | `middle_pelvis` | hip to hip |
-| 13 | `head` | the neck to the top of the head |
-| 14, 15, 16 | `right_upperleg`, `right_lowerleg`, `right_foot` | hip to knee, knee to ankle, heel to the forefoot |
-| 17, 18, 19 | `left_upperleg`, `left_lowerleg`, `left_foot` | the same, left |
+| 6 | `trunk` | the pelvis to the base of the neck; it moves with the thorax |
+| 7 | `head` | the neck to the top of the head |
+| 8, 9, 10 | `right_upperleg`, `right_lowerleg`, `right_foot` | hip to knee, knee to ankle, heel to the forefoot |
+| 11, 12, 13 | `left_upperleg`, `left_lowerleg`, `left_foot` | the same, left |
 
 Which capsule each surface point belongs to is fixed, from six COMFI
 participants (51 to 95 kg) lifting:
 `src/rtcosmik/human_model/surface_table.py`, derived by
-`scripts/python/eval/derive_surface_table.py`. On nine COMFI trials of those
-six, each fitted with the table of the other five, the capsules lie 19 mm (RMS)
-from the person's surface points over the rest of the trial, against 26 mm for
-the 16 fixed capsules of earlier versions; on the sample replay the
+`scripts/python/eval/derive_surface_table.py`. On five COMFI trials (standing work,
+lifting and squatting, four cameras) the capsules lie 17 to 21 mm (RMS) from the
+person's surface points over the rest of the trial, and 5 % of those points stick
+out of them by 33 to 40 mm or more: leave a margin. With a single camera and the
+person half out of its image, 22 to 27 mm, and 43 to 51. On the sample replay the
 landmarks lie within 2 cm of the fitted surface (median). The surface costs the
 bridge 1.7 s more to start and 315 MiB of GPU memory (NLF's TorchScript
 model), and each of the 20 frames that sample it about 10 to 60 ms. The

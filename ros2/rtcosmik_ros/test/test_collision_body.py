@@ -2,7 +2,7 @@
 
 Replaying every frame of the sample: nothing on the collision topics until the
 body is fitted, 76 frames after calibration (20 samples of the surface, every
-4th frame); then 20 capsules (cylinders, and their rounded ends in a namespace
+4th frame); then 14 capsules (cylinders, and their rounded ends in a namespace
 of their own), the first three the right arm; the landmarks lie on the fitted
 surface. A recalibration (/rtcosmik/recalibrate) clears the capsules, and the new
 person's come 76 frames after the new calibration.
@@ -141,8 +141,9 @@ def test_the_person_s_collision_body_is_published_once_fitted(tmp_path):
     assert _stamp(collisions[cleared[0] + 1].markers[0].header) == stamps[calibrations[1] + AFTER]
 
     for array in drawn:
-        assert sorted(m.id for m in array.markers if m.ns == "rtcosmik_collision") == list(range(20))
-        assert sorted(m.id for m in array.markers if m.ns == "rtcosmik_collision_caps") == list(range(40))
+        assert sorted(m.id for m in array.markers if m.ns == "rtcosmik_collision") == list(range(14))
+        assert sorted(m.id for m in array.markers if m.ns == "rtcosmik_collision_caps") == list(range(28))
+        assert max(m.scale.x for m in array.markers) < 0.4          # none swollen
     # The first three: the right upper arm, forearm and hand (what robot adapters read).
     paired = [(_capsules(c), landmarks[_stamp(c.markers[0].header)]) for c in drawn
               if _stamp(c.markers[0].header) in landmarks]

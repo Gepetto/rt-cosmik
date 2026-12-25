@@ -95,7 +95,7 @@ With `hand_estimator`, the URDF, the joint states and TF have the fingers:
 `docs/howto/ros2.md`, "The hands". With `worn_camera`, TF also has where that camera
 is, and the status what locates it: `docs/howto/ros2.md`, "The worn camera".
 
-The collision body is twenty capsules fitted to the person's own surface, 2 s
+The collision body is fourteen capsules fitted to the person's own surface, 2 s
 after calibration (nothing is published on the collision topics until then):
 `docs/howto/ros2.md`, "The collision body".
 
