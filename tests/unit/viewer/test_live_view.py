@@ -167,14 +167,14 @@ def test_a_worn_camera_is_drawn_where_it_is_while_it_is_known(worn_view):
 
     worn_view.show(result, [IMAGE, IMAGE], START, WornView(IMAGE, K, None, None), None)
     assert not worn_view._worn.visible and worn_view._worn_status.value == "marker not placed yet"
-    worn_view.show(result, [IMAGE, IMAGE], START + 0.2, WornView(IMAGE, K, None, pose), marker)
-    assert worn_view._worn.visible and worn_view._worn_status.value == "located"
+    worn_view.show(result, [IMAGE, IMAGE], START + 0.2, WornView(IMAGE, K, None, pose, "marker"), marker)
+    assert worn_view._worn.visible and worn_view._worn_status.value == "located by the marker"
     np.testing.assert_allclose(worn_view._worn.position, [0.5, 0.2, 1.7], atol=1e-9)
     np.testing.assert_allclose(worn_view._marker.position, marker.t)
-    worn_view.show(result, [IMAGE, IMAGE], START + 0.3, WornView(IMAGE, K, None, pose, True), marker)
-    assert worn_view._worn.visible and worn_view._worn_status.value == "marker not seen, last place held"
+    worn_view.show(result, [IMAGE, IMAGE], START + 0.3, WornView(IMAGE, K, None, pose, "scene"), marker)
+    assert worn_view._worn.visible and worn_view._worn_status.value == "followed by the scene"
     worn_view.show(result, [IMAGE, IMAGE], START + 0.4, WornView(IMAGE, K, None, None), marker)
-    assert not worn_view._worn.visible and worn_view._worn_status.value == "marker not seen"
+    assert not worn_view._worn.visible and worn_view._worn_status.value == "lost: show it the marker"
     worn_view.show(result, [IMAGE, IMAGE], START + 0.6, None, marker)
     assert not worn_view._worn.visible and worn_view._worn_status.value == "no image"
 
@@ -188,8 +188,21 @@ def test_the_worn_cameras_image_has_the_points_only_when_it_is_located(worn_view
 
     worn_view.show(result, [IMAGE, IMAGE], START, WornView(IMAGE, K, None, None), None)
     assert set(shown) == {0, 1, 2} and (shown[2] == 128).all()
-    worn_view.show(result, [IMAGE, IMAGE], START + 0.2, WornView(IMAGE, K, None, pose), None)
+    worn_view.show(result, [IMAGE, IMAGE], START + 0.2, WornView(IMAGE, K, None, pose, "marker"), None)
     assert tuple(shown[2][180, 320]) == (230, 38, 38)
+
+
+def test_the_scene_the_worn_camera_is_followed_by_is_drawn_when_asked(worn_view):
+    from rtcosmik.calibration.worn_camera import WornView
+    result, scene = FrameResult(FrameStatus.TRACKING, markers=MARKERS), np.random.rand(30, 3)
+    pose = np.c_[np.eye(3), np.zeros(3)]
+
+    worn_view.show(result, [IMAGE, IMAGE], START, WornView(IMAGE, K, None, pose, "scene", scene), None)
+    np.testing.assert_allclose(worn_view._scene.points, scene, atol=1e-3)
+    assert worn_view._scene.visible
+    worn_view._show_scene.value = False
+    worn_view.show(result, [IMAGE, IMAGE], START + 0.2, WornView(IMAGE, K, None, pose, "scene", scene), None)
+    assert not worn_view._scene.visible
 
 
 def test_without_a_worn_camera_the_page_says_nothing_of_it(view):

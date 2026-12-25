@@ -29,7 +29,7 @@ CORNERS = 900
 #: The marker's corners weigh this many points each: they alone tell the world's frame.
 MARKER_WEIGHT = 50.0
 #: The marker is not believed at once when it puts the camera this far (deg, m) from where
-#: at least ``FEW`` points of the scene do, but once it has done so this long (s): a corner
+#: at least ``FEW`` points of the scene surely do, but once it has so this long (s): a corner
 #: hidden, or the marker pushed, and one image would move the whole map.
 DOUBT_TURN, DOUBT_MOVE, DOUBT = 2.0, 0.02, 0.25
 #: A new point is first put on the marker's plane, the work surface, this sure of it
@@ -291,7 +291,9 @@ class SceneTracker:
 
     def pose(self, image, hands=(), marker_pose=None, marker=None, advance=1):
         """The camera's pose in one image: (3, 4), world to camera (m), or None when it
-        is lost, until it finds the map again or the marker is seen.
+        is lost, until it finds the map again or the marker is seen. While the marker is
+        seen, and believed (:data:`DOUBT`), it is ``marker_pose`` itself, nearer to the
+        truth than with the scene (OakInk2: 0.1 deg off for 0.4).
 
         Args:
             image: as it came (BGR).
@@ -316,13 +318,14 @@ class SceneTracker:
         found = np.array([corner.pt for corner in found], np.float32).reshape(-1, 2)
 
         followed = self._follow(gray, free)
-        expected, before = self._expect(followed, elapsed)
-        if corners is not None and self._doubts(marker_pose, expected, elapsed):
+        if corners is not None and self._doubts(marker_pose, self._expect(followed), elapsed):
             marker_pose = corners = None
-        if marker_pose is not None:
-            before = None
-        located = self._locate(found, descriptors, followed, marker_pose, corners,
-                               expected[0], before)
+        before = expected = None
+        if corners is None and self._pose is not None:
+            before = self._pose, np.diag(np.repeat(
+                [(np.radians(TURN_RATE) * elapsed) ** -2, (SPEED * elapsed) ** -2], 3))
+            expected = self._expect(followed, before)[0]
+        located = self._locate(found, descriptors, followed, marker_pose, corners, expected, before)
         self._gray = gray
         if located is None:
             self._pose, self._tracks = None, (np.zeros(0, int), np.zeros((0, 2), np.float32))
@@ -337,7 +340,7 @@ class SceneTracker:
             work = self._to_refine()
             if len(work.ids):
                 self._apply(work, _refine(work, self._K))
-        return self._pose
+        return self._pose if marker_pose is None else marker_pose
 
     def hidden(self, hands):
         """Where the ``hands`` and their arms are in the image worked on: nonzero there.
@@ -379,26 +382,23 @@ class SceneTracker:
         kept[kept] = free[tuple(now[kept].astype(int).T[::-1])] > 0
         return ids[kept], now[kept].astype(float)
 
-    def _expect(self, followed, elapsed):
-        """What the last image tells of this one: ``(pose, points that agree)``, from the
-        points ``followed``, and how far from the last pose the camera can be
-        (:func:`_fit`'s ``before``). None for both when it was lost."""
-        if self._pose is None:
-            return (None, 0), None
-        before = self._pose, np.diag(np.repeat(
-            [(np.radians(TURN_RATE) * elapsed) ** -2, (SPEED * elapsed) ** -2], 3))
+    def _expect(self, followed, before=None):
+        """The pose the points ``followed`` from the last image give, the last one when they
+        do not (None when it was lost), and whether enough of them agree to be sure of it.
+        ``before``: :func:`_fit`'s."""
         ids, pixels = followed
-        if len(ids) >= 8:
+        if self._pose is not None and len(ids) >= 8:
             fit = _fit(self._pose, self._map.at[ids], pixels, self._variance(ids, self._pose),
                        self._K, before)
             if fit is not None and fit[1].sum() >= 8:
-                return (fit[0], int(fit[1].sum())), before
-        return (self._pose, 0), before
+                pose, agrees, information = fit
+                return pose, agrees.sum() >= FEW and self._sure(pixels[agrees], information)
+        return self._pose, False
 
     def _doubts(self, marker_pose, expected, elapsed):
         """Whether the marker is not to be believed in this image (:data:`DOUBT`)."""
-        pose, agreeing = expected
-        if (agreeing < FEW
+        pose, sure = expected
+        if (not sure
                 or (np.degrees(np.linalg.norm(_step_between(pose, marker_pose)[:3])) < DOUBT_TURN
                     and np.linalg.norm(_centre(pose) - _centre(marker_pose)) < DOUBT_MOVE)):
             self._doubted = 0.0
@@ -418,8 +418,10 @@ class SceneTracker:
         nothing = marker_pose, np.zeros(0, int), np.zeros((0, 2)), np.zeros(0, bool), np.zeros(0, int)
         if not self._map.live.any():
             return nothing if marker_pose is not None else None
+        near = self._near(pose, found, descriptors, 25)
+        looked = near[0]
         for radius in (25, 10):                 # px
-            ids, at, looked = self._match(pose, found, descriptors, radius)
+            ids, at = self._match(pose, found, near, radius)
             others = ~np.isin(followed[0], ids)
             ids = np.r_[ids, followed[0][others]]
             pixels = np.concatenate([found[at], followed[1][others]]).astype(float)
@@ -457,15 +459,27 @@ class SceneTracker:
         there = (camera[:, 2] > 0.05) & (pixels >= 0).all(axis=1) & (pixels < self._size).all(axis=1)
         return ids[there], pixels[there]
 
-    def _match(self, pose, found, descriptors, radius):
-        """The map's points among the corners ``found``, each within ``radius`` (px) of
-        where ``pose`` puts it: ``(ids, their corners, ids looked for)``."""
+    def _near(self, pose, found, descriptors, radius):
+        """The map's points in the image at ``pose``, and the corners ``found`` within
+        ``radius`` (px) of each: ``(ids looked for, point, corner, bits apart)``, the last
+        three one per pair."""
         looked, pixels = self._in_image(np.flatnonzero(self._map.live), pose)
         point, corner = np.nonzero((pixels[:, :1] - found[None, :, 0]) ** 2
                                    + (pixels[:, 1:] - found[None, :, 1]) ** 2 < radius ** 2)
         if not len(point):
-            return point, corner, looked
-        apart = _BITS[self._map.descriptor[looked[point]] ^ descriptors[corner]].sum(axis=1)
+            return looked, point, corner, point
+        return looked, point, corner, _BITS[
+            self._map.descriptor[looked[point]] ^ descriptors[corner]].sum(axis=1)
+
+    def _match(self, pose, found, near, radius):
+        """The map's points among the corners ``found``: of the pairs ``near``
+        (:meth:`_near`), those within ``radius`` (px) at ``pose``: ``(ids, corners)``."""
+        looked, point, corner, apart = near
+        camera = self._map.at[looked] @ pose[:, :3].T + pose[:, 3]
+        there = ((_pixels(camera, self._K)[point] - found[corner]) ** 2).sum(axis=1) < radius ** 2
+        point, corner, apart = point[there], corner[there], apart[there]
+        if not len(point):
+            return point, corner
         order = np.lexsort((apart, point))
         point, corner, apart = point[order], corner[order], apart[order]
         first = np.r_[True, point[1:] != point[:-1]]
@@ -477,7 +491,7 @@ class SceneTracker:
         nearest = np.full(len(found), 999)
         np.minimum.at(nearest, corner, apart)
         good = (best < 60) & (best < 0.85 * second) & (nearest[corner_of] == best)
-        return looked[point[good]], corner_of[good], looked
+        return looked[point[good]], corner_of[good]
 
     def _found_again(self, found, descriptors):
         """A first pose from the map alone, the camera being lost; or None."""

@@ -81,6 +81,10 @@ class LiveView(LivePage):
                 "/cameras/worn", fov=2 * np.arctan2(worn_matrix[1, 2], worn_matrix[1, 1]),
                 aspect=worn_matrix[0, 2] / worn_matrix[1, 2], scale=0.10, thickness=0.004,
                 color=WORN_RGB, visible=False)
+            self._show_scene = self.server.gui.add_checkbox("worn camera's scene", True)
+            self._scene = self.server.scene.add_point_cloud(
+                "/scene", np.zeros((0, 3), np.float32), WORN_RGB, point_size=0.004,
+                precision="float32", visible=False)
             side = settings.wand_marker_size
             self._marker = self.server.scene.add_box(
                 "/marker", color=WORN_RGB, dimensions=(side, side, 0.004), visible=False)
@@ -115,14 +119,20 @@ class LiveView(LivePage):
         self.show_images(images, captured, worn)
 
     def _place_worn(self, worn, marker):
-        """The worn camera and the marker where they are; hidden when not known."""
+        """The worn camera, the scene it is followed by and the marker where they are;
+        hidden when not known."""
         pose = None if worn is None else worn.pose
         self._worn_status.value = (
-            "no image" if worn is None else "marker not seen, last place held" if worn.held
-            else "located" if pose is not None
-            else "marker not placed yet" if marker is None else "marker not seen")
+            "no image" if worn is None
+            else {"marker": "located by the marker", "scene": "followed by the scene"}[worn.by]
+            if pose is not None
+            else "marker not placed yet" if marker is None else "lost: show it the marker")
         self._worn.visible, self._marker.visible = pose is not None, marker is not None
         if pose is not None:
             self._worn.wxyz, self._worn.position = wxyz(pose[:, :3].T), -pose[:, :3].T @ pose[:, 3]
+        scene = None if worn is None else worn.scene
+        self._scene.visible = self._show_scene.value and scene is not None and len(scene) > 0
+        if self._scene.visible and not np.array_equal(self._scene.points, scene.astype(np.float32)):
+            self._scene.points = scene.astype(np.float32)
         if marker is not None:
             self._marker.wxyz, self._marker.position = wxyz(marker.R), marker.t

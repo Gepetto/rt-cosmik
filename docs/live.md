@@ -83,25 +83,38 @@ changed little: 29 to 28 mm.
 3. Lay the [wand](calibration.md#the-wand) on the work surface, its marker up,
    where the fixed cameras see it and where the person looks while working.
 4. Start the run, and tilt the camera well down (about 60°). The log says
-   `the marker is placed`; from then on, each image of the worn camera that shows
-   the marker gives where the camera is. `[TIME]` says in how many.
+   `the marker is placed`.
+5. Look at the marker for a few seconds, the work surface around it in view: it
+   gives where the camera is, and places the scene around it.
 
-The viewer draws the worn camera and the marker in orange where they are, its
-image with the points on it, and says under `worn camera` whether it is located.
+From then on the marker can leave the worn camera's view: the camera is followed by
+the scene it sees, the hands and arms left out. `[TIME]` says in how many images it
+is located, and in how many by the marker.
 
-Leave the marker where it lies; moved, it is placed again. When the
-marker is not seen, the worn camera is taken to be where it was for half a second;
-after that its images are not used until it sees the marker again. Unplugged, it is
-not used either, and the run goes on. If the log
+- **The scene must have something to follow**, and most of it must stay in place. On
+  a bare table, lay a patterned mat under the work.
+- **Look at the marker now and then.** The scene alone can drift without the log
+  saying so: over 4 minutes without the marker, replayed on 8 people, six stayed
+  within 1° and two were 8 and 14° off. Seeing the marker puts it right.
+- **Lost** (too little to follow, a covered lens), its images are not used until it
+  finds the scene again, or the marker.
+
+The viewer draws the worn camera, the marker and the scene's points in orange where
+they are, its image with the points on it, and says under `worn camera` what locates
+it: the marker, the scene, or nothing.
+
+Leave the marker where it lies; moved, it is placed again. Unplugged, the worn camera
+is not used, and the run goes on. If the log
 says the marker is not seen surely enough, turn it a little: from far away, one
 camera cannot always tell its tilt. Not placed after 5 s, the log says why: most
 often a fixed camera's image cuts it, or its white border.
 
-It skips the person detector and the pose estimator, and costs about 9 ms a frame
-while it is located. Measured on a replay at 40 fps with the budget preset (RTX
-4500 Ada), in turns per second: one fixed camera and the worn one 37 while the
-marker is seen, 50 while it is not; two fixed cameras 45; two and the worn one 29
-and 37.
+It skips the person detector and the pose estimator; its hands take the GPU about
+5 ms an image, and a process of its own locates it meanwhile, on the CPU. Measured on
+replays at 40 fps with the budget preset (RTX 4500 Ada), in turns per second: one
+fixed camera and the worn one 39 to 41; two fixed cameras 45; two and the worn one 36.
+On those of three people, one fixed camera and the worn one, the marker shown to it for
+the first seconds only, the hands were 15 to 23 mm from the motion capture's (median).
 
 It runs in step with the fixed cameras, at their image size and frame rate: a
 slower camera slows them all. It is recorded as they are, and a recording with

@@ -62,6 +62,35 @@ def test_one_fixed_camera_and_a_moving_worn_one_put_the_body_and_the_hands_in_pl
     assert without.views.tolist() == [1, 1] and _off(without.points) > 0.08
 
 
+def test_the_hands_found_in_the_worn_image_are_given_back():
+    """All of them, the person's or not: they hide the scene."""
+    rig = _rig()
+    world, views = _body(rig)
+    found = _frame(rig, _pose())
+    stream = HandStream(rig, BODY, FakeFAH(found), BodyPlacement(rig, BODY, FS))
+
+    hands = stream([0, 1], views, world, worn=_view(_pose()))
+    np.testing.assert_array_equal(hands.in_worn, [hand["joints2d"] for hand in found[WORN]])
+    assert len(stream([0, 1], views, world).in_worn) == 0
+
+
+@pytest.mark.parametrize("found", [_pose(), None])
+def test_the_camera_is_located_while_the_hands_are_sought_in_its_image(found):
+    rig = _rig()
+    world, views = _body(rig)
+    fah = FakeFAH(_frame(rig, _pose()))
+    stream = HandStream(rig, BODY, fah, BodyPlacement(rig, BODY, FS))
+
+    def locate():
+        assert fah.calls == [0, 1, WORN]                  # everything the GPU does is done
+        return _view(found)
+
+    hands = stream([0, 1], views, world, worn=_view(None), locate=locate)
+
+    assert hands.views.tolist() == ([2, 2] if found is None else [3, 3])
+    assert len(hands.in_worn) == 2                         # lost or not, they hide the scene
+
+
 @pytest.mark.parametrize("worn", [None, _view(None)])
 def test_without_its_pose_the_worn_camera_is_not_there(worn):
     rig = _rig()

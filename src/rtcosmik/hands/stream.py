@@ -58,12 +58,14 @@ class Hands(NamedTuple):
     where its joints land in them; NaN for a hand fewer than two views saw.
     ``shift``: (J, 3) what to add to the fused body landmarks for the body to be
     on these hands (:class:`~rtcosmik.hands.placement.BodyPlacement`), None to
-    leave them.
+    leave them. ``in_worn``: every hand found in the worn camera's image, its (21, 2)
+    joints there (px).
     """
     points: np.ndarray
     views: np.ndarray
     err_px: np.ndarray
     shift: Optional[np.ndarray] = None
+    in_worn: tuple = ()
 
 
 def _side_landmarks(marker_names, joint="wrist", suffixes=("WRI", "MWRI")):
@@ -153,7 +155,8 @@ class HandStream:
         self._distortions = (calibration.distortions if calibration.distortions is not None
                              else [np.zeros(5)] * calibration.num_cameras)
 
-    def __call__(self, frames, views, fused_points, offline=(), advance=1, worn=None):
+    def __call__(self, frames, views, fused_points, offline=(), advance=1, worn=None,
+                 locate=None):
         """The :class:`Hands` of one frame set.
 
         Args:
@@ -168,6 +171,9 @@ class HandStream:
                 (:class:`~rtcosmik.calibration.worn_camera.WornView`), or None:
                 one more view of the hands. It sees no body: the fused one, where
                 it lands in that image, tells whose hands are there and which.
+            locate: a function that gives ``worn`` with its pose, called once the hands are
+                found in all the images: the camera can be located meanwhile. None:
+                ``worn`` has it, and without one its image is not looked at.
         """
         cameras = self._rig.num_cameras
         if frames is None:
@@ -184,11 +190,16 @@ class HandStream:
             hands = self.estimator(frames[c], self.calibration.intrinsics[c], self._arms(
                 c, views.keypoints[c], None if views.uncertainties is None else views.uncertainties[c]))
             seen[c] = self._sides(c, hands, views.keypoints[c])
+        in_worn = ()
+        if worn is not None and (worn.pose is not None or locate is not None):
+            hands = self.estimator(worn.image, worn.camera_matrix, None)
+            in_worn = tuple(hand["joints2d"] for hand in hands)
+            worn = worn if locate is None else locate()
         if worn is None or worn.pose is None:
             self._use(self._rig)
         else:
             self._use(self._rig.with_camera(worn.camera_matrix, worn.dist_coeffs, worn.pose))
-            seen.append(self._sides(cameras, self.estimator(worn.image, worn.camera_matrix, None),
+            seen.append(self._sides(cameras, hands,
                                     self._on_pinhole(cameras, fused_points + self._moved)))
             cameras += 1
         shift = None
@@ -212,7 +223,7 @@ class HandStream:
                 err_px[side] = np.mean([np.linalg.norm(self._project(c, joints) - np.asarray(
                     hand["joints2d"], dtype=float), axis=1).mean() for c, hand in observed.items()])
             points[side * JOINTS:(side + 1) * JOINTS] = joints
-        return Hands(points, counts, err_px, shift)
+        return Hands(points, counts, err_px, shift, in_worn)
 
     def _arms(self, camera, body, uncertainty=None):
         """The forearms in camera ``camera``'s image (``body``: the front end's

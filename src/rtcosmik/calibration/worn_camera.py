@@ -3,7 +3,9 @@
 The marker (:mod:`rtcosmik.calibration.world_frame`) lies in the scene. The fixed
 cameras, whose calibration is known, place it in the world (:func:`place_marker`);
 each image of the worn camera that shows it then gives that camera's pose
-(:class:`WornCamera`). :class:`WornTracker` does both through a run, from the images.
+(:class:`WornCamera`), and between them the scene around it does
+(:class:`~rtcosmik.calibration.scene_tracker.SceneTracker`). :class:`WornTracker` does it
+all through a run, from the images.
 """
 import logging
 import os
@@ -13,6 +15,7 @@ from typing import NamedTuple, Optional
 import cv2
 import numpy as np
 
+from rtcosmik.calibration.scene_tracker import SceneTracker
 from rtcosmik.calibration.world_frame import (STILL_PX, expected_marker, marker_fits, wand_corners,
                                               wand_detector)
 from rtcosmik.camera.cam_utils import intrinsics_path, load_cam_params
@@ -29,12 +32,6 @@ MAX_PX = 3.0
 #: How long after a pose (s) it still tells two tilts apart. A head turns at some
 #: 40 deg/s (95th percentile on COMFI), and the two tilts are often 30 deg apart.
 RECENT = 0.2
-#: How long the last pose is held once the marker is not seen (s). On OakInk2 (8
-#: people, one fixed camera, the marker flat on the table), the pose was then 2 deg
-#: off (median, 5 at the 90th percentile), and the hands in the first second
-#: without the marker 36 mm from the motion capture's for 40 (90th percentile: 88
-#: for 149); carried by the body's head landmarks instead, no better.
-HELD = 0.5
 #: The fit's iterations, one image at a time: converged in 3 on OakInk2's images.
 FITTED = 8
 #: The marker is placed from this many images of each fixed camera that sees it,
@@ -58,14 +55,16 @@ class Marker(NamedTuple):
 class WornView(NamedTuple):
     """One image of the worn camera, for the hands
     (:class:`~rtcosmik.hands.stream.HandStream`): the image as it came, the
-    camera's calibration (``dist_coeffs`` or None), and its ``pose`` then
-    (:meth:`WornCamera.pose`), None when it is not known: the image is not used.
-    ``held``: the pose is the last one known, the marker not being seen in this image."""
+    camera's calibration (``dist_coeffs`` or None), and its ``pose`` then, (3, 4), world
+    to camera (m), None when it is not known: the image is not used. ``by``: what it
+    comes from, the "marker" or the "scene".
+    ``scene``: the points it is followed by, (n, 3) in the world (m)."""
     image: np.ndarray
     camera_matrix: np.ndarray
     dist_coeffs: Optional[np.ndarray]
     pose: Optional[np.ndarray]
-    held: bool = False
+    by: Optional[str] = None
+    scene: Optional[np.ndarray] = None
 
 
 def _turn(a, b):
@@ -155,10 +154,6 @@ class WornCamera:
         self._last, self._since = poses[0], 0
         return poses[0]
 
-    def held(self):
-        """The last pose, for :data:`HELD` after it; then None."""
-        return self._last if self._since <= HELD * self._fs else None
-
 
 def worn_calibration(folder, camera_id):
     """The worn camera's ``(camera_matrix, dist_coeffs)``, from the calibration
@@ -172,7 +167,8 @@ def worn_calibration(folder, camera_id):
 
 
 class WornTracker:
-    """The worn camera followed through a run: the marker placed, watched, and seen.
+    """The worn camera followed through a run: the marker placed, watched, and seen, and
+    the scene around it when it is not.
 
     Each call looks at one fixed camera's image, in turn, and at the worn one's.
     The marker is placed once it has lain still in the fixed cameras that see it,
@@ -191,6 +187,9 @@ class WornTracker:
         self._calibration = calibration
         self._intrinsics = (camera_matrix, dist_coeffs)
         self._camera = WornCamera(camera_matrix, dist_coeffs, fs)
+        self._fs = fs
+        self._scene = None                                      # made for the first image's size
+        self._lay = None                                        # the marker where it was last placed
         self._detector = wand_detector()
         self._logger = logger or LOGGER
         self._turn = -1                                         # the fixed camera looked at
@@ -204,7 +203,7 @@ class WornTracker:
         self._waited = self._glimpsed = 0       # frames it is not placed for, and since a fixed camera saw it
         self._missing = False                                   # said that it is not placed
 
-    def view(self, images, worn_image, advance=1):
+    def view(self, images, worn_image, advance=1, hands=()):
         """The :class:`WornView` of one frame set.
 
         Args:
@@ -212,6 +211,8 @@ class WornTracker:
                 None for one that gave none.
             worn_image: the worn camera's, or None when it gave none: so is the view.
             advance: the camera frames since the previous call.
+            hands: the hands found in the last worn image, (21, 2) joints each (px): they
+                are no scene.
         """
         self._turn = (self._turn + 1) % len(images)
         self._watch(self._turn, images[self._turn])
@@ -221,9 +222,14 @@ class WornTracker:
         pose = self._camera.pose(self._last, self.marker, advance)
         if worn_image is None:
             return None
-        held = self._camera.held() if pose is None and self.marker is not None else None
-        return WornView(worn_image, *self._intrinsics, held if pose is None else pose,
-                        held is not None)
+        if self._scene is None:
+            self._scene = SceneTracker(*self._intrinsics, worn_image.shape[1::-1], self._fs)
+        # A marker moved and not placed yet is no more where it was; its scene still is.
+        self._lay = self.marker or self._lay
+        by_marker = pose
+        pose = self._scene.pose(worn_image, hands, by_marker, self._lay, advance)
+        by = None if pose is None else "marker" if pose is by_marker else "scene"
+        return WornView(worn_image, *self._intrinsics, pose, by, self._scene.points)
 
     def _watch(self, c, image):
         """Look for the marker in fixed camera ``c``'s image: place it, or see that it moved."""
