@@ -44,6 +44,10 @@ class Settings(DefaultSettings):
     # (fetch_models.sh).
     # --cameras overrides it.
     # cameras = (0, 2, 4, 6)
+    # A camera the person wears on the head, by its calibration id too, not one
+    # of the above: one more view of the hands, in live runs (docs/live.md, "A
+    # worn camera"). Needs hand_estimator, and the wand's marker lying in the scene.
+    # worn_camera = None
     # The frame rate. The moving-horizon solver is generated for it: run
     # run_ocp_codegen.py after changing it.
     # fs = 40                           # Hz

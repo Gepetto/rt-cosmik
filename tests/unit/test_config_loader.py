@@ -277,6 +277,20 @@ def test_a_value_outside_the_choices_is_an_error(monkeypatch, tmp_path, name, va
     assert f"{name} is {value!r}; expected one of {ALLOWED[name]}" in message
 
 
+@pytest.mark.parametrize("lines, said", [
+    (["self.worn_camera = 4", "self.hand_estimator = None"], "hand_estimator"),
+    (["self.worn_camera = '4'", "self.hand_estimator = 'fah'"], "worn_camera must be None or the calibration id"),
+])
+def test_a_worn_camera_is_an_id_and_needs_the_hands(monkeypatch, tmp_path, lines, said):
+    assert said in _load_error(monkeypatch, tmp_path, *lines)[0]
+
+
+def test_a_worn_camera_loads_with_the_hands(monkeypatch, tmp_path):
+    _use_settings_file(monkeypatch, tmp_path, "mine.py", _changes_text(
+        "worn_camera = 4", 'hand_estimator = "fah"'))
+    assert load_settings().worn_camera == 4
+
+
 def test_every_problem_is_reported_at_once(monkeypatch, tmp_path):
     message, _ = _load_error(monkeypatch, tmp_path,
                              "self.fourcc = 'mjpg'", "self.human_gender = 'male'")

@@ -64,6 +64,43 @@ in room coordinates (see [Data format and camera conventions](data-format.md#pro
 
 Moving a camera to a new place in the room cannot be detected: recalibrate.
 
+## A worn camera
+
+A camera the person wears on the head sees their hands from close by, from
+another side than the fixed cameras. It is one more view of the hands, and
+places the body on them; it does not change the joint angles, which come from
+the body. It helps most when the fixed cameras do not tell the person's
+depth: with a **single** fixed camera, the hands went from 124 and 109 mm to 29
+and 31 mm from the motion capture (OakInk2, 8 people, two placings, median, its
+pose simulated). With two fixed cameras 104° apart, 1 m from the hands, it
+changed little: 29 to 28 mm.
+
+1. Calibrate it alone, held in the hand, with the
+   [checkerboard](calibration.md#the-checkerboard):
+   `calibrate_cameras.py --cameras 4 --no-pairs`.
+2. In `settings.py`: `hand_estimator = "fah"`, `worn_camera = 4`, and in
+   `cameras` the fixed ones only, one or more, with their calibration.
+3. Lay the [wand](calibration.md#the-wand) on the work surface, its marker up,
+   where the fixed cameras see it and where the person looks while working.
+4. Start the run, and tilt the camera well down (about 60°). The log says
+   `the marker is placed`; from then on, each image of the worn camera that shows
+   the marker gives where the camera is. `[TIME]` says in how many.
+
+Leave the marker where it lies; moved, it is placed again. An image without the
+marker, or a worn camera unplugged, is not used, and the run goes on. If the log
+says the marker is not seen surely enough, turn it a little: from far away, one
+camera cannot always tell its tilt.
+
+It skips the person detector and the pose estimator, and costs about 9 ms a frame
+while it is located. Measured on a replay at 40 fps with the budget preset (RTX
+4500 Ada), in turns per second: one fixed camera and the worn one 37 while the
+marker is seen, 50 while it is not; two fixed cameras 45; two and the worn one 29
+and 37.
+
+It runs in step with the fixed cameras, at their image size and frame rate: a
+slower camera slows them all. It is recorded as they are, and a recording with
+it is replayed with it.
+
 ## Recording
 
 Set in `settings.py`:

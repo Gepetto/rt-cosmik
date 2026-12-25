@@ -19,6 +19,7 @@ import numpy as np
 from rtcosmik.config_loader import settings
 from rtcosmik.model_weights import detection_for
 from rtcosmik.calibration import Calibration
+from rtcosmik.calibration.worn_camera import worn_calibration
 from rtcosmik.pipeline.frame_pipeline import FramePipeline, FrameStatus
 from rtcosmik.camera.cam_utils import recorded_videos, select_live_cameras
 from rtcosmik.camera.camera import Camera
@@ -96,12 +97,19 @@ def main(args):
         # would calibrate a different body than the one in the video.
         subject_path = args.subject
         calibration = Calibration.load(cam_params_path, args.cameras)
+        # A camera the person wears comes last, after the calibrated rig's.
+        worn = [] if settings.worn_camera is None else [settings.worn_camera]
+        if worn and worn[0] in calibration.cameras:
+            raise SystemExit(f"camera {worn[0]} is both worn (settings.worn_camera) and fixed "
+                             "(--cameras or settings.cameras)")
+        worn_intrinsics = worn_calibration(cam_params_path, worn[0]) if worn else None
         video_paths = out_dir = None
     else:
         calibration, video_paths, subject_path, out_dir = load_trial(args)
     camera_ids = list(calibration.cameras)
 
     if args.online:
+        camera_ids += worn
         # --replay feeds recordings through the *online* path: the same camera
         # processes, barrier, shared buffers and pipeline, with files standing in
         # for devices. Paced at the recording's own frame rate, so it shows
@@ -173,7 +181,8 @@ def main(args):
             recalibrate_event=recalibrate_event,
             calibration=calibration,
             frame_shape=FRAME_SHAPE,
-            num_cameras=NUM_CAMERAS,
+            num_cameras=calibration.num_cameras,
+            worn_camera=worn_intrinsics,
         )
 
         # Display and recording live inside the pipeline process, where the
@@ -206,6 +215,9 @@ def main(args):
             sys.exit(status)
     
     else: # offline mode
+        if settings.worn_camera is not None:
+            LOGGER.warning("[WORN] the worn camera %d is used in live runs only (--online, "
+                           "--replay): not here", settings.worn_camera)
 
         # --- 1. THE VIEWER ---
         # Every call that draws a frame runs on the display thread

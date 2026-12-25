@@ -5,6 +5,7 @@ from multiprocessing import Event, Process
 import time
 
 from rtcosmik.pipeline.frame_pipeline import FramePipeline, FrameStatus
+from rtcosmik.calibration.worn_camera import WornTracker
 from rtcosmik.camera.camera import NewestFrames
 from rtcosmik.saver.recorder import Recorder
 from rtcosmik.viewer.async_display import AsyncDisplay
@@ -50,6 +51,10 @@ class PipelineProcess(Process):
         recalibrate_event: set to calibrate the model anew, for a new person,
             on the next frame the person is tracked in
             (:meth:`FramePipeline.recalibrate`); cleared here.
+        worn_camera: the worn camera's ``(camera_matrix, dist_coeffs)``, its shared
+            memory then being the last of the lists above and not counted in
+            ``num_cameras``; None without one. The hands are then seen by it too
+            (:class:`~rtcosmik.calibration.worn_camera.WornTracker`).
         report_every: seconds between two timing reports.
         logger: optional logger.
     """
@@ -67,6 +72,7 @@ class PipelineProcess(Process):
                  subject=None,   # (height, weight, gender)
                  calibrated_event=None,
                  recalibrate_event=None,
+                 worn_camera=None,
                  report_every: float = 2.0,
                  logger=None,
                  ):
@@ -82,6 +88,7 @@ class PipelineProcess(Process):
         self.subject = subject
         self.calibrated_event = calibrated_event
         self.recalibrate_event = recalibrate_event
+        self.worn_camera = worn_camera
         self.report_every = report_every
 
         self.frame_counters = frame_counters
@@ -98,10 +105,11 @@ class PipelineProcess(Process):
         skip = float(np.mean(recent["skip"])) if recent["skip"] else 1.0
         self.logger.info(
             "[TIME] %5.1f turns/s | loop %5.1f ms (pose %4.1f, ik %4.1f) | "
-            "kept %3.0f%% of camera frames | %d turns in %.1fs",
+            "kept %3.0f%% of camera frames | %d turns in %.1fs%s",
             1000.0 / max(loop, 1e-9), loop,
             float(np.median(recent["pose"])), float(np.median(recent["ik"])),
-            100.0 / max(skip, 1e-9), len(recent["loop"]), window_s)
+            100.0 / max(skip, 1e-9), len(recent["loop"]), window_s,
+            f" | worn camera located in {100 * np.mean(recent['worn']):.0f}%" if recent["worn"] else "")
 
     def _log_timing(self, stage_ms, skipped):
         """What one pipeline turn cost, and whether it kept up with the cameras."""
@@ -141,6 +149,8 @@ class PipelineProcess(Process):
             front_end=EstimatorFrontEnd(self.settings, calibration.intrinsics,
                                         image_size=(self.frame_shape[1], self.frame_shape[0])),
             logger=self.logger)
+        worn = None if self.worn_camera is None else WornTracker(
+            calibration, *self.worn_camera, self.settings.fs, self.logger)
         # Only now is there anything to finish before ending: until here, a
         # stop ends the loading at once.
         should_stop = StopRequest(self.stop_event)
@@ -157,7 +167,7 @@ class PipelineProcess(Process):
         # Rolling window for the live line: a summary printed only at the end
         # cannot show *when* a stall happened, which is the thing worth seeing
         # while a session runs.
-        recent = {"loop": [], "pose": [], "ik": [], "skip": []}
+        recent = {"loop": [], "pose": [], "ik": [], "skip": [], "worn": []}
         t_report = time.perf_counter()
 
         recorder = Recorder(self.settings, self.num_cameras,
@@ -176,7 +186,8 @@ class PipelineProcess(Process):
                     frame_set = reader.read()
                     if frame_set is None:
                         continue
-                    frames, stamps, new_counters = frame_set.frames, frame_set.stamps, frame_set.counters
+                    frames, stamps, new_counters = (
+                        entries[:self.num_cameras] for entries in frame_set[:3])
                     # How far the cameras moved on since the last processed
                     # frame: 1 means keeping up, more means frames were missed.
                     if frame_set.advance is not None:
@@ -186,7 +197,10 @@ class PipelineProcess(Process):
                     if self.recalibrate_event is not None and self.recalibrate_event.is_set():
                         self.recalibrate_event.clear()
                         pipeline.recalibrate()
-                    result = pipeline.process(frames, frame_set.advance or 1)
+                    advance = frame_set.advance or 1
+                    worn_view = None if worn is None else worn.view(
+                        frames, frame_set.frames[-1], advance)
+                    result = pipeline.process(frames, advance, worn=worn_view)
                     frame_ms = result.timings_ms
                     # Every processed frame is recorded, LOST ones too: their
                     # row places the gap in time (docs/outputs.md).
@@ -230,6 +244,8 @@ class PipelineProcess(Process):
                         recent["pose"].append(frame_ms["pose"])
                         recent["ik"].append(stage_ms["ik"][-1])
                         recent["skip"].append(skipped[-1] if skipped else 1)
+                        if worn is not None:
+                            recent["worn"].append(worn_view is not None and worn_view.pose is not None)
                         now = time.perf_counter()
                         if now - t_report >= self.report_every:
                             self._log_live(recent, now - t_report)

@@ -3,14 +3,21 @@
 The marker (:mod:`rtcosmik.calibration.world_frame`) lies in the scene. The fixed
 cameras, whose calibration is known, place it in the world (:func:`place_marker`);
 each image of the worn camera that shows it then gives that camera's pose
-(:class:`WornCamera`).
+(:class:`WornCamera`). :class:`WornTracker` does both through a run, from the images.
 """
+import logging
+import os
+from collections import deque
 from typing import NamedTuple, Optional
 
 import cv2
 import numpy as np
 
-from rtcosmik.calibration.world_frame import marker_fits
+from rtcosmik.calibration.world_frame import (STILL_PX, expected_marker, marker_fits, wand_corners,
+                                              wand_detector)
+from rtcosmik.camera.cam_utils import intrinsics_path, load_cam_params
+
+LOGGER = logging.getLogger(__name__)
 
 #: Two tilts of the marker whose errors (rms, px) are this close cannot be told apart.
 SAME_PX = 0.5
@@ -22,6 +29,14 @@ MAX_PX = 3.0
 #: How long after a pose (s) it still tells two tilts apart. A head turns at some
 #: 40 deg/s (95th percentile on COMFI), and the two tilts are often 30 deg apart.
 RECENT = 0.2
+#: The fit's iterations, one image at a time: converged in 3 on OakInk2's images.
+FITTED = 8
+#: The marker is placed from this many images of each fixed camera that sees it,
+#: in a row, in which it is still.
+PLACED_FROM = 10
+#: Farther than this (px, the mean of its corners) from where it was placed, in
+#: this many images in a row, the marker was moved.
+MOVED_PX, MOVED_IMAGES = 4.0, 3
 
 
 class Marker(NamedTuple):
@@ -119,7 +134,8 @@ class WornCamera:
         if corners is None or marker is None:
             return None
         corners = np.asarray(corners, dtype=float).reshape(4, 2)
-        likely = _likely(marker_fits([(corners, self._camera, (np.eye(3), np.zeros(3)))]))
+        likely = _likely(marker_fits([(corners, self._camera, (np.eye(3), np.zeros(3)))],
+                                     iterations=FITTED))
         poses = [np.c_[R @ marker.R.T, t - R @ marker.R.T @ marker.t] for R, t, _ in likely]
         if len(poses) > 1:
             poses = ([min(poses, key=lambda pose: _turn(pose[:, :3], self._last[:, :3]))]
@@ -128,3 +144,136 @@ class WornCamera:
             return None
         self._last, self._since = poses[0], 0
         return poses[0]
+
+
+def worn_calibration(folder, camera_id):
+    """The worn camera's ``(camera_matrix, dist_coeffs)``, from the calibration
+    ``folder``; FileNotFoundError when it has none."""
+    path = intrinsics_path(folder, camera_id)
+    if not os.path.isfile(path):
+        raise FileNotFoundError(
+            f"the worn camera {camera_id} is not calibrated: no {path}. Show it the "
+            f"checkerboard: calibrate_cameras.py --cameras {camera_id} --no-pairs")
+    return load_cam_params(path)
+
+
+class WornTracker:
+    """The worn camera followed through a run: the marker placed, watched, and seen.
+
+    Each call looks at one fixed camera's image, in turn, and at the worn one's.
+    The marker is placed once it has lain still in the fixed cameras that see it,
+    and placed again when they see it elsewhere; hidden from them, it is taken to
+    be where it was.
+
+    Args:
+        calibration: the fixed cameras' :class:`~rtcosmik.calibration.Calibration`.
+        camera_matrix, dist_coeffs: the worn camera's.
+        fs: the cameras' frame rate.
+        logger: optional logger.
+    """
+
+    def __init__(self, calibration, camera_matrix, dist_coeffs, fs, logger=None):
+        self.marker = None      # where it lies (Marker), None until placed
+        self._calibration = calibration
+        self._intrinsics = (camera_matrix, dist_coeffs)
+        self._camera = WornCamera(camera_matrix, dist_coeffs, fs)
+        self._detector = wand_detector()
+        self._logger = logger or LOGGER
+        self._turn = -1                                         # the fixed camera looked at
+        self._seen = [deque(maxlen=PLACED_FROM) for _ in range(calibration.num_cameras)]
+        self._looks = [0] * calibration.num_cameras             # since the marker was last sought
+        self._placed_at = [None] * calibration.num_cameras      # its corners there (px)
+        self._away = 0                                          # images in a row it was elsewhere in
+        self._last = None                                       # its corners in the last worn image
+        self._unsure = False                                    # said that its tilt is not sure
+
+    def view(self, images, worn_image, advance=1):
+        """The :class:`WornView` of one frame set.
+
+        Args:
+            images: the fixed cameras' images (BGR), in the calibration's order,
+                None for one that gave none.
+            worn_image: the worn camera's, or None when it gave none: so is the view.
+            advance: the camera frames since the previous call.
+        """
+        self._turn = (self._turn + 1) % len(images)
+        self._watch(self._turn, images[self._turn])
+        self._last = None if worn_image is None else self._find(worn_image, self._last, small=True)
+        pose = self._camera.pose(self._last, self.marker, advance)
+        return None if worn_image is None else WornView(worn_image, *self._intrinsics, pose)
+
+    def _watch(self, c, image):
+        """Look for the marker in fixed camera ``c``'s image: place it, or see that it moved."""
+        found = None if image is None else self._find(image, self._placed_at[c])
+        self._looks[c] += 1
+        if self.marker is not None:
+            if found is None or self._placed_at[c] is None:
+                return
+            if np.linalg.norm(found - self._placed_at[c], axis=1).mean() < MOVED_PX:
+                self._away = 0
+                return
+            self._away += 1
+            if self._away < MOVED_IMAGES:
+                return
+            self._logger.info("[WORN] the marker was moved: placing it again")
+            self.marker = None
+            self._forget()
+        seen = self._seen[c]
+        if found is None or (seen and np.linalg.norm(found - seen[-1], axis=1).mean() > STILL_PX):
+            seen.clear()
+        if found is not None:
+            seen.append(found)
+        if min(self._looks) >= PLACED_FROM and c == len(self._seen) - 1:
+            self._place()
+
+    def _forget(self):
+        self._away, self._unsure = 0, False
+        for c, seen in enumerate(self._seen):
+            seen.clear()
+            self._looks[c], self._placed_at[c] = 0, None
+
+    def _place(self):
+        """Place the marker, once every fixed camera that sees it has seen it still."""
+        if not any(self._seen) or any(0 < len(seen) < PLACED_FROM for seen in self._seen):
+            return
+        corners = [np.mean(seen, axis=0) if seen else None for seen in self._seen]
+        self.marker = place_marker(corners, self._calibration)
+        if self.marker is not None:
+            self._placed_at = corners
+            self._logger.info(
+                f"[WORN] the marker is placed, seen by {sum(c is not None for c in corners)} fixed "
+                f"camera(s), {self.marker.error_px:.1f} px off: leave it where it lies")
+        elif not self._unsure:
+            self._unsure = True
+            self._logger.warning(
+                f"[WORN] the marker{expected_marker()} is seen, but not surely enough to be "
+                "placed: turn it a little, or bring it nearer to the fixed cameras")
+
+    def _find(self, image, near=None, small=False):
+        """The marker's corners in ``image``, (4, 2) px, or None. Looked for around
+        ``near``, where it was, then in the whole image; ``small``, at half its
+        size, its corners then found at full size: for a marker close by."""
+        if near is not None:
+            margin = max(40.0, 0.6 * np.ptp(near, axis=0).max())
+            x, y = np.maximum(near.min(axis=0) - margin, 0).astype(int)
+            right, bottom = (near.max(axis=0) + margin).astype(int)
+            found = self._detect(cv2.cvtColor(image[y:bottom, x:right], cv2.COLOR_BGR2GRAY)
+                                 if right > x and bottom > y else None)
+            if found is not None:
+                return found + [x, y]
+        gray = cv2.cvtColor(image, cv2.COLOR_BGR2GRAY)
+        if not small:
+            return self._detect(gray)
+        found = self._detect(cv2.resize(gray, None, fx=0.5, fy=0.5, interpolation=cv2.INTER_AREA))
+        if found is None:
+            return None
+        corners = (2 * found + 0.5).astype(np.float32).reshape(4, 1, 2)
+        return cv2.cornerSubPix(gray, corners, (5, 5), (-1, -1), (
+            cv2.TERM_CRITERIA_EPS + cv2.TERM_CRITERIA_MAX_ITER, 30, 0.01)).reshape(4, 2).astype(float)
+
+    def _detect(self, gray):
+        if gray is None or not gray.size:
+            return None
+        corners, ids, _ = self._detector.detectMarkers(gray)
+        found = wand_corners(corners, ids)
+        return None if found is None else np.asarray(found, dtype=float).reshape(4, 2)

@@ -193,6 +193,7 @@ class DefaultSettings:
     height: int = 720
     fourcc: str = "MJPG"
     cameras: tuple = (0, 2, 4, 6)
+    worn_camera: Optional[int] = None  # a camera the person wears, beside these
 
     ### PERSON ###
     human_height: float = 1.80  # m
@@ -469,6 +470,15 @@ def _problems(loaded):
                                       and 0 <= marker_id < 50):
         problems.append("wand_marker_id must be None or the id of the wand's marker in "
                         f"ArUco's 4x4 dictionary, 0 to 49; got {marker_id!r}")
+
+    # A worn camera sees the hands only.
+    worn = values.get("worn_camera")
+    if worn is not None:
+        if isinstance(worn, bool) or not isinstance(worn, int) or worn < 0:
+            problems.append("worn_camera must be None or the calibration id of the camera the "
+                            f"person wears; got {worn!r}")
+        elif values.get("hand_estimator") is None:
+            problems.append("worn_camera is for the hands: set hand_estimator = 'fah' too")
 
     # The landmarks are matched to their names by position (dict(zip(...))),
     # so lists that disagree would silently drop or misname landmarks.

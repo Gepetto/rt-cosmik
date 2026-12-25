@@ -177,7 +177,7 @@ def _fit_marker(views, R, t, iterations=30):
     return errors, R, t
 
 
-def marker_fits(views):
+def marker_fits(views, iterations=30):
     """The marker's poses that explain ``views`` of it, as :func:`_fit_marker` takes
     and gives them: one from each start.
 
@@ -189,7 +189,7 @@ def marker_fits(views):
         _, rvecs, tvecs, _ = cv.solvePnPGeneric(
             marker_points(), seen, camera_matrix, dist_coeffs, flags=cv.SOLVEPNP_IPPE_SQUARE)
         fits += [_fit_marker(views, R_i.T @ cv.Rodrigues(rvec)[0],
-                             R_i.T @ (tvec.reshape(3) - T_i))
+                             R_i.T @ (tvec.reshape(3) - T_i), iterations)
                  for rvec, tvec in zip(rvecs, tvecs)]
     return fits
 
