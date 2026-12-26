@@ -488,8 +488,7 @@ class HumanSolver:
         if self.hand_model is not None:
             q, keys = self._full(q), keys + list(HAND_MARKERS)
             mks_dict = self._hand_frame(mks_dict, q)
-        omega = {key: 1 for key in keys}
-        self._ik = RT_IK(self._state_model, mks_dict, q, keys, self.settings.dt, omega)
+        self._ik = RT_IK(self._state_model, mks_dict, q, keys, self.settings.dt)
         self._ik._q0 = q
 
     def _build_mhe_solver(self):

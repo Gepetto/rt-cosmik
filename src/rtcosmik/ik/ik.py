@@ -50,9 +50,8 @@ def quadprog_solve_qp(P: np.ndarray, q: np.ndarray, G: np.ndarray=None, h: np.nd
     return quadprog.solve_qp(qp_G, qp_a, qp_C, qp_b, meq)[0] 
 
 class RT_IK:
-    """Multi-body IK, frame by frame: a QP solved with quadprog (or IPOPT, for
-    :meth:`solve_ik_sample_casadi`)."""
-    def __init__(self,model: pin.Model, dict_m: Dict, q0: np.ndarray, keys_to_track_list: List, dt: float, omega: Dict, with_freeflyer=True) -> None:
+    """Multi-body IK, frame by frame: a few damped QP steps, solved with quadprog."""
+    def __init__(self,model: pin.Model, dict_m: Dict, q0: np.ndarray, keys_to_track_list: List, dt: float, with_freeflyer=True) -> None:
         """
         Args:
             model (pin.Model): the Pinocchio human model, its marker frames named as the landmarks.
@@ -60,11 +59,9 @@ class RT_IK:
             q0 (np.ndarray): the initial configuration.
             keys_to_track_list (List): the landmarks to track.
             dt (float): the time between two frames (s).
-            omega (Dict): landmark name -> its weight, for :meth:`solve_ik_sample_casadi`.
             with_freeflyer (boolean): whether the model has a free-flyer root joint.
         """
         self._model = model
-        self._nq = self._model.nq
         self._nv = self._model.nv
         self._data = self._model.createData()
         self._dict_m = dict_m
@@ -73,94 +70,15 @@ class RT_IK:
         self._with_freeflyer = with_freeflyer
         self._keys_to_track_list = keys_to_track_list
 
-        # Casadi framework 
-        self._cmodel = cpin.Model(self._model)
-        self._cdata = self._cmodel.createData()
-
-        cq = casadi.SX.sym("q",self._nq,1)
-        cdq = casadi.SX.sym("dq",self._nv,1)
-
-        cpin.framesForwardKinematics(self._cmodel, self._cdata, cq)
-        self._integrate = casadi.Function('integrate',[ cq,cdq ],[cpin.integrate(self._cmodel,cq,cdq) ])
-
-        self._new_key_list = []
-        cfunction_list = []
-
-        for key in self._keys_to_track_list:
-            index_mk = self._cmodel.getFrameId(key)
-            if index_mk < len(self._model.frames.tolist()): # Check that the frame is in the model
-                new_key = key.replace('.','')
-                self._new_key_list.append(key)
-                function_mk = casadi.Function(f'f_{new_key}',[cq],[self._cdata.oMf[index_mk].translation])
-                cfunction_list.append(function_mk)
-
-        self._cfunction_dict=dict(zip(self._new_key_list,cfunction_list))
-
-        pin.forwardKinematics(self._model, self._data, self._q0)
-        pin.updateFramePlacements(self._model, self._data)
-
-        markers_est_pos = []
-        for key in self._keys_to_track_list:
-            markers_est_pos.append(self._data.oMf[self._model.getFrameId(key)].translation.reshape((3, 1)))
-
-        self._dict_m_est = dict(zip(self._keys_to_track_list, markers_est_pos))
-
         # Quadprog and qp settings
         self._K_ii=0.5
         self._K_lim=0.75
         self._damping=1e-3
-        self._max_iter = 3
-        self._threshold = 0.01
-
-        # Line search tuning 
-        self._alpha = 1.0 # Full step each line search starts from 
-        self._c = 0.5 # Backtracking line search factor 
-        self._beta = 0.8 # Reduction factor 
-
-        self.omega = omega
-
-    def calculate_RMSE_dicts(self, meas:Dict, est:Dict)->float:
-        """The RMSE between measured and estimated landmarks, over the tracked ones.
-
-        Args:
-            meas (Dict): landmark name -> measured position.
-            est (Dict): landmark name -> estimated position.
-
-        Returns:
-            float: the RMSE, over every coordinate of every tracked landmark.
-        """
-
-        # Initialize lists to store all the marker positions
-        all_est_pos = []
-        all_meas_pos = []
-
-        # Concatenate all marker positions and measurements
-        for key in self._keys_to_track_list:
-            all_est_pos.append(est[key])
-            all_meas_pos.append(meas[key])
-
-        # Convert lists to numpy arrays
-        all_est_pos = np.concatenate(all_est_pos)
-        all_meas_pos = np.concatenate(all_meas_pos)
-
-        # Calculate the global RMSE
-        rmse = np.sqrt(np.mean((all_meas_pos - all_est_pos) ** 2))
-
-        return rmse
-    
-    def update_marker_estimates(self, q0):
-        """Update the estimated marker positions."""
-        pin.forwardKinematics(self._model, self._data, q0)
-        pin.updateFramePlacements(self._model, self._data)  
-
-        for key in self._keys_to_track_list:
-            frame_id = self._model.getFrameId(key)
-            self._dict_m_est[key] = self._data.oMf[frame_id].translation.reshape((3, 1))
-
+        self._nb_steps = 3
 
     def solve_ik_sample_quadprog(self)->np.ndarray:
         """Solve the IK for this frame: q* = argmin(||P_m - P_e||^2 + lambda|q_init - q|)
-        subject to q_min <= q <= q_max, by a few damped QP steps with a line search."""
+        subject to q_min <= q <= q_max, by ``_nb_steps`` damped QP steps."""
 
         q0=pin.normalize(self._model,self._q0)
         
@@ -183,15 +101,8 @@ class RT_IK:
         p_max = self._K_lim * Delta_q_max
         p_min = self._K_lim * Delta_q_min
         h = np.hstack([p_max, -p_min])
-        
-        # Reset estimated markers dict 
-        self.update_marker_estimates(q0)
-        
-        nb_iter = 0
 
-        rmse = self.calculate_RMSE_dicts(self._dict_m,self._dict_m_est)
-
-        while rmse > self._threshold and nb_iter<self._max_iter:
+        for _ in range(self._nb_steps):
             # Set QP matrices 
             P=np.zeros((self._nv,self._nv)) # Hessian matrix size nv \times nv
             q=np.zeros((self._nv,)) # Gradient vector size nv
@@ -200,12 +111,13 @@ class RT_IK:
             pin.updateFramePlacements(self._model,self._data)
 
             for marker_name in self._keys_to_track_list:
+                frame_id = self._model.getFrameId(marker_name)
 
-                v_ii=(self._dict_m[marker_name].reshape((3,))-self._dict_m_est[marker_name].reshape((3,)))/self._dt
+                v_ii=(self._dict_m[marker_name].reshape((3,))-self._data.oMf[frame_id].translation)/self._dt
 
                 mu_ii=self._damping*np.dot(v_ii.T,v_ii)
 
-                J_ii=pin.computeFrameJacobian(self._model,self._data,q0,self._model.getFrameId(marker_name),pin.ReferenceFrame.LOCAL_WORLD_ALIGNED)
+                J_ii=pin.computeFrameJacobian(self._model,self._data,q0,frame_id,pin.ReferenceFrame.LOCAL_WORLD_ALIGNED)
                 
                 J_ii_reduced=J_ii[:3,:]
 
@@ -217,87 +129,9 @@ class RT_IK:
 
             dq=quadprog_solve_qp(P,q,G,h)
 
-            # Line search, restarted from the full step at every iteration: shrinking
-            # self._alpha in place carried the reduction over to every later
-            # iteration and frame, so the step size could only decay over a trial.
-            initial_rmse = rmse  # Store current RMSE
-            alpha = self._alpha
-            while alpha > 1e-5:  # Prevent alpha from becoming too small
-                q_test = pin.integrate(self._model, q0, dq * alpha * self._dt)
-
-                self.update_marker_estimates(q_test)
-                new_rmse = self.calculate_RMSE_dicts(self._dict_m, self._dict_m_est)
-
-                if new_rmse < initial_rmse - self._c * alpha * np.dot(q.T, dq):  # Sufficient decrease condition
-                    break  # Sufficient improvement found
-
-                alpha *= self._beta  # Reduce the step size
-
-            q0 = pin.integrate(self._model, q0, dq * alpha * self._dt)
-
-            # Reset estimated markers dict 
-            self.update_marker_estimates(q0)
-            rmse = self.calculate_RMSE_dicts(self._dict_m,self._dict_m_est)
-            nb_iter+=1
+            q0 = pin.integrate(self._model, q0, dq * self._dt)
 
         return q0
-    
-    def solve_ik_sample_casadi(self)->np.ndarray:
-        """Solve the same problem as :meth:`solve_ik_sample_quadprog` with CasADi and IPOPT.
-
-        Returns:
-            np.ndarray: the configuration ``q`` for this frame.
-        """
-        # Casadi optimization class
-        opti = casadi.Opti()
-
-        # Variables MX type
-        DQ = opti.variable(self._nv)
-        Q = self._integrate(self._q0,DQ)
-
-        cost = 0
-
-        for key in self._cfunction_dict.keys():
-            cost+=self.omega[key]*casadi.sumsqr(self._dict_m[key]-self._cfunction_dict[key](Q))
-
-        # Set the constraint for the joint limits
-        if self._with_freeflyer:
-            for i in range(7,self._nq):
-                opti.subject_to(opti.bounded(self._model.lowerPositionLimit[i],Q[i],self._model.upperPositionLimit[i]))
-            opti.subject_to(casadi.sumsqr(Q[3:7])==1)
-        else : 
-            for i in range(self._nq):
-                opti.subject_to(opti.bounded(self._model.lowerPositionLimit[i],Q[i],self._model.upperPositionLimit[i]))
-        
-        opti.minimize(cost)
-
-        # Set Ipopt options to suppress output
-        opts = {
-            "ipopt.print_level": 0,
-            "ipopt.sb": "yes",
-            "ipopt.max_iter": 50,
-            "ipopt.linear_solver": "mumps",
-            "print_time":0,
-            "expand": True,
-
-            # Tolerance options
-            "ipopt.tol": 1e-1,  # Overall tolerance for the optimization problem
-            "ipopt.constr_viol_tol": 1e-6,  # Constraint violation tolerance
-            "ipopt.compl_inf_tol": 1e-6,  # Complementarity tolerance
-            "ipopt.dual_inf_tol": 1e-6,  # Dual infeasibility tolerance
-            "ipopt.acceptable_tol": 1e-3,  # Less strict tolerance for acceptable solutions
-            "ipopt.acceptable_constr_viol_tol": 1e-5  # Acceptable constraint violation tolerance
-        }
-
-        opti.solver("ipopt", opts)
-        try:
-            sol = opti.solve()
-            q = sol.value(Q)
-        except Exception:
-            # IPOPT stopped short (iteration limit, infeasible): its last iterate.
-            q= opti.debug.value(Q)
-        
-        return q
 
 def _marker_weights(ocp_markers, tracked):
     """1 for each of the OCP's markers that is tracked, 0 for the others."""

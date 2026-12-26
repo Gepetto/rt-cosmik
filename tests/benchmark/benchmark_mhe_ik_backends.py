@@ -7,11 +7,10 @@ agreement between the two solutions (the equivalence check):
   * ``fatrop`` -> rtcosmik.ik.ik.RT_SWIKA_FATROP         (the reference)
   * ``acados`` -> rtcosmik.ik.ik.RT_SWIKA_ACADOS  (new backend)
 
-The human model is built exactly like the live pipeline (HumanLoader -> scale ->
-register -> IPOPT init pose -> recalibrate), so the comparison reflects what is
-deployed. With ``--display`` it replays, after timing, every backend's motion
-at once in RT-COSMIK's viewer, on a timeline: a body per backend, coloured,
-with the measured markers.
+The human model is calibrated by the live pipeline's own HumanSolver, so the
+comparison reflects what is deployed. With ``--display`` it replays, after
+timing, every backend's motion at once in RT-COSMIK's viewer, on a timeline: a
+body per backend, coloured, with the measured markers.
 
 acados is auto-skipped if ``acados_template`` / ``ACADOS_SOURCE_DIR`` are not
 available, so the script also runs fatrop-only.
@@ -21,6 +20,7 @@ Example
     python3 tests/benchmark/benchmark_mhe_ik_backends.py --display
 """
 
+import copy
 import os
 import sys
 import time
@@ -31,7 +31,6 @@ from collections import deque
 import numpy as np
 import pandas as pd
 import pinocchio as pin
-import example_robot_data as robex
 
 # Adjust Python path to find settings.py (repo root) and src.rtcosmik.*
 cosmik_path = os.path.abspath(os.path.join(os.path.dirname(__file__), "../.."))
@@ -39,13 +38,9 @@ sys.path.insert(0, cosmik_path)
 sys.path.insert(0, os.path.join(cosmik_path, "src"))
 
 from settings import Settings
-from rtcosmik.ik.ik import RT_IK, RT_SWIKA_FATROP, RT_SWIKA_ACADOS
+from rtcosmik.ik.ik import RT_SWIKA_FATROP, RT_SWIKA_ACADOS
 from rtcosmik.ik import ik as ik_module
-from rtcosmik.human_model.model_utils import (
-    scale_human_model,
-    mks_registration,
-    recalibrate_marker_frames_in_joint_space,
-)
+from rtcosmik.pipeline.solver import HumanSolver
 
 
 # ---------------------------------------------------------------------------
@@ -151,33 +146,23 @@ def load_markers(csv_path):
 
 
 # ---------------------------------------------------------------------------
-# Model build (identical to the live pipeline)
+# Calibration (the live pipeline's)
 # ---------------------------------------------------------------------------
 
-def build_model(mks0, settings, keys):
-    robot = robex.human.HumanLoader(
-        height=settings.human_height, weight=settings.human_weight,
-        gender=settings.human_gender).robot
-    model = robot.model
-    model = scale_human_model(model, mks0, gender=settings.human_gender,
-                              subject_height=settings.human_height)
-    model = mks_registration(model, mks0, gender=settings.human_gender,
-                             subject_height=settings.human_height)
+def calibrate(mks0, settings, keys, **subject):
+    """The live pipeline's calibration on ``mks0``, fitting the landmarks ``keys``.
 
-    keys = [k for k in keys if model.existFrame(k)]
-    if not keys:
-        raise RuntimeError("None of KEYS_TO_TRACK are registered frames in the model.")
+    Args:
+        subject: ``height``, ``weight`` and ``gender``, those of ``settings`` by default.
 
-    # initial pose via a single IPOPT solve (sample-by-sample IK)
-    omega = {k: 1.0 for k in keys}
-    q0 = RT_IK(model, mks0, pin.neutral(model), keys, settings.dt, omega
-               ).solve_ik_sample_casadi()
-    q0 = np.asarray(q0).flatten()
-
-    # recalibrate marker frames so offsets match the measured markers at q0
-    model = recalibrate_marker_frames_in_joint_space(
-        model, q0, mks0, list(MARKER_NAME_MAP.keys()))
-    return robot, model, keys, q0
+    Returns:
+        the calibrated HumanSolver, and the calibration posture.
+    """
+    settings = copy.copy(settings)
+    settings.keys_to_track_list = keys
+    settings.ik_type = "sbs"    # the same first-frame fit, without the tracking OCP
+    solver = HumanSolver(settings, **subject)
+    return solver, np.asarray(solver.calibrate(mks0)).flatten()
 
 
 # ---------------------------------------------------------------------------
@@ -188,7 +173,7 @@ def build_model(mks0, settings, keys):
 BACKEND_COLORS = {"fatrop": (0.73, 0.73, 0.73), "acados": (1.0, 0.5, 0.05)}  # grey / orange
 
 
-def replay_in_viewer(robot, model, frames, results, backends, keys, dt):
+def replay_in_viewer(model, visual_model, frames, results, backends, keys, dt):
     """Put the stored motion of each of ``backends`` on the viewer's page, with a
     timeline: a body per backend, in its colour, and the measured markers in
     red. Run after timing, so drawing never perturbs the measured solve times."""
@@ -201,7 +186,7 @@ def replay_in_viewer(robot, model, frames, results, backends, keys, dt):
     if page is None:
         return
     try:
-        bodies = {backend: Body(page.server.scene, f"/bodies/{backend}", model, robot.visual_model,
+        bodies = {backend: Body(page.server.scene, f"/bodies/{backend}", model, visual_model,
                                 rgba=(*BACKEND_COLORS.get(backend, (0.73, 0.73, 0.73)), 0.6))
                   for backend in backends}
 
@@ -361,7 +346,9 @@ def main():
     print(f"Loaded {len(frames)} frames; {len(MARKER_NAME_MAP)} mapped markers; "
           f"N={settings.N}, dt={settings.dt}, weights={settings.cost_weights}")
 
-    robot, model, keys, q0 = build_model(frames[0], settings, KEYS_TO_TRACK)
+    keys = KEYS_TO_TRACK
+    calibrated, q0 = calibrate(frames[0], settings, keys)
+    model = calibrated.model
     print(f"Model: nq={model.nq} nv={model.nv}; tracking {len(keys)} markers.")
 
     backends = list(args.backends)
@@ -399,7 +386,7 @@ def main():
     # 2) AFTER timing: replay the stored motions in the viewer for visual
     #    validation, colour-coded, so rendering never perturbs the times.
     if args.display:
-        replay_in_viewer(robot, model, frames,
+        replay_in_viewer(model, calibrated.visual_model, frames,
                          results, [backend for backend in backends
                                    if args.display_backend in (None, backend)],
                          keys, settings.dt)

@@ -34,15 +34,11 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import numpy as np
 import pandas as pd
-import pinocchio as pin
-import example_robot_data as robex
 
 from rtcosmik.config_loader import settings
-from rtcosmik.human_model.model_utils import (
-    scale_human_model, mks_registration, recalibrate_marker_frames_in_joint_space)
-from rtcosmik.ik.ik import RT_IK, RT_SWIKA_FATROP, RT_SWIKA_ACADOS
+from rtcosmik.ik.ik import RT_SWIKA_FATROP, RT_SWIKA_ACADOS
 from rtcosmik.ik import ocp_model
-from benchmark_mhe_ik_backends import MARKER_NAME_MAP
+from benchmark_mhe_ik_backends import MARKER_NAME_MAP, calibrate
 
 
 
@@ -70,21 +66,6 @@ def subject_meta(root, participant):
     with open(os.path.join(root, "metadata", "metadata", f"{participant}.yaml")) as fh:
         meta = yaml.safe_load(fh)
     return float(meta["height"]), float(meta["weight"]), str(meta["gender"])[0].lower()
-
-
-def calibrate(frames, height, weight, gender, keys):
-    """The ordinary per-subject model build: scale, register, IK, recalibrate."""
-    mks0 = frames[0]
-    model = robex.human.HumanLoader(height=height, weight=weight,
-                                    gender=gender).robot.model
-    model = scale_human_model(model, mks0, gender=gender, subject_height=height)
-    model = mks_registration(model, mks0, gender=gender, subject_height=height)
-    omega = {k: 1.0 for k in keys}
-    q0 = np.asarray(RT_IK(model, mks0, pin.neutral(model), keys, settings.dt,
-                          omega).solve_ik_sample_casadi()).flatten()
-    model = recalibrate_marker_frames_in_joint_space(
-        model, q0, mks0, list(MARKER_NAME_MAP.keys()))
-    return model, q0
 
 
 def run_window(solver, model, frames, keys, q0, n_steps):
@@ -163,7 +144,9 @@ def main():
             print(f"{participant}: no {args.task} data, skipped")
             continue
         height, weight, gender = subject_meta(args.root, participant)
-        model, q0 = calibrate(frames, height, weight, gender, keys)
+        solver, q0 = calibrate(frames[0], settings, keys,
+                               height=height, weight=weight, gender=gender)
+        model = solver.model
         calibrated[participant] = (model, q0, frames)
 
         started = time.time()

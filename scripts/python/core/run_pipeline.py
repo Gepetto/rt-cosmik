@@ -341,7 +341,7 @@ def main(args):
 
                 if result.status is FrameStatus.CALIBRATING:
                     # Kept OUT of the per-frame IK statistics: this call builds
-                    # and scales the model, registers the markers, runs an IPOPT
+                    # and scales the model, registers the markers, runs a fatrop
                     # solve and loads the OCP. It is seconds, happens once, and
                     # would otherwise sit in the same distribution as the
                     # millisecond steady-state solves.
