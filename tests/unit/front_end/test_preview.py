@@ -8,6 +8,7 @@ estimator is a stub, so no GPU.
 import logging
 import os
 import sys
+from types import SimpleNamespace
 
 import numpy as np
 import pytest
@@ -16,10 +17,11 @@ sys.path.insert(0, os.path.abspath(
     os.path.join(os.path.dirname(__file__), "..", "..", "..", "src")))
 
 from rtcosmik.calibration import Calibration      # noqa: E402
-from rtcosmik.camera.camera import NewestFrames      # noqa: E402
+from rtcosmik.camera.camera import FrameSet, NewestFrames      # noqa: E402
 from rtcosmik.config_loader import settings      # noqa: E402
 from rtcosmik.front_end import Views      # noqa: E402
-from rtcosmik.front_end.preview import Preview, show_newest      # noqa: E402
+from rtcosmik.front_end import preview as preview_module      # noqa: E402
+from rtcosmik.front_end.preview import Preview, preview_live, show_newest      # noqa: E402
 from rtcosmik.utils.mp_utils import create_camera_shared_ressources      # noqa: E402
 
 SHAPE = (72, 128, 3)
@@ -126,3 +128,49 @@ def test_the_fused_points_are_drawn_in_3d_by_side(previews):
     # The reference camera's own landmarks, beside the fused ones.
     np.testing.assert_allclose(preview.page._points["camera_0"][0].points, poses, atol=1e-6)
     assert preview.page._images[0].image.max() > 0    # with the images, the points on them
+
+
+class ShortRig:
+    """A rig that gives one set of images, then stops."""
+    made = []
+
+    def __init__(self, settings, cameras, cam_params=None, logger=None):
+        self.given, self.sets = (list(cameras), cam_params), 1
+        ShortRig.made.append(self)
+
+    def stopping(self):
+        return not self.sets
+
+    def read(self):
+        self.sets -= 1
+        return FrameSet([np.full(SHAPE, 60, np.uint8)] * 2, [1797156000.0] * 2, [1, 1], None)
+
+    def run(self, work):
+        work()
+        return 0
+
+
+@pytest.mark.parametrize("calibrated", [False, True])
+def test_a_live_preview_opens_the_calibrated_cameras_or_the_attached_ones(monkeypatch, calibrated):
+    shown = []
+
+    class Page:
+        web_url, port = "http://127.0.0.1:8080", 8080
+
+        def __init__(self, mode, camera_ids, *_):
+            pass
+
+        def show(self, frames, captured):
+            shown.append((len(frames), captured))
+
+        def close(self):
+            shown.append("closed")
+
+    monkeypatch.setattr(preview_module, "CameraRig", ShortRig)
+    monkeypatch.setattr(preview_module, "Preview", Page)
+    calibration = SimpleNamespace(intrinsics=[K, K]) if calibrated else None
+
+    assert preview_live(settings, "images", [0, 2], calibration) == 0
+
+    assert ShortRig.made[-1].given == ([0, 2], settings.cam_calib_path if calibrated else None)
+    assert shown == [(2, 1797156000.0), "closed"]

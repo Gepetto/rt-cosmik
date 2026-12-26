@@ -167,7 +167,7 @@ class _Work(threading.Thread):
     processes are (:func:`~rtcosmik.utils.mp_utils.run_session`)."""
 
     def __init__(self, work, logger):
-        super().__init__(name="the pipeline", daemon=True)
+        super().__init__(name="the processing", daemon=True)
         self._work, self._logger = work, logger
         self.exitcode = None
 
@@ -182,7 +182,7 @@ class _Work(threading.Thread):
             self._work()
             self.exitcode = 0
         except Exception:
-            self._logger.exception("[STOP] the pipeline failed")
+            self._logger.exception("[STOP] the processing failed")
             self.exitcode = 1
 
     def terminate(self):

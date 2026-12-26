@@ -31,7 +31,7 @@ def main():
     devices = sorted(list_cameras())
     if not devices:
         raise SystemExit("no camera attached (v4l2-ctl --list-devices)")
-    sys.exit(preview_live(settings, "images", devices, devices, logger=LOGGER))
+    sys.exit(preview_live(settings, "images", devices, logger=LOGGER))
 
 
 if __name__ == "__main__":

@@ -13,7 +13,7 @@ Two modules own what ADR-0005 left out, with no ROS in them:
 
 What shows the results is the caller's: a page and keys, or topics and services. It gives `LiveSession.run` a function that takes each frame. `FramePipeline` is unchanged and still knows nothing of cameras or processes.
 
-The browser's live run uses them first; the previews, the calibration by walking and the ROS node follow, each with its own tests.
+The browser's live run, the previews and the calibration by walking use them; the ROS node follows, with its own tests.
 
 ## Decisions
 

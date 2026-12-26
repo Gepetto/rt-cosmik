@@ -16,7 +16,6 @@ from multiprocessing import set_start_method
 
 from rtcosmik.config_loader import settings
 from rtcosmik.calibration import Calibration
-from rtcosmik.camera.cam_utils import select_live_cameras
 from rtcosmik.front_end.preview import preview_live, preview_offline
 from rtcosmik.utils.dataset import TRIAL_CLI_EPILOG, add_trial_arguments, load_trial
 
@@ -33,11 +32,7 @@ def main(args):
     # The cameras run in the order of the rig's calibration (Calibration.load).
     if args.online:
         calibration = Calibration.load(settings.cam_calib_path, args.cameras)
-        camera_ids = list(calibration.cameras)
-        # The ids name calibrated cameras, not devices: open the device behind
-        # each of them, and nothing else that happens to be plugged in.
-        devices = select_live_cameras(settings.cam_calib_path, camera_ids)
-        sys.exit(preview_live(settings, "landmarks", camera_ids, devices, calibration, LOGGER))
+        sys.exit(preview_live(settings, "landmarks", list(calibration.cameras), calibration, LOGGER))
     trial = load_trial(args)
     sys.exit(preview_offline(settings, "landmarks", list(trial.calibration.cameras), trial.videos,
                              trial.calibration, LOGGER))

@@ -1,34 +1,41 @@
 """A walk captured live: every camera's landmarks and capture times, saved for the calibration.
 
-The cameras are played by writing into real shared memory, as camera processes
-do; the front end is a fake that reads back what each image was filled with.
+The rig is a fake: real shared memory, written as camera processes do; so is the
+front end, which reads back what each image was filled with.
 """
 import logging
 import os
 import sys
 
 import numpy as np
+import pytest
 
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "../../../src")))
 
 from rtcosmik.calibration.walk import WalkCapture, load_walk  # noqa: E402
+from rtcosmik.camera.camera import NewestFrames  # noqa: E402
 from rtcosmik.config_loader import settings  # noqa: E402
 from rtcosmik.front_end import Views  # noqa: E402
 from rtcosmik.utils.mp_utils import create_camera_shared_ressources  # noqa: E402
 
 SHAPE = (4, 6, 3)
-K = np.array([[600.0, 0.0, 3.0], [0.0, 600.0, 2.0], [0.0, 0.0, 1.0]])
 
 
 class Rig:
-    """Two cameras' shared memory, and the frame sets they will publish."""
+    """Two cameras, as a :class:`~rtcosmik.camera.rig.CameraRig` gives them, and the
+    frame sets they will publish."""
 
     def __init__(self, sets):
-        (self.buffers, self.stamps, self.locks, self.counters, _, self.stop_event) = \
+        (self.buffers, self.stamps, self.locks, self.counters, _, _) = \
             create_camera_shared_ressources(2, SHAPE)
         self.sets = list(sets)
+        self.read = NewestFrames(self.counters, self.buffers, self.locks, self.stamps, SHAPE).read
+        self.released = False
 
-    def publish_next(self):
+    def release(self):
+        self.released = True
+
+    def stopping(self):
         """Each camera publishes its next image; True once there is none left."""
         if not self.sets:
             return True
@@ -54,13 +61,12 @@ def test_the_walk_keeps_every_cameras_landmarks_and_capture_times(tmp_path, capl
                [(20, "1796983200.025000"), (21, "1796983200.038000")],
                [(30, "1796983200.050000"), (31, "1796983200.061000")]])
     path = tmp_path / "walk.npz"
-    walk = WalkCapture(settings, rig.counters, rig.buffers, rig.locks, rig.stamps,
-                       rig.stop_event, [K, K], SHAPE, str(path))
+    walk = WalkCapture(settings, 2, str(path))
     ticks = iter(range(100))
 
     with caplog.at_level(logging.INFO):
-        walk.capture(views_of, rig.publish_next, clock=lambda: float(next(ticks)))
-    walk.save()
+        walk.capture(rig, views_of, clock=lambda: float(next(ticks)))
+    assert rig.released                 # a replay waits for the front end
 
     poses3d, stamps = load_walk(str(path))
     assert poses3d.shape == (3, 2, len(settings.marker_names), 3)
@@ -75,11 +81,9 @@ def test_the_walk_keeps_every_cameras_landmarks_and_capture_times(tmp_path, capl
 def test_a_walk_too_short_to_report_is_still_saved(tmp_path):
     rig = Rig([[(10, "1796983200.000000"), (11, "1796983200.012000")]])
     path = tmp_path / "walk.npz"
-    walk = WalkCapture(settings, rig.counters, rig.buffers, rig.locks, rig.stamps,
-                       rig.stop_event, [K, K], SHAPE, str(path))
+    walk = WalkCapture(settings, 2, str(path))
 
-    walk.capture(views_of, rig.publish_next)
-    walk.save()
+    walk.capture(rig, views_of)
 
     poses3d, stamps = load_walk(str(path))
     assert poses3d.shape == (1, 2, len(settings.marker_names), 3) and stamps.shape == (1, 2)
@@ -88,11 +92,9 @@ def test_a_walk_too_short_to_report_is_still_saved(tmp_path):
 def test_a_walk_with_no_frame_set_is_saved_empty(tmp_path):
     rig = Rig([])
     path = tmp_path / "walk.npz"
-    walk = WalkCapture(settings, rig.counters, rig.buffers, rig.locks, rig.stamps,
-                       rig.stop_event, [K, K], SHAPE, str(path))
+    walk = WalkCapture(settings, 2, str(path))
 
-    walk.capture(views_of, rig.publish_next)
-    walk.save()
+    walk.capture(rig, views_of)
 
     poses3d, stamps = load_walk(str(path))
     assert poses3d.shape == (0, 2, len(settings.marker_names), 3) and stamps.shape == (0, 2)
@@ -103,11 +105,10 @@ def progress_lines(tmp_path, caplog, values):
     cameras, one frame set a second."""
     rig = Rig([[(value, f"{1796983200 + second}.000000")] * 2
                for second, value in enumerate(values)])
-    walk = WalkCapture(settings, rig.counters, rig.buffers, rig.locks, rig.stamps,
-                       rig.stop_event, [K, K], SHAPE, str(tmp_path / "walk.npz"))
+    walk = WalkCapture(settings, 2, str(tmp_path / "walk.npz"))
     ticks = iter(range(1000))
     with caplog.at_level(logging.INFO):
-        walk.capture(views_of, rig.publish_next, clock=lambda: float(next(ticks)))
+        walk.capture(rig, views_of, clock=lambda: float(next(ticks)))
     return [record.getMessage() for record in caplog.records if "every view" in record.getMessage()]
 
 
@@ -127,3 +128,16 @@ def test_time_out_of_a_view_does_not_count(tmp_path, caplog):
     # 40 s, half of them with nobody in the images.
     lines = progress_lines(tmp_path, caplog, [10, 21, 210, 21] * 10)
     assert lines[-1].endswith("keep walking: 10 s more")
+
+
+def test_a_walk_whose_front_end_fails_is_saved_up_to_there(tmp_path):
+    rig = Rig([[(10, "1796983200.000000")] * 2, [(20, "1796983200.025000")] * 2])
+
+    def fails_on_the_second(frames):
+        if frames[0][0, 0, 0] == 20:
+            raise RuntimeError("out of memory")
+        return views_of(frames)
+
+    with pytest.raises(RuntimeError):
+        WalkCapture(settings, 2, tmp_path / "walk.npz").capture(rig, fails_on_the_second)
+    assert len(load_walk(tmp_path / "walk.npz")[0]) == 1
