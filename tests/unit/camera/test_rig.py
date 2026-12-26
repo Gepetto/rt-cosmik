@@ -73,6 +73,7 @@ def test_stop_ends_the_run_from_anywhere(make_rig):
     rig = make_rig(STEADY)
     threading.Timer(1.0, rig.stop).start()
     assert rig.run(lambda: read_until(rig, np.inf)) == 0
+    assert not rig.replay_ended()
 
 
 def test_a_replay_holds_its_first_image_until_released_and_ends_the_run(make_rig, caplog):
@@ -86,7 +87,7 @@ def test_a_replay_holds_its_first_image_until_released_and_ends_the_run(make_rig
     caplog.set_level(logging.INFO)
     assert rig.run(work) == 0
     assert len(held) == 40
-    assert "every recording has ended" in caplog.text
+    assert "every recording has ended" in caplog.text and rig.replay_ended()
 
 
 def test_a_failing_work_stops_the_cameras_and_says_why(make_rig, caplog):
@@ -164,6 +165,7 @@ def test_every_frame_of_the_recordings_is_read_once_without_a_camera(monkeypatch
     assert [(s.frames, s.counters, s.advance) for s in read] == [
         ([1, 1], [1, 1], 1), ([2, 2], [2, 2], 1), ([3, 3], [3, 3], 1)]
     assert np.isnan(read[0].stamps).all() and opened[0].released
+    assert rig.replay_ended()
 
 
 def test_the_cameras_are_the_attached_devices_and_record_beside_the_run(monkeypatch, tmp_path):

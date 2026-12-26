@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """ROS 2 bridge: publish RT-COSMIK outputs for visualization and control."""
 
-from multiprocessing import Event as MPEvent
+from multiprocessing import set_start_method
 import os
 import signal
 import sys
@@ -14,6 +14,7 @@ import xml.etree.ElementTree as ET
 import numpy as np
 import pinocchio as pin
 import rclpy
+from rclpy.executors import SingleThreadedExecutor
 from rclpy.node import Node
 from rclpy.qos import QoSProfile, ReliabilityPolicy, DurabilityPolicy
 from rclpy.signals import SignalHandlerOptions
@@ -31,24 +32,13 @@ from builtin_interfaces.msg import Time as TimeMsg
 
 from ament_index_python.packages import get_package_share_directory
 
-from rtcosmik.camera.camera import Camera, NewestFrames
-from rtcosmik.camera.cam_utils import (
-    recorded_videos,
-    select_live_cameras,
-)
-from rtcosmik.camera.recordings import paired_images
 from rtcosmik.config_loader import settings
 from rtcosmik.hands.stream import HAND_MARKERS
 from rtcosmik.human_model.collision_body import LAYOUT
 from rtcosmik.human_model.hand_chain import hand_links
-from rtcosmik.calibration import Calibration
-from rtcosmik.calibration.worn_camera import worn_calibration
-from rtcosmik.pipeline.frame_pipeline import FramePipeline, FrameStatus
-from rtcosmik.pipeline.worn_process import WornProcess
+from rtcosmik.pipeline.frame_pipeline import FrameStatus
+from rtcosmik.pipeline.live_session import LiveSession
 from rtcosmik.saver.csv_saver import status_values
-from rtcosmik.saver.recorder import Recorder
-from rtcosmik.utils.VideoReader import OfflineVideoSource
-from rtcosmik.utils.mp_utils import create_camera_shared_ressources, stop_processes
 from rtcosmik_ros.runtime_paths import default_scaled_urdf_path
 from rtcosmik_ros.urdf_export import save_scaled_urdf
 
@@ -80,7 +70,8 @@ class CoreLogger:
         self._logger.error(message % args if args else message)
 
     def exception(self, message, *args):
-        self.error((message % args if args else message) + '\n' + traceback.format_exc())
+        # The processing's failure, the only one the toolbox logs so in a run.
+        self.error(f'RT-COSMIK runtime loop crashed: {sys.exc_info()[1]}\n{traceback.format_exc()}')
 
 
 # The status topic's levels: a lost person is an error for whoever relies on
@@ -94,6 +85,10 @@ STATUS_LEVELS = {
 
 
 class RTCosmikMarkerBridge(Node):
+    """Publishes what a :class:`~rtcosmik.pipeline.live_session.LiveSession`, the run
+    the browser shows too, estimates of the person. Making it loads the models;
+    :meth:`run` starts the cameras."""
+
     def __init__(self):
         super().__init__('rtcosmik_marker_bridge')
 
@@ -143,30 +138,15 @@ class RTCosmikMarkerBridge(Node):
         # frame processed (docs/howto/ros2.md, "The status").
         self.status_publisher_ = self.create_publisher(
             DiagnosticArray, '/rtcosmik/status', self._reliable_qos)
-        # Calibrates the model anew, for a new person, on the next frame they
-        # are tracked in (FramePipeline.recalibrate), as 'c' in a live session.
-        self._recalibrate = threading.Event()
+        # Calibrates the model anew, for a new person, as 'c' in the browser's live run.
         self.create_service(Trigger, '/rtcosmik/recalibrate', self._on_recalibrate)
         self._description_client = self.create_client(
             SetParameters, f'/{ROBOT_STATE_PUBLISHER}/set_parameters')
-        self._core_logger = CoreLogger(self.get_logger())
         self.tf_broadcaster_ = TransformBroadcaster(self) if self.publish_base_tf else None
 
-        self.stop_event = None
-        self.processes = []
-        self._camera_barrier = None
-        self._runtime_thread = None
-        # Set when the processing loop fails: main() then ends the node with an error.
-        self.failed = threading.Event()
         self._init_done_announced = False
-        self._frame_shape = (settings.height, settings.width, 3)
-        self._num_cameras = 0
-        self._camera_buffers = []
-        self._camera_timestamps = []
-        self._camera_locks = []
-        self._frame_counters = []
-        self._calibration = None
-        self._worn_intrinsics = None
+        # The current person's model, from their calibration on.
+        self._human_model = self._human_data = None
         self._has_freeflyer_model = False
         self._last_invalid_warn_t = 0.0
         self._ff_rotation_correction = pin.utils.rotate('x', np.pi / 2.0)
@@ -181,10 +161,7 @@ class RTCosmikMarkerBridge(Node):
         self._capsule_messages = None
         self._landmark_markers = {}     # by namespace and id, made once (_landmark_marker)
 
-        self._start_rtcosmik_runtime()
-
-        self._runtime_thread = threading.Thread(target=self._processing_loop, daemon=True)
-        self._runtime_thread.start()
+        self._session = self._make_session()
 
         self.get_logger().info(
             'RT-COSMIK bridge started in initialization mode. '
@@ -229,10 +206,7 @@ class RTCosmikMarkerBridge(Node):
             return roots[0]
         return 'middle_pelvis'
 
-    def _start_rtcosmik_runtime(self):
-        width, height = settings.width, settings.height
-        self._frame_shape = (height, width, 3)
-
+    def _make_session(self):
         # Replaying recordings through the live path is how this node is tested
         # without a rig. A path, so it is a node parameter; recording itself is
         # configuration and stays in settings.py.
@@ -243,8 +217,8 @@ class RTCosmikMarkerBridge(Node):
         # frame. A live replay is paced as cameras are, and skips frames when it
         # falls behind.
         self.declare_parameter('replay_every_frame', False)
-        self._replay_every_frame = bool(self.get_parameter('replay_every_frame').value)
-        if self._replay_every_frame and not replay_dir:
+        every_frame = bool(self.get_parameter('replay_every_frame').value)
+        if every_frame and not replay_dir:
             raise ValueError('replay_every_frame needs replay_dir: the recordings to replay')
 
         # The launch file always forwards this argument, so an override that was
@@ -259,109 +233,28 @@ class RTCosmikMarkerBridge(Node):
             )
 
         # settings.cameras names calibrated cameras: the camera_<id> of the
-        # calibration files. The reference camera is the first with a world
-        # pose (Calibration.load), and the cameras run in that order. As
-        # run_pipeline.py: a calibration without a world pose for it puts
-        # positions in that camera's frame (the toolbox warns); a pose file that
-        # cannot be read stops the node at startup.
+        # calibration files.
         if not settings.cameras:
             raise RuntimeError('settings.cameras is empty; at least one camera is required.')
-        self._calibration = Calibration.load(cam_calib_path, settings.cameras)
-        cam_ids = list(self._calibration.cameras)
-        self._num_cameras = len(cam_ids)
-        # A camera the person wears comes last, after the calibrated rig's.
-        if settings.worn_camera is not None:
-            if settings.worn_camera in cam_ids:
-                raise ValueError(f'camera {settings.worn_camera} is both worn '
-                                 '(settings.worn_camera) and fixed (settings.cameras)')
-            self._worn_intrinsics = worn_calibration(cam_calib_path, settings.worn_camera)
-            cam_ids.append(settings.worn_camera)
-        if replay_dir:
-            sources = recorded_videos(replay_dir, cam_ids)
-            self.get_logger().info(
-                f'Replaying {len(sources)} recordings from {replay_dir} as live cameras')
-        else:
-            # Open the device behind each requested camera -- recognised by its
-            # USB port when the calibration records one, so a recabled rig keeps
-            # its calibration -- and nothing else that happens to be plugged in.
-            sources = [f'/dev/video{index}'
-                       for index in select_live_cameras(cam_calib_path, cam_ids)]
-        self._camera_ids = cam_ids
+        session = LiveSession(settings, cam_calib_path, settings.cameras,
+                              replay=replay_dir or None, every_frame=every_frame,
+                              collision_body=True, logger=CoreLogger(self.get_logger()))
+        self._num_cameras = session.calibration.num_cameras
         self.get_logger().info(
-            f'Using {len(cam_ids)} camera(s): calibrated cameras {cam_ids} '
-            f'from {", ".join(sources)}'
-            + ('' if self._worn_intrinsics is None else f'; {cam_ids[-1]} is worn')
-        )
+            f'Using calibrated cameras {list(session.calibration.cameras)}'
+            + ('' if settings.worn_camera is None else f'; {settings.worn_camera} is worn'))
+        return session
 
-        self._replay_sources = sources
-
-        if self._replay_every_frame:
-            # The processing loop reads the recordings itself: no camera process.
-            self.stop_event = MPEvent()
-            self._calibrated_event = MPEvent()
-            return
-
-        (
-            self._camera_buffers,
-            self._camera_timestamps,
-            self._camera_locks,
-            self._frame_counters,
-            camera_barrier,
-            self.stop_event,
-        ) = create_camera_shared_ressources(len(cam_ids), self._frame_shape)
-        self._camera_barrier = camera_barrier
-
-        # Replay sources hold their first frame until the model is calibrated:
-        # a real subject stands still for it, so a recording must not run on.
-        self._calibrated_event = MPEvent()
-
-        # Video recording is a stream copy alongside capture, so it costs no
-        # decode and no re-encode.
-        record_paths = [None] * len(cam_ids)
-        if settings.SAVE_VID:
-            os.makedirs(settings.SAVE_DIR, exist_ok=True)
-            record_paths = [os.path.join(settings.SAVE_DIR, f'camera_{c}.mkv')
-                            for c in self._camera_ids]
-            self.get_logger().info(f'Recording video to {settings.SAVE_DIR}')
-
-        images = paired_images(sources, self._core_logger) if replay_dir else None
-        camera_processes = [
-            # Named by calibrated camera; the device (or recording) it reads
-            # is its source.
-            Camera(
-                cam_id=self._camera_ids[i],
-                shared_buffer=self._camera_buffers[i],
-                timestamp_buffer=self._camera_timestamps[i],
-                lock=self._camera_locks[i],
-                frame_counter=self._frame_counters[i],
-                barrier=camera_barrier,
-                stop_event=self.stop_event,
-                frame_shape=self._frame_shape,
-                cam_fps=settings.fs,
-                cam_fourcc=settings.fourcc,
-                source=sources[i],
-                record_path=record_paths[i],
-                realtime=bool(replay_dir),
-                images=None if images is None else images[i],
-                calibrated_event=self._calibrated_event if replay_dir else None,
-            )
-            for i in range(len(cam_ids))
-        ]
-
-        self.processes = camera_processes
-        for process in self.processes:
-            process.start()
-
-    def _assert_camera_processes_alive(self):
-        dead = []
-        for process in self.processes:
-            if not process.is_alive() and process.exitcode is not None:
-                dead.append((process.name, process.exitcode))
-
-        if dead:
-            if self.stop_event is not None:
-                self.stop_event.set()
-            raise RuntimeError(f'Camera process failure detected: {dead}')
+    def run(self):
+        """Publish every frame until Ctrl-C or SIGTERM, or a failure; from the main
+        thread. Returns the program's exit status."""
+        status = self._session.run(self._show)
+        self.get_logger().info('RT-COSMIK runtime loop terminated.')
+        if status == 0 and self._session.replay_ended():
+            # The last pose stays in RViz, and the last messages reach everyone.
+            self.get_logger().info('The replay has ended: Ctrl-C to stop')
+            threading.Event().wait()
+        return status
 
     def _bundle_stamp(self, stamps):
         """A frame set's stamp: its cameras' mean capture time (offline ones
@@ -540,153 +433,49 @@ class RTCosmikMarkerBridge(Node):
             array.markers.append(marker)
         self.collision_marker_publisher_.publish(array)
 
-    def _frames(self):
-        """The frames to process: each a (frames, stamp, counters, capture times,
-        advance) tuple, or None when no new set is ready yet. The frames are every
-        camera's, the worn one's last; the rest is the fixed ones'. ``advance``: how many
-        camera frames went by since the last set. With ``replay_every_frame``,
-        every frame of the recordings in order, then the end; otherwise the newest
-        frames of the camera processes."""
-        if not self._replay_every_frame:
-            # As the standalone live process: a camera the others went on
-            # without is offline, and the frames are processed without it.
-            reader = NewestFrames(self._frame_counters, self._camera_buffers, self._camera_locks,
-                                  self._camera_timestamps, self._frame_shape,
-                                  logger=self._core_logger)
-            last_health_check_t = 0.0
-            while self.stop_event is not None and not self.stop_event.is_set():
-                now_t = time.monotonic()
-                if now_t - last_health_check_t > 1.0:
-                    self._assert_camera_processes_alive()
-                    last_health_check_t = now_t
-                frame_set = reader.read()
-                if frame_set is None:
-                    yield None
-                    continue
-                stamps, counters = (entries[:self._num_cameras]
-                                    for entries in (frame_set.stamps, frame_set.counters))
-                yield (frame_set.frames, self._bundle_stamp(stamps), counters, stamps,
-                       frame_set.advance or 1)
-            return
-        width, height = self._frame_shape[1], self._frame_shape[0]
-        source = OfflineVideoSource(paths=self._replay_sources, size_wh=(width, height))
-        count = 0
-        try:
-            while not self.stop_event.is_set():
-                frames = source.read()
-                if frames is None:
-                    break
-                count += 1
-                yield (frames, self.get_clock().now().to_msg(), [count] * self._num_cameras,
-                       [float('nan')] * self._num_cameras, 1)
-        finally:
-            source.release()
-            self.get_logger().info(f'Replay of every frame finished: {count} frames processed')
+    def _show(self, frame):
+        """Publish one processed frame, a
+        :class:`~rtcosmik.pipeline.live_session.LiveFrame`."""
+        result, stamp = frame.result, self._bundle_stamp(frame.stamps)
+        if result.collision_body is not self._collision_body:
+            if result.collision_body is None:
+                # Recalibrated: the previous person's capsules go.
+                self._clear_collision_markers(stamp)
+            else:
+                self._capsule_messages = self._make_capsule_messages(result.collision_body)
+            self._collision_body = result.collision_body
+        worn = settings.worn_camera is not None
+        if worn:
+            self._publish_worn_transform(frame.worn, stamp)
+        self._publish_status(result, stamp, frame.stamps,
+                             self._worn_status(frame.worn, frame.marker) if worn else None)
+        if result.status is FrameStatus.CALIBRATING:
+            self._announce_person(result.calibrated_model)
+        elif result.status is not FrameStatus.LOST:
+            self._publish_outputs(dict(zip(settings.marker_names, result.markers)), result.q, stamp,
+                                  self._human_model, self._human_data, frame.fingers)
+            if self._hands:
+                self._publish_hand_markers(result.hands, stamp)
 
-    def _processing_loop(self):
-        # This thread owns the recorder: it records every frame, and closes it
-        # once it stops processing (destroy_node waits for that).
-        recorder = Recorder(settings, self._num_cameras,
-                            logger=self._core_logger).start()
-        human_model = None
-        human_data = None
-        worn = None
-
-        try:
-            # The per-frame chain run_pipeline.py runs too: front end, fusion,
-            # world transform, filter, inverse kinematics and the frame's status
-            # (docs/adr/0005-one-per-frame-pipeline-shared-by-standalone-and-ros.md).
-            # Imported here, as FramePipeline does: importing this module does
-            # not load the GPU stack.
-            from rtcosmik.front_end.estimator import EstimatorFrontEnd
-            calibration = self._calibration
-            if self._worn_intrinsics is not None:
-                worn = WornProcess(calibration, *self._worn_intrinsics, settings.fs,
-                                   self._frame_shape, self._core_logger)
-            pipeline = FramePipeline(
-                settings, calibration,
-                front_end=EstimatorFrontEnd(settings, calibration.intrinsics,
-                                            image_size=(self._frame_shape[1], self._frame_shape[0]),
-                                            surface=True),
-                logger=self._core_logger, collision_body=True)
-
-            for frame_bundle in self._frames():
-                if frame_bundle is None:
-                    time.sleep(0.001)
-                    continue
-                frames, frame_stamp, counters, capture_times, advance = frame_bundle
-
-                if self._recalibrate.is_set():
-                    self._recalibrate.clear()
-                    pipeline.recalibrate()
-                if worn is None:
-                    result = pipeline.process(frames, advance)
-                else:
-                    result, view = worn.process(pipeline, frames[:-1], frames[-1], advance)
-                    self._publish_worn_transform(view, frame_stamp)
-                if result.collision_body is not self._collision_body:
-                    if result.collision_body is None:
-                        # Recalibrated: the previous person's capsules go.
-                        self._clear_collision_markers(frame_stamp)
-                    else:
-                        self._capsule_messages = self._make_capsule_messages(result.collision_body)
-                    self._collision_body = result.collision_body
-                # Every processed frame is recorded and its status published, lost ones too.
-                recorder.record(counters, capture_times, result)
-                self._publish_status(result, frame_stamp, capture_times,
-                                     None if worn is None else self._worn_status(
-                                         frames[-1], view, worn.marker))
-                if result.status is FrameStatus.LOST:
-                    continue
-
-                if result.status is FrameStatus.CALIBRATING:
-                    calibrated = result.calibrated_model
-                    human_model, human_data = calibrated.model, calibrated.data
-                    self._has_freeflyer_model = self._model_has_freeflyer(human_model)
-                    # The model as it moves: with its hands when they are estimated.
-                    self._write_scaled_urdf_from_pin_model(
-                        calibrated.hand_model if self._hands else human_model,
-                        self.scaled_urdf_output_path,
-                        human_visual_model=(calibrated.hand_visual_model if self._hands
-                                            else calibrated.visual_model),
-                        human_collision_model=calibrated.collision_model,
-                        human_hand_links=hand_links(calibrated.hand_model) if self._hands else (),
-                    )
-                    if self._init_done_announced:
-                        self._update_robot_description()
-                    self._announce_initialization_done()
-                    # Lets the replay sources advance past their held frame.
-                    self._calibrated_event.set()
-                    continue
-
-                self._publish_outputs(
-                    dict(zip(settings.marker_names, result.markers)),
-                    result.q,
-                    stamp=frame_stamp,
-                    human_model=human_model,
-                    human_data=human_data,
-                    # Not the result's, NaN for a hand not seen: left out of the
-                    # joint states, its TF would stay behind in the room.
-                    fingers=pipeline.solver.fingers if self._hands else None,
-                )
-                if self._hands:
-                    self._publish_hand_markers(result.hands, frame_stamp)
-
-        except Exception as exc:
-            if self.stop_event is not None:
-                self.stop_event.set()
-            self.get_logger().error(
-                f'RT-COSMIK runtime loop crashed: {exc}\n{traceback.format_exc()}'
-            )
-            self.failed.set()
-        finally:
-            if worn is not None:
-                worn.close()
-            recorder.close()
-            self.get_logger().info('RT-COSMIK runtime loop terminated.')
+    def _announce_person(self, calibrated):
+        """The model calibrated on the person: its URDF, for robot_state_publisher."""
+        self._human_model, self._human_data = calibrated.model, calibrated.data
+        self._has_freeflyer_model = self._model_has_freeflyer(calibrated.model)
+        # The model as it moves: with its hands when they are estimated.
+        self._write_scaled_urdf_from_pin_model(
+            calibrated.hand_model if self._hands else calibrated.model,
+            self.scaled_urdf_output_path,
+            human_visual_model=(calibrated.hand_visual_model if self._hands
+                                else calibrated.visual_model),
+            human_collision_model=calibrated.collision_model,
+            human_hand_links=hand_links(calibrated.hand_model) if self._hands else (),
+        )
+        if self._init_done_announced:
+            self._update_robot_description()
+        self._announce_initialization_done()
 
     def _on_recalibrate(self, request, response):
-        self._recalibrate.set()
+        self._session.recalibrate()
         response.success = True
         response.message = ('recalibrating on the next frame the person is tracked in: '
                             'they should stand still, in full view of the cameras')
@@ -710,13 +499,13 @@ class RTCosmikMarkerBridge(Node):
                                      f'{done.result().results[0].reason}'))
 
     @staticmethod
-    def _worn_status(image, view, marker):
+    def _worn_status(view, marker):
         """What locates the worn camera, or why nothing does."""
-        if image is None:
+        if view is None:
             return 'no image'
-        if view is not None and view.pose is not None:
+        if view.pose is not None:
             return view.by
-        return 'not placed' if view is not None and marker is None else 'lost'
+        return 'not placed' if marker is None else 'lost'
 
     def _publish_status(self, result, stamp, capture_times, worn=None):
         """The frame's status on /rtcosmik/status: the status word, a level for
@@ -878,39 +667,35 @@ class RTCosmikMarkerBridge(Node):
             setattr(msg.transform.rotation, axis, float(getattr(quaternion, axis)))
         self.tf_broadcaster_.sendTransform(msg)
 
-    def destroy_node(self):
-        """Stop in order: the processing, which records and publishes (its
-        thread closes the recorder as it ends), then the camera processes, as
-        run_pipeline.py stops them, then the node. ROS itself is shut down
-        last, by main(): a publisher never outlives its context mid-frame."""
-        if self.stop_event is not None:
-            self.stop_event.set()
-        if self._runtime_thread is not None and self._runtime_thread.is_alive():
-            self._runtime_thread.join(timeout=30.0)
-            if self._runtime_thread.is_alive():
-                self.get_logger().warning('The processing did not stop within 30 s.')
-        if self.processes:
-            stop_processes(self.processes, self.stop_event, self._camera_barrier)
-        super().destroy_node()
-
 
 def main(args=None):
-    # Ctrl-C and SIGTERM handled here, not by rclpy, whose handler would shut
-    # ROS down while the processing thread still publishes.
+    # The cameras start once the models are loaded: a fork would copy those.
+    set_start_method('spawn')
+    # Ctrl-C and SIGTERM stop the run (CameraRig.run), then ROS here: rclpy's own
+    # handler would shut ROS down while the processing still publishes.
     rclpy.init(args=args, signal_handler_options=SignalHandlerOptions.NO)
-    stop = threading.Event()
+    # Both, whatever the shell: started in a script's background, Ctrl-C is ignored.
     for signum in (signal.SIGINT, signal.SIGTERM):
-        signal.signal(signum, lambda *_: stop.set())
-    node = RTCosmikMarkerBridge()
+        signal.signal(signum, signal.default_int_handler)
+    executor = SingleThreadedExecutor()
+    spinning = threading.Thread(target=executor.spin, daemon=True)
+    status = 0
     try:
-        while not stop.is_set() and not node.failed.is_set():
-            rclpy.spin_once(node, timeout_sec=0.1)
+        node = RTCosmikMarkerBridge()
+        executor.add_node(node)
+        spinning.start()
+        status = node.run()
+    except KeyboardInterrupt:       # while loading, or once a replay has ended
+        pass
     finally:
-        node.destroy_node()
+        for signum in (signal.SIGINT, signal.SIGTERM):
+            signal.signal(signum, signal.SIG_IGN)
+        executor.shutdown()
+        if spinning.is_alive():
+            spinning.join()
         rclpy.shutdown()
-    if node.failed.is_set():
-        # A non-zero exit, which the launch reports and shuts down on.
-        sys.exit(1)
+    # Not 0 after a failure: the launch reports it and shuts down.
+    sys.exit(status)
 
 
 if __name__ == '__main__':

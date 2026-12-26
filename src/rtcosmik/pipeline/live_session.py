@@ -34,6 +34,8 @@ class LiveFrame(NamedTuple):
     captured: Optional[float]   # when, in s since 1970-01-01 UTC
     worn: Optional[WornView]    # the worn camera's view; None without one, or its image
     marker: object              # the scene's marker where it lies; None until placed
+    stamps: list                # when each fixed camera's image was; NaN offline
+    fingers: object             # the IK's, a hand not seen held as it was; None without hands
 
 
 class LiveSession:
@@ -59,6 +61,8 @@ class LiveSession:
         subject: ``(height, weight, gender)`` of the person; None for the settings'.
         replay, every_frame: recordings to play, or read, in the cameras' place
             (:class:`~rtcosmik.camera.rig.CameraRig`).
+        collision_body: also fit the person's collision body
+            (:class:`~rtcosmik.pipeline.frame_pipeline.FramePipeline`).
         logger: optional logger.
 
     Raises:
@@ -66,7 +70,7 @@ class LiveSession:
     """
 
     def __init__(self, settings, cam_params, cameras, subject=None, replay=None,
-                 every_frame=False, logger=None):
+                 every_frame=False, collision_body=False, logger=None):
         self._logger = logger or LOGGER
         self._fs = settings.fs
         #: The rig's :class:`~rtcosmik.calibration.Calibration`, in the cameras' order.
@@ -88,7 +92,7 @@ class LiveSession:
             self._worn = WornProcess(self.calibration, self.worn_matrix, distortion, settings.fs,
                                      self._rig.frame_shape, self._logger)
         self._pipeline = FramePipeline(settings, self.calibration, subject=subject,
-                                       logger=self._logger)
+                                       logger=self._logger, collision_body=collision_body)
         self._recorder = Recorder(settings, len(fixed), logger=self._logger)
         self._recalibrate = threading.Event()
 
@@ -107,8 +111,12 @@ class LiveSession:
         return self._rig.run(lambda: self._process(show), keys)
 
     def stop(self):
-        """Ask the run to stop. This and the two below: from any thread."""
+        """Ask the run to stop. This and those below: from any thread."""
         self._rig.stop()
+
+    def replay_ended(self):
+        """Whether the run is a replay whose recordings have all been read."""
+        return self._rig.replay_ended()
 
     def recalibrate(self):
         """Calibrate the model anew, for a new person, on the next frame they are
@@ -166,11 +174,14 @@ class LiveSession:
         else:
             *images, worn_image = images
             result, worn_view = self._worn.process(self._pipeline, images, worn_image, advance)
+        fingers = self._pipeline.solver.fingers
         # The pipeline writes the next frame over this one's arrays.
         result = replace(result, markers=None if result.markers is None else result.markers.copy(),
                          q=None if result.q is None else np.array(result.q, copy=True))
         return LiveFrame(result, images, frame_set.captured, worn_view,
-                         None if self._worn is None else self._worn.marker)
+                         None if self._worn is None else self._worn.marker,
+                         frame_set.stamps[:len(images)],
+                         None if fingers is None else np.array(fingers, copy=True))
 
 
 class SpeedReport:

@@ -18,7 +18,7 @@ VIEW = SimpleNamespace(by="scene")
 def make_session(monkeypatch):
     """A session whose rig reads ``frame_sets`` (None: no new one yet), then stops;
     ``got``: what its parts were given."""
-    def make(frame_sets, worn_camera=None, results=None, **settings):
+    def make(frame_sets, worn_camera=None, results=None, given=None, **settings):
         got = SimpleNamespace(process=[], watched=[], recorded=[], enabled=[], recalibrated=[],
                               released=0, closed=[])
         settings = SimpleNamespace(fs=40, height=48, width=64, worn_camera=worn_camera,
@@ -40,12 +40,17 @@ def make_session(monkeypatch):
             def release(self):
                 got.released += 1
 
+            def replay_ended(self):
+                return not self.left
+
             def run(self, work, keys):
                 got.keys = keys
                 work()
                 return 0
 
         class Pipeline:
+            solver = SimpleNamespace(fingers=np.zeros(3))
+
             def __init__(self, settings, calibration, **given):
                 got.pipeline = given
 
@@ -96,7 +101,7 @@ def make_session(monkeypatch):
         monkeypatch.setattr(live, "Recorder", Recorder)
         monkeypatch.setattr(live, "worn_calibration", lambda cam_params, camera: (K, None))
         monkeypatch.setattr(live.Calibration, "load", load)
-        return live.LiveSession(settings, "calibration", [0, 2]), got
+        return live.LiveSession(settings, "calibration", [0, 2], **given or {}), got
     return make
 
 
@@ -124,8 +129,11 @@ def test_every_frame_is_processed_recorded_and_shown(make_session):
     assert [frame.result.status for frame in shown] == [result.status for result in results]
     assert shown[0].images == ["image 0", "image 1"] and shown[0].captured == 100.0
     assert shown[0].worn is None and shown[0].marker is None and not got.watched
+    assert shown[0].stamps == [100.0, 101.0]
     # The pipeline goes on writing into its own arrays: the caller keeps the frame's.
     assert shown[0].result.markers is not MARKERS
+    assert shown[0].fingers.tolist() == [0.0] * 3 and shown[0].fingers is not shown[1].fingers
+    assert session.replay_ended()
     assert got.released == 1                        # a replay goes on once calibrated
     assert got.closed == ["recorder"]
 
@@ -140,9 +148,14 @@ def test_the_worn_camera_comes_last_and_the_rest_see_the_fixed_ones_only(make_se
     assert got.process == [(["image 0", "image 1"], 1)] and got.watched == ["image 2"]
     assert got.tracker == (session.calibration, K, None, 40, (48, 64, 3))
     assert got.columns == 2 and got.recorded == [([7, 8], [100.0, 101.0])]
-    assert shown[0].images == ["image 0", "image 1"]
+    assert shown[0].images == ["image 0", "image 1"] and shown[0].stamps == [100.0, 101.0]
     assert (shown[0].worn, shown[0].marker) == (VIEW, "marker")
     assert session.worn_matrix is K and "worn" in got.closed
+
+
+def test_the_collision_body_is_fitted_when_asked_for(make_session):
+    assert make_session([])[1].pipeline["collision_body"] is False
+    assert make_session([], given={"collision_body": True})[1].pipeline["collision_body"] is True
 
 
 def test_a_camera_is_not_both_worn_and_fixed(make_session):

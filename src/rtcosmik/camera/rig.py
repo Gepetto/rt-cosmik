@@ -73,6 +73,7 @@ class CameraRig:
         buffers, stamps, locks, counters, self._barrier, self._stop = \
             create_camera_shared_ressources(len(cameras), self.frame_shape)
         self._released = Event()
+        self._every_frame_read = False
         if every_frame:
             self._cameras = []
             self._reader = _EveryFrame(sources, self.frame_shape)
@@ -99,8 +100,15 @@ class CameraRig:
         None while there is no new one. For the work of :meth:`run`."""
         frame_set = self._reader.read()
         if frame_set is None and not self._cameras:
-            self.stop()                             # every frame was read
+            self._logger.info("Replay of every frame finished")
+            self._every_frame_read = True
+            self.stop()
         return frame_set
+
+    def replay_ended(self):
+        """Whether every recording of a replay has ended: the run then stops."""
+        return self._every_frame_read or (bool(self._cameras) and all(
+            camera.recording_ended.is_set() for camera in self._cameras))
 
     def release(self):
         """Let a replay go on past its first image."""

@@ -108,7 +108,8 @@ def run_live(args):
     # is never dropped.
     with AsyncDisplay(enabled=view is not None, logger=LOGGER) as display:
         status = session.run(lambda frame: display.submit(
-            lambda: view.show(*frame), keep=frame.result.calibrated_model is not None), keys)
+            lambda: view.show(frame.result, frame.images, frame.captured, frame.worn, frame.marker),
+            keep=frame.result.calibrated_model is not None), keys)
     if view is not None:
         view.close()
     return status
