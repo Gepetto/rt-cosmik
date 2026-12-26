@@ -30,9 +30,9 @@ Docker image has ROS 2 Humble to build it with.
 | | In the browser | With ROS 2 |
 |---|---|---|
 | Results go to | the page and the recordings | topics, TF, a URDF of the person, and the recordings |
-| Cameras | `--cameras`, or `cameras` in `settings.py` | `cameras` in `settings.py` |
-| The person | `--subject`, or `settings.py` | `settings.py` |
-| Start and stop recording | the keys `s` and `q` | from the start, with `record_on_start = True` (the default) |
+| Cameras: `cameras` in `settings.py`, or | `--cameras 0 2` | `cameras:='0 2'` |
+| The person: `settings.py`, or their file | `--subject FILE` | `subject:=FILE` |
+| Start and stop the CSV files | the keys `s` and `q` | the service `/rtcosmik/record` |
 | Calibrate the model on a new person | the key `c` | the service `/rtcosmik/recalibrate` |
 | Replay recordings as if live | `--online --replay DIR` | `replay_dir:=DIR` |
 | The body's collision capsules | no | yes |

@@ -23,8 +23,7 @@ class Recorder:
 
     Args:
         settings: the RT-COSMIK settings object. ``SAVE_CSV`` enables the CSV
-            output, ``record_hotkeys`` the keyboard toggle, and
-            ``record_on_start`` whether recording begins immediately, and
+            output, ``record_on_start`` whether recording begins immediately, and
             ``hand_estimator`` whether the hands are recorded too.
         num_cameras: how many per-camera frame counters to record.
         logger: optional logger. Messages are pre-formatted rather than passed
@@ -38,8 +37,6 @@ class Recorder:
         self.logger = logger or LOGGER
 
         self.enabled = bool(getattr(settings, "record_on_start", False))
-        self._listener = None
-        self.hotkeys_active = False
         self._csv = None
         self._counter_names = [f"Frame_{i}" for i in range(num_cameras)]
         self._hands = getattr(settings, "hand_estimator", None) is not None
@@ -48,7 +45,7 @@ class Recorder:
     # -- lifecycle --------------------------------------------------------
 
     def start(self):
-        """Open the CSV files and, if configured, listen for the hotkeys."""
+        """Open the CSV files."""
         if self.settings.SAVE_CSV:
             self._csv = CSVSaver(
                 self.settings.SAVE_DIR,
@@ -63,41 +60,13 @@ class Recorder:
             )
             self.logger.info(f"[REC] writing CSV to {self.settings.SAVE_DIR}")
 
-        self.hotkeys_active = False
-        if getattr(self.settings, "record_hotkeys", True):
-            self._start_hotkeys()
-
-        state = ("ON" if self.enabled else
-                 "OFF (press 's' to start)" if self.hotkeys_active else
-                 "OFF (settings.record_on_start starts it with the run)")
+        state = "ON" if self.enabled else "OFF (settings.record_on_start starts it with the run)"
         self.logger.info(f"[REC] csv={self.settings.SAVE_CSV} "
                          f"video={self.settings.SAVE_VID}, recording {state}")
         if not (self.settings.SAVE_CSV or self.settings.SAVE_VID):
             self.logger.warning(
                 "[REC] nothing will be saved: both SAVE_CSV and SAVE_VID are False")
         return self
-
-    def _start_hotkeys(self):
-        try:
-            from pynput import keyboard
-        except Exception as exc:
-            # Headless runs have no input device; recording still works from
-            # settings, it just cannot be toggled live.
-            self.logger.debug(
-                f"[REC] desktop hotkeys unavailable ({exc}); the terminal's remain")
-            return
-
-        def on_press(key):
-            char = getattr(key, "char", None)
-            if char == "s":
-                self.set_enabled(True)
-            elif char == "q":
-                self.set_enabled(False)
-
-        self._listener = keyboard.Listener(on_press=on_press)
-        self._listener.start()
-        self.hotkeys_active = True
-        self.logger.info("[REC] press 's' to start recording, 'q' to stop")
 
     def set_enabled(self, enabled):
         """Turn recording on or off, from any thread."""
@@ -108,10 +77,7 @@ class Recorder:
             f"[REC] recording {'started' if enabled else 'stopped'}")
 
     def close(self):
-        """Stop the keyboard listener and close the CSV files."""
-        if self._listener is not None:
-            self._listener.stop()
-            self._listener = None
+        """Close the CSV files."""
         if self._csv is not None:
             self._csv.close()
             self._csv = None

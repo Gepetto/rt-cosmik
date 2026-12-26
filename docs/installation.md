@@ -146,7 +146,7 @@ Without Docker, follow [`docker/Dockerfile`](https://github.com/Gepetto/rt-cosmi
 
 1. **numpy below 2**, which the compiled dependencies are built against.
 2. **PyTorch with CUDA**, then `ultralytics`, `opencv-python`,
-   `viser` (the viewer), `pandas`, `quadprog`, `pynput`, `onnx` and `tensorrt`.
+   `viser` (the viewer), `pandas`, `quadprog`, `onnx` and `tensorrt`.
 3. **Pinocchio with CasADi support** (`-DBUILD_WITH_CASADI_SUPPORT=ON`), and
    **example-robot-data**, which provides the human model.
 4. **acados**, for the default solver backend. `scripts/bash/setup_env.sh --acados`,

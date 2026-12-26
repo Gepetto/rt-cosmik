@@ -42,13 +42,15 @@ solver construction.
 
 | argument | default | |
 |---|---|---|
+| `cameras` | *(settings)* | the calibrated cameras to use, as `cameras:='0 2'` |
+| `subject` | *(settings)* | the person's YAML file: `height`, `weight`, `gender` |
 | `use_rviz` | `true` | start RViz alongside the bridge |
 | `cam_calib_path` | *(settings)* | camera calibration directory, COMFI layout |
 | `replay_dir` | *(none)* | replay recordings instead of opening cameras |
 | `robot_description_topic` | `/rtcosmik/robot_description` | topic for the scaled URDF |
 
 Everything else is configuration and lives in RT-COSMIK's `settings.py` --
-cameras, backend, solver profile, recording. Only paths are arguments here.
+backend, solver profile, recording.
 
 Once the model is calibrated, the bridge writes it, scaled to the person, to
 `$ROS_HOME/rtcosmik_ros/human_scaled.urdf` (`~/.ros/...` by default), and
@@ -62,16 +64,17 @@ with it, so the failure shows in `ros2 launch`'s output.
 
 ## Cameras
 
-The node opens the cameras of `settings.cameras`, which are calibrated camera
-ids: the `camera_<id>` of the calibration files. Each attached device is
-recognised by its USB port when the calibration has a `cameras.yaml` (as
-`scripts/python/calibration/calibrate_cameras.py` writes), so a recabled rig keeps its calibration; anything
-else plugged in, such as a laptop webcam, stays closed. A requested camera that
-is not attached stops the node with the list of what is attached. If the first
-camera has no world pose, a requested camera that has one becomes the
-reference, so positions stay in room coordinates. Recordings are named after
-the calibrated ids. This is RT-COSMIK's own selection
-(`rtcosmik.camera.cam_utils.select_live_cameras`), the same as
+The node opens the cameras of `settings.cameras`, or of the launch argument
+`cameras`, which are calibrated camera ids: the `camera_<id>` of the
+calibration files. Each attached device is recognised by its USB port when the
+calibration has a `cameras.yaml` (as
+`scripts/python/calibration/calibrate_cameras.py` writes), so a recabled rig
+keeps its calibration; anything else plugged in, such as a laptop webcam, stays
+closed. A requested camera that is not attached stops the node with the list of
+what is attached. If the first camera has no world pose, a requested camera
+that has one becomes the reference, so positions stay in room coordinates.
+Recordings are named after the calibrated ids. This is RT-COSMIK's own
+selection (`rtcosmik.camera.cam_utils.select_live_cameras`), the same as
 `run_pipeline.py --online`.
 
 ## Published topics
@@ -128,13 +131,13 @@ always ready, so the barrier never waits and real inter-camera skew is invisible
 
 RT-COSMIK's sample trial (`scripts/bash/fetch_sample.sh` in rt-cosmik) replays as
 is with the default `settings.cameras = (0, 2, 4, 6)`. The subject comes from
-`settings.py`: set `human_height = 1.77`, `human_weight = 62.0` and
-`human_gender = 'f'` to match its participant.
+`settings.py`, or from the participant's own file, as here.
 
 ```bash
 ros2 launch rtcosmik_ros start.launch.py \
     replay_dir:=<rt-cosmik>/data/comfi_sample/videos/2112/RobotWelding \
-    cam_calib_path:=<rt-cosmik>/data/comfi_sample/cam_params/2112
+    cam_calib_path:=<rt-cosmik>/data/comfi_sample/cam_params/2112 \
+    subject:=<rt-cosmik>/data/comfi_sample/metadata/2112.yaml
 ```
 
 A live replay skips frames whenever the processing falls behind, as with cameras.
@@ -162,9 +165,9 @@ Driven by RT-COSMIK's `settings.py`, not by launch arguments:
   counter per camera
 - `SAVE_VID` -- one `camera_<id>.mkv` per camera, a stream copy of the camera's
   own MJPEG, so no decode and no re-encode
-- `record_on_start` -- write the CSV files from the start; otherwise they stay
-  off (the videos cover the whole session either way)
+- `record_on_start` -- write the CSV files from the start (the default); the
+  videos cover the whole session either way
 - `SAVE_DIR` -- where they go
 
-The keyboard toggle belongs to the standalone pipeline, which owns a terminal.
-A launched node does not, so set `record_on_start = True` here.
+The service `/rtcosmik/record` (`std_srvs/srv/SetBool`) starts and stops the CSV
+files meanwhile, as the keys `s` and `q` do in `run_pipeline.py --online`.

@@ -1,5 +1,7 @@
 {
  "launch_arguments": {
+  "cameras": "",
+  "subject": "",
   "replay_dir": "",
   "use_rviz": "true",
   "cam_calib_path": "",
@@ -241,6 +243,10 @@
     }
    ]
   }
+ },
+ "services": {
+  "/rtcosmik/recalibrate": "std_srvs/srv/Trigger",
+  "/rtcosmik/record": "std_srvs/srv/SetBool"
  },
  "frame_ids": {
   "/rtcosmik/joint_states": [

@@ -15,7 +15,7 @@ from rtcosmik.saver.recorder import Recorder      # noqa: E402
 
 def make_settings(directory, **over):
     base = dict(SAVE_CSV=True, SAVE_VID=False, SAVE_DIR=directory,
-                record_hotkeys=False, record_on_start=False,
+                record_on_start=False,
                 marker_names=["RASI", "LASI"],
                 joint_angles_names=["j0", "j1", "j2"])
     base.update(over)

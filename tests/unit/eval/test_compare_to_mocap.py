@@ -94,7 +94,7 @@ def trial(tmp_path):
     # Live, as the Recorder writes it: per-camera counters and capture times.
     runs["live"] = tmp_path / "live"
     settings = SimpleNamespace(SAVE_CSV=True, SAVE_VID=False, SAVE_DIR=str(runs["live"]),
-                               record_hotkeys=False, record_on_start=True,
+                               record_on_start=True,
                                marker_names=MARKERS, joint_angles_names=JOINTS)
     with Recorder(settings, num_cameras=2) as recorder:
         for frame in range(FRAMES):

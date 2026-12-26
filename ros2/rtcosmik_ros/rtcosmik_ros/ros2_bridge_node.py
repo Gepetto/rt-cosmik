@@ -18,9 +18,9 @@ from rclpy.executors import SingleThreadedExecutor
 from rclpy.node import Node
 from rclpy.qos import QoSProfile, ReliabilityPolicy, DurabilityPolicy
 from rclpy.signals import SignalHandlerOptions
-from rcl_interfaces.msg import Parameter, ParameterType, ParameterValue
+from rcl_interfaces.msg import Parameter, ParameterDescriptor, ParameterType, ParameterValue
 from rcl_interfaces.srv import SetParameters
-from std_srvs.srv import Trigger
+from std_srvs.srv import SetBool, Trigger
 
 from diagnostic_msgs.msg import DiagnosticArray, DiagnosticStatus, KeyValue
 from geometry_msgs.msg import Pose, PoseArray, TransformStamped
@@ -39,6 +39,7 @@ from rtcosmik.human_model.hand_chain import hand_links
 from rtcosmik.pipeline.frame_pipeline import FrameStatus
 from rtcosmik.pipeline.live_session import LiveSession
 from rtcosmik.saver.csv_saver import status_values
+from rtcosmik.utils.dataset import load_subject
 from rtcosmik_ros.runtime_paths import default_scaled_urdf_path
 from rtcosmik_ros.urdf_export import save_scaled_urdf
 
@@ -140,6 +141,8 @@ class RTCosmikMarkerBridge(Node):
             DiagnosticArray, '/rtcosmik/status', self._reliable_qos)
         # Calibrates the model anew, for a new person, as 'c' in the browser's live run.
         self.create_service(Trigger, '/rtcosmik/recalibrate', self._on_recalibrate)
+        # Starts and stops the CSV files, as 's' and 'q' there.
+        self.create_service(SetBool, '/rtcosmik/record', self._on_record)
         self._description_client = self.create_client(
             SetParameters, f'/{ROBOT_STATE_PUBLISHER}/set_parameters')
         self.tf_broadcaster_ = TransformBroadcaster(self) if self.publish_base_tf else None
@@ -232,11 +235,20 @@ class RTCosmikMarkerBridge(Node):
                 f'Overriding RT-COSMIK camera calibration path from environment: {cam_calib_path}'
             )
 
-        # settings.cameras names calibrated cameras: the camera_<id> of the
-        # calibration files.
-        if not settings.cameras:
+        # As run_pipeline.py's --cameras and --subject; empty for the settings'.
+        # Calibrated cameras: the camera_<id> of the calibration files. One alone
+        # comes as a number, not as text.
+        self.declare_parameter('cameras', '', ParameterDescriptor(dynamic_typing=True))
+        cameras = [int(camera) for camera in
+                   str(self.get_parameter('cameras').value).replace(',', ' ').split()] or settings.cameras
+        if not cameras:
             raise RuntimeError('settings.cameras is empty; at least one camera is required.')
-        session = LiveSession(settings, cam_calib_path, settings.cameras,
+        self.declare_parameter('subject', '')
+        subject = self.get_parameter('subject').value or None
+        if subject is not None:
+            subject = load_subject(subject)
+            self.get_logger().info('The person: height=%.2f m, weight=%.1f kg, gender=%s' % subject)
+        session = LiveSession(settings, cam_calib_path, cameras, subject=subject,
                               replay=replay_dir or None, every_frame=every_frame,
                               collision_body=True, logger=CoreLogger(self.get_logger()))
         self._num_cameras = session.calibration.num_cameras
@@ -480,6 +492,15 @@ class RTCosmikMarkerBridge(Node):
         response.message = ('recalibrating on the next frame the person is tracked in: '
                             'they should stand still, in full view of the cameras')
         self.get_logger().info(response.message)
+        return response
+
+    def _on_record(self, request, response):
+        self._session.record(request.data)
+        response.success = settings.SAVE_CSV or not request.data
+        response.message = (
+            'nothing is written: SAVE_CSV is False in the settings' if not response.success else
+            f'writing the CSV files in {settings.SAVE_DIR}' if request.data else
+            'the CSV files are stopped; what they hold is kept')
         return response
 
     def _update_robot_description(self):

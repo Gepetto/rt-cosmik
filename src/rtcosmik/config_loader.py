@@ -181,7 +181,6 @@ class DefaultSettings:
     no_trial: str = "test"
     SAVE_VID: bool = True
     SAVE_CSV: bool = True
-    record_hotkeys: bool = False
     record_on_start: bool = True
     output_dir: str = field(init=False, default=None)  # computed: <checkout>/output
     SAVE_DIR: str = field(init=False, default=None)    # computed: output_dir/<no_trial>

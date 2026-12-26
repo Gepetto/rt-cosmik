@@ -28,7 +28,13 @@ from any colcon workspace the same way, with the path of your checkout's
 
 The node opens the cameras of `settings.cameras`, as `run_pipeline.py --online`
 does (see [Live capture](../live.md#which-cameras-are-used)), and starts RViz
-once the model is calibrated on the person in front of the cameras.
+once the model is calibrated on the person in front of the cameras. Other cameras,
+and the person's file (`height`, `weight`, `gender`) in place of the settings', as
+`--cameras` and `--subject` there:
+
+```bash
+ros2 launch rtcosmik_ros start.launch.py cameras:='0 2' subject:=/path/to/person.yaml
+```
 
 ## Published topics
 
@@ -131,6 +137,18 @@ The bridge runs live as [Live capture](../live.md) does:
   The next frame they are tracked in is `calibrating` again; the bridge writes
   their URDF and hands it to `robot_state_publisher`, which publishes it again.
 
+## Recording
+
+The node writes the same files as a browser run ([Recording](../live.md#recording)),
+from the start by default. With `record_on_start = False`, or to leave a part out,
+start and stop the CSV files with a service; the videos cover the whole session:
+
+```bash
+ros2 service call /rtcosmik/record std_srvs/srv/SetBool "{data: true}"     # false to stop
+```
+
+It answers `success: false` when there is nothing to write, `SAVE_CSV` being `False`.
+
 ## The collision body
 
 Fourteen capsules cover the person, fitted to them: each moves with one segment
@@ -182,14 +200,14 @@ ros2 launch rtcosmik_ros start.launch.py \
     cam_calib_path:=/root/workspace/rt-cosmik/data/comfi_sample/cam_params/2112
 ```
 
-The person's height, mass and sex come from `settings.py`; set them to 1.77 m,
-62 kg and `'f'` to match the sample's participant.
+The person's height, mass and sex come from `settings.py`; for the sample's
+participant, add `subject:=/root/workspace/rt-cosmik/data/comfi_sample/metadata/2112.yaml`.
 
 ## Checking what the bridge publishes
 
 What the bridge publishes is pinned in
 `ros2/rtcosmik_ros/test/publication_contract.json`: each topic's type and QoS, the
-launch arguments, the frame IDs and TF frames, the joint names and their order,
+services, the launch arguments, the frame IDs and TF frames, the joint names and their order,
 the landmark markers and the collision capsules' order. A test replays the sample
 through the bridge and compares; it needs ROS 2 sourced, the GPU, the models and
 the sample. The bridge's tests, that one included, take about five minutes:

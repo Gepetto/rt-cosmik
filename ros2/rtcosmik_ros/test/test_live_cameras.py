@@ -59,7 +59,6 @@ class Settings(Base):
         self.human_height, self.human_weight, self.human_gender = 1.77, 62.0, "f"
         self.SAVE_CSV = True
         self.SAVE_VID = False
-        self.record_hotkeys = False
         self.record_on_start = True
         self.SAVE_DIR = {save_dir!r}
 """

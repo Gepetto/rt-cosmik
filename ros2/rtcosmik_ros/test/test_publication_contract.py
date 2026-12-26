@@ -1,5 +1,5 @@
 """What the bridge publishes, pinned in publication_contract.json: each topic's type
-and its publishers' node, reliability and durability; the launch arguments and
+and its publishers' node, reliability and durability; the services; the launch arguments and
 their defaults; the frame IDs and the TF frames; the joint names and their order;
 the markers' landmark names and the collision capsules' order. Downstream nodes
 rely on all of it, so a change must be deliberate: record the contract again with
@@ -53,7 +53,6 @@ class Settings(Base):
         self.human_height, self.human_weight, self.human_gender = 1.77, 62.0, "f"
         self.SAVE_CSV = False
         self.SAVE_VID = False
-        self.record_hotkeys = False
 """
 
 
@@ -157,9 +156,11 @@ def _listen(domain):
             key=lambda p: (p["node"], p["reliability"], p["durability"]))
         if publishers:
             topics[name] = {"type": types[0], "publishers": publishers}
+    services = {name: types[0] for name, types in node.get_service_names_and_types()
+                if name.startswith("/rtcosmik/")}
     node.destroy_node()
     rclpy.shutdown()
-    return {"topics": topics, "messages": got}
+    return {"topics": topics, "services": services, "messages": got}
 
 
 def _contract(seen):
@@ -170,6 +171,7 @@ def _contract(seen):
     return {
         "launch_arguments": seen["launch_arguments"],
         "topics": seen["topics"],
+        "services": seen["services"],
         "frame_ids": {topic: sorted({msg.header.frame_id for msg in m[key]})
                       for topic, key in (("/rtcosmik/joint_states", "joint_states"),
                                          ("/rtcosmik/collision_poses", "collision_poses"))}

@@ -16,6 +16,9 @@ def generate_launch_description():
     use_rviz = LaunchConfiguration('use_rviz')
     cam_calib_path = LaunchConfiguration('cam_calib_path')
     replay_dir = LaunchConfiguration('replay_dir')
+    # Text, even for a single camera.
+    cameras = ParameterValue(LaunchConfiguration('cameras'), value_type=str)
+    subject = ParameterValue(LaunchConfiguration('subject'), value_type=str)
     robot_description_topic = LaunchConfiguration('robot_description_topic')
     # Written by the bridge once the model is calibrated, read then by
     # robot_state_publisher: under ROS's home, not in the installed package.
@@ -29,7 +32,8 @@ def generate_launch_description():
         additional_env={
             'RTCOSMIK_CAM_CALIB_PATH': cam_calib_path,
         },
-        parameters=[{'replay_dir': replay_dir, 'scaled_urdf_path': scaled_urdf_output_path}],
+        parameters=[{'cameras': cameras, 'subject': subject, 'replay_dir': replay_dir,
+                     'scaled_urdf_path': scaled_urdf_output_path}],
         # Without the bridge there is nothing to show: robot_state_publisher and
         # RViz stop with it, and its exit code is in the launch's log.
         on_exit=[Shutdown(reason='the RT-COSMIK bridge stopped')],
@@ -93,6 +97,22 @@ def generate_launch_description():
         ]
 
     return LaunchDescription([
+        DeclareLaunchArgument(
+            'cameras',
+            default_value='',
+            description=(
+                "The calibrated cameras to use, as cameras:='0 2'; those of "
+                'settings.py by default.'
+            ),
+        ),
+        DeclareLaunchArgument(
+            'subject',
+            default_value='',
+            description=(
+                "The person's YAML file, with height, weight and gender; those of "
+                'settings.py by default.'
+            ),
+        ),
         DeclareLaunchArgument(
             'replay_dir',
             default_value='',

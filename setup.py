@@ -38,7 +38,6 @@ setup(
         "matplotlib",
         "viser==1.1.1",  # the viewer
         "quadprog",
-        "pynput",
         "torch",
         "torchvision",
         "ultralytics",

@@ -1,4 +1,4 @@
-"""Terminal hotkeys: the SSH-friendly replacement for the X keyboard hook."""
+"""The terminal's keys."""
 import os
 import pty
 import sys
@@ -21,7 +21,7 @@ def test_no_tty_is_reported_not_crashed(monkeypatch):
 
 
 def test_keys_fire_their_actions_on_a_real_terminal(monkeypatch):
-    """A pty stands in for the SSH session where pynput cannot work."""
+    """A pty stands in for the SSH session."""
     controller, follower = pty.openpty()
     monkeypatch.setattr(sys, "stdin", os.fdopen(follower, "r"))
     fired = []

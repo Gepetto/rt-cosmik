@@ -140,9 +140,8 @@ so recording is nearly free and the file is what the sensor produced.
 
 The CSV files are written from the start by default. With
 `record_on_start = False`, press **`s`** to start them and **`q`** to stop; the
-videos cover the whole session either way. The
-listener reads the terminal, so it works over SSH — unlike a keyboard hook,
-which needs an X display and fails on a headless or remote session.
+videos cover the whole session either way. The keys are read in the terminal, so
+they work over SSH too. With ROS, [a service](howto/ros2.md#recording) does it.
 
 ## When a camera stops
 
