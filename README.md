@@ -221,8 +221,9 @@ The results are written from the start; with `record_on_start = False`, press
 `s` in the terminal to start them and `q` to stop. The videos cover the whole
 session either way.
 
-To publish the results to other robot software, use the ROS 2 node in
-[`ros2/rtcosmik_ros`](ros2/rtcosmik_ros), which runs this same pipeline.
+None of this uses ROS. To publish the results to other robot software, launch the
+ROS 2 node in [`ros2/rtcosmik_ros`](ros2/rtcosmik_ros) instead: it runs this same
+pipeline. [Ways to run RT-COSMIK](docs/running.md) compares the two.
 
 ## Configuration
 
@@ -306,6 +307,7 @@ read here:
 - [Your own cameras](docs/own-cameras.md): placing, calibrating and running a rig
 - [Installation](docs/installation.md): the Docker image, the VS Code dev container, a native install
 - [Overview](docs/overview.md): how the pipeline works, and where each stage lives in the code
+- [Ways to run RT-COSMIK](docs/running.md): recorded or live, in the browser or on ROS 2
 - [Configuration](docs/configuration.md): every setting of `settings.py`
 - [Throughput](docs/throughput.md): what each front-end setting and preset costs, and which to choose
 - [Outputs and the human model](docs/outputs.md): files, joint names, units and frames

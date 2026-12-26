@@ -5,7 +5,9 @@ runs RT-COSMIK's live pipeline and publishes its results for RViz and for the
 rest of a robot's software. It is a thin wrapper: cameras, calibration,
 inverse kinematics and recording are RT-COSMIK's own, configured by the same
 `settings.py`. Its [README](https://github.com/Gepetto/rt-cosmik/tree/main/ros2/rtcosmik_ros#readme)
-has the details; this page is the short version.
+has the details; this page is the short version. The node runs only when you
+launch it, in place of `run_pipeline.py --online`, not beside it: see
+[Ways to run RT-COSMIK](../running.md).
 
 ## Build and run
 

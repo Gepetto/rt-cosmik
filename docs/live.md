@@ -3,7 +3,8 @@
 Running RT-COSMIK on cameras: which cameras it opens, how it records, how to
 test the live path without a rig, and how to read its timings. Calibrate the
 cameras first (see [Your own cameras](own-cameras.md) and
-[Data format and camera conventions](data-format.md)).
+[Data format and camera conventions](data-format.md)). This run does not use ROS:
+[Ways to run RT-COSMIK](running.md) says which command does what.
 
 ```bash
 python3 scripts/python/core/run_pipeline.py --online --cameras 0 2 4 6

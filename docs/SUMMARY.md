@@ -12,6 +12,7 @@
 # Guide
 
 - [Overview](overview.md)
+- [Ways to run RT-COSMIK](running.md)
 - [Configuration](configuration.md)
 - [Throughput](throughput.md)
 - [Outputs and the human model](outputs.md)
