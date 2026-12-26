@@ -12,6 +12,7 @@ arms are hidden from it, and what moves in the scene drops out of the map.
 On OakInk2 (8 people seated, hands at work, 848 x 480 at 30 fps), the marker seen in
 the first 3 s only, the camera is 0.8 deg and 9 mm off (median) more than 10 s after it.
 """
+from concurrent.futures import Future, ThreadPoolExecutor
 from typing import NamedTuple, Optional
 
 import cv2
@@ -67,6 +68,14 @@ class _Keyframe(NamedTuple):
     marker: Optional[tuple]
     time: float
     matched: int
+
+
+class _Look(NamedTuple):
+    """An image being looked at: as worked on (``gray``), where it is not hidden, and its
+    corners to come, ``(px, descriptors)``."""
+    gray: np.ndarray
+    free: np.ndarray
+    corners: Future
 
 
 class _Map:
@@ -252,6 +261,10 @@ def _refine(work, K, iterations=5):
 class SceneTracker:
     """The pose of a camera that moves, from the scene, in the marker's frame and scale.
 
+    For each image, :meth:`look` at it, then ask for the :meth:`pose`: the marker can be
+    sought between the two, while the corners are. Then :meth:`grow` the map, once
+    nobody waits for the pose.
+
     Args:
         camera_matrix, dist_coeffs: its calibration (``dist_coeffs`` or None).
         image_size: (width, height) of its images.
@@ -270,6 +283,7 @@ class SceneTracker:
             self._lens[0], dist_coeffs, None, self._K, self._size, cv2.CV_16SC2)
         self._fs = fs
         self._orb = cv2.ORB_create(CORNERS, 1.2, 4, edgeThreshold=12, patchSize=25, fastThreshold=6)
+        self._seeker = ThreadPoolExecutor(1)    # seeks the corners
         self._map = _Map()
         self._keyframes = []
         self._pose = None                       # the last image's, None when lost
@@ -277,6 +291,7 @@ class SceneTracker:
         self._tracks = np.zeros(0, int), np.zeros((0, 2), np.float32)   # its points (ids, px)
         self._time = 0.0
         self._agreeing = 0                      # points that agree with the last pose
+        self._new = None                        # what the last image adds to the map (grow)
         self._doubted = 0.0                     # how long the marker has not agreed with them (s)
 
     @property
@@ -289,34 +304,45 @@ class SceneTracker:
         """How many images the map is made from."""
         return len(self._keyframes)
 
-    def pose(self, image, hands=(), marker_pose=None, marker=None, advance=1):
+    def look(self, image, hands=()):
+        """Start on an image, for :meth:`pose`: its corners are sought meanwhile.
+
+        Args:
+            image: as it came (BGR).
+            hands: the person's hands in it, or in the image before: (21, 2) joints
+                each (px), in the estimator's order.
+        """
+        gray = cv2.remap(cv2.cvtColor(image, cv2.COLOR_BGR2GRAY), *self._straighten, cv2.INTER_LINEAR)
+        free = cv2.erode(255 - self.hidden(hands), np.ones((5, 5), np.uint8))
+        return _Look(gray, free, self._seeker.submit(self._corners, gray, free))
+
+    def _corners(self, gray, free):
+        found, descriptors = self._orb.detectAndCompute(gray, free)
+        return np.array([corner.pt for corner in found], np.float32).reshape(-1, 2), descriptors
+
+    def pose(self, look, marker_pose=None, marker=None, advance=1):
         """The camera's pose in one image: (3, 4), world to camera (m), or None when it
         is lost, until it finds the map again or the marker is seen. While the marker is
         seen, and believed (:data:`DOUBT`), it is ``marker_pose`` itself, nearer to the
         truth than with the scene (OakInk2: 0.1 deg off for 0.4).
 
         Args:
-            image: as it came (BGR).
-            hands: the person's hands in it, or in the image before: (21, 2) joints
-                each (px), in the estimator's order.
+            look: the image, as :meth:`look` gave it.
             marker_pose: the pose the marker gives, or None when it is not seen.
             marker: the :class:`~rtcosmik.calibration.worn_camera.Marker`, None until
                 it is placed: there is then no pose.
             advance: the camera frames since the previous call.
         """
+        self.grow()
+        gray, free, corners_found = look
         elapsed = advance / self._fs
         self._time += elapsed
-        gray = cv2.remap(cv2.cvtColor(image, cv2.COLOR_BGR2GRAY), *self._straighten, cv2.INTER_LINEAR)
         if marker is None or (marker_pose is None and not self._keyframes):
             return None
         world = marker_points() @ marker.R.T + marker.t
         corners = None
         if marker_pose is not None:
             corners = _pixels(world @ marker_pose[:, :3].T + marker_pose[:, 3], self._K), world
-        free = cv2.erode(255 - self.hidden(hands), np.ones((5, 5), np.uint8))
-        found, descriptors = self._orb.detectAndCompute(gray, free)
-        found = np.array([corner.pt for corner in found], np.float32).reshape(-1, 2)
-
         followed = self._follow(gray, free)
         if corners is not None and self._doubts(marker_pose, self._expect(followed), elapsed):
             marker_pose = corners = None
@@ -325,6 +351,7 @@ class SceneTracker:
             before = self._pose, np.diag(np.repeat(
                 [(np.radians(TURN_RATE) * elapsed) ** -2, (SPEED * elapsed) ** -2], 3))
             expected = self._expect(followed, before)[0]
+        found, descriptors = corners_found.result()
         located = self._locate(found, descriptors, followed, marker_pose, corners, expected, before)
         self._gray = gray
         if located is None:
@@ -336,11 +363,20 @@ class SceneTracker:
         ids, pixels = ids[agrees], pixels[agrees]
         self._tracks = ids, pixels.astype(np.float32)
         if self._is_new() and (self._agreeing >= FEW or corners is not None):
-            self._add_keyframe(ids, pixels, found, descriptors, corners, marker)
-            work = self._to_refine()
-            if len(work.ids):
-                self._apply(work, _refine(work, self._K))
+            self._new = ids, pixels, found, descriptors, corners, marker
         return self._pose if marker_pose is None else marker_pose
+
+    def grow(self):
+        """Add the last image to the map, if it showed enough that is new, and refine it:
+        up to three times as long as a pose, and one waits. The next :meth:`pose` does it
+        otherwise."""
+        if self._new is None:
+            return
+        new, self._new = self._new, None
+        self._add_keyframe(*new)
+        work = self._to_refine()
+        if len(work.ids):
+            self._apply(work, _refine(work, self._K))
 
     def hidden(self, hands):
         """Where the ``hands`` and their arms are in the image worked on: nonzero there.

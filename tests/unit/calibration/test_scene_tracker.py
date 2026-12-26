@@ -65,7 +65,7 @@ def tracker(distortion=None):
 
 def follow(scene, times, marker=False, **view):
     """The poses given over ``times``, with the marker's or without it."""
-    return [scene.pose(photo(head(t), **view), marker_pose=head(t) if marker else None, marker=MARKER)
+    return [scene.pose(scene.look(photo(head(t), **view)), marker_pose=head(t) if marker else None, marker=MARKER)
             for t in times]
 
 
@@ -100,8 +100,24 @@ def test_something_moved_does_not_carry_the_camera_away():
 
     for t in AFTER:                                     # pushed 20 cm aside, then left there
         push = 0.2 * np.clip(t - 2.5, 0, 1)
-        pose = scene.pose(photo(head(t), book=at + [push, 0, 0]), marker=MARKER)
+        pose = scene.pose(scene.look(photo(head(t), book=at + [push, 0, 0])), marker=MARKER)
         assert off(pose, head(t))[0] < 1.5 and off(pose, head(t))[1] < 0.02
+
+
+def test_the_map_grows_after_the_pose_is_given():
+    """Growing takes longer than a pose, which is waited for; it changes nothing to do it
+    at once or when the next image comes."""
+    at_once, later = tracker(), tracker()
+    for scene in (at_once, later):
+        follow(scene, START[:1], marker=True)
+    assert not len(later.points)
+    at_once.grow()
+    assert len(at_once.points)
+
+    for t in AFTER[:20]:
+        poses = [follow(scene, [t], marker=t < AFTER[5])[0] for scene in (at_once, later)]
+        at_once.grow()
+        np.testing.assert_array_equal(*poses)
 
 
 def test_the_hands_are_hidden():
@@ -120,7 +136,7 @@ def test_a_covered_lens_is_found_again():
     scene = tracker()
     follow(scene, START, marker=True)
     dark = np.zeros((*SIZE[::-1], 3), np.uint8)
-    assert [scene.pose(dark, marker=MARKER) for _ in range(5)] == [None] * 5
+    assert [scene.pose(scene.look(dark), marker=MARKER) for _ in range(5)] == [None] * 5
 
     poses = follow(scene, AFTER[60:75])                 # 2 s later, elsewhere
 
@@ -131,7 +147,7 @@ def test_the_frames_missed_let_the_camera_go_farther():
     scene = tracker()
     follow(scene, START, marker=True)
     for t in AFTER[::6]:
-        pose = scene.pose(photo(head(t)), marker=MARKER, advance=6)
+        pose = scene.pose(scene.look(photo(head(t))), marker=MARKER, advance=6)
         assert off(pose, head(t))[0] < 1.0
 
 
@@ -140,7 +156,7 @@ def test_the_marker_brings_a_wrong_map_back():
     scene = tracker()
     away = np.c_[np.zeros((3, 3)), [0.03, 0.0, 0.0]]
     for t in START:                                     # a first placing 3 cm off
-        scene.pose(photo(head(t)), marker_pose=head(t) + away, marker=MARKER)
+        scene.pose(scene.look(photo(head(t))), marker_pose=head(t) + away, marker=MARKER)
     follow(scene, AFTER[:60], marker=True)
     error = off(follow(scene, AFTER[60:75])[-1], head(AFTER[74]))
     assert error[1] < 0.015
@@ -152,7 +168,7 @@ def test_one_wrong_sight_of_the_marker_changes_nothing():
     follow(scene, START, marker=True)
     wrong = head(AFTER[0]) + np.c_[np.zeros((3, 3)), [0.06, 0.0, 0.0]]
 
-    poses = [scene.pose(photo(head(AFTER[0])), marker_pose=wrong, marker=MARKER)]
+    poses = [scene.pose(scene.look(photo(head(AFTER[0]))), marker_pose=wrong, marker=MARKER)]
     poses += follow(scene, AFTER[1:30])
 
     assert max(off(pose, head(t))[1] for pose, t in zip(poses, AFTER)) < 0.01
@@ -164,7 +180,7 @@ def test_a_long_run_keeps_a_map_of_one_size():
     sizes = []
     for step in range(KEYFRAMES * 3):                   # far apart in time: a keyframe each
         t = 1.5 + step * 0.35
-        scene.pose(photo(head(t)), marker_pose=head(t), marker=MARKER, advance=60)
+        scene.pose(scene.look(photo(head(t))), marker_pose=head(t), marker=MARKER, advance=60)
         sizes.append(len(scene.points))
     assert scene.keyframes <= KEYFRAMES
     assert sizes[-1] < 1.2 * sizes[KEYFRAMES]

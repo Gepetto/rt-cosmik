@@ -55,6 +55,7 @@ def _follow(connection, buffers, frame_shape, *tracker):
         except OSError:
             return
         messages.kept = []
+        tracker.rest()
 
 
 def _start_with_one_blas_thread(process):

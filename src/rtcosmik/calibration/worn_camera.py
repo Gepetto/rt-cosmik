@@ -170,10 +170,10 @@ class WornTracker:
     """The worn camera followed through a run: the marker placed, watched, and seen, and
     the scene around it when it is not.
 
-    Each call looks at one fixed camera's image, in turn, and at the worn one's.
-    The marker is placed once it has lain still in the fixed cameras that see it,
-    and placed again when they see it elsewhere; hidden from them, it is taken to
-    be where it was.
+    Each :meth:`view` looks at the worn camera's image; then :meth:`rest` looks at one
+    fixed camera's, in turn, and adds to the scene. The marker is placed once it has
+    lain still in the fixed cameras that see it, and placed again when they see it
+    elsewhere; hidden from them, it is taken to be where it was.
 
     Args:
         calibration: the fixed cameras' :class:`~rtcosmik.calibration.Calibration`.
@@ -193,6 +193,8 @@ class WornTracker:
         self._detector = wand_detector()
         self._logger = logger or LOGGER
         self._turn = -1                                         # the fixed camera looked at
+        self._unwatched = False                                 # its image, kept for rest
+        self._image = None
         self._seen = [deque(maxlen=PLACED_FROM) for _ in range(calibration.num_cameras)]
         self._looks = [0] * calibration.num_cameras             # since the marker was last sought
         self._placed_at = [None] * calibration.num_cameras      # its corners there (px)
@@ -214,22 +216,36 @@ class WornTracker:
             hands: the hands found in the last worn image, (21, 2) joints each (px): they
                 are no scene.
         """
+        self.rest()
         self._turn = (self._turn + 1) % len(images)
-        self._watch(self._turn, images[self._turn])
+        image = images[self._turn]                              # the caller may write over it
+        self._image, self._unwatched = None if image is None else image.copy(), True
+        if worn_image is not None:
+            if self._scene is None:
+                self._scene = SceneTracker(*self._intrinsics, worn_image.shape[1::-1], self._fs)
+            look = self._scene.look(worn_image, hands)
         self._last = None if worn_image is None else self._find(worn_image, self._last, small=True)
         if self.marker is None:
             self._miss(advance)
         pose = self._camera.pose(self._last, self.marker, advance)
         if worn_image is None:
             return None
-        if self._scene is None:
-            self._scene = SceneTracker(*self._intrinsics, worn_image.shape[1::-1], self._fs)
         # A marker moved and not placed yet is no more where it was; its scene still is.
         self._lay = self.marker or self._lay
         by_marker = pose
-        pose = self._scene.pose(worn_image, hands, by_marker, self._lay, advance)
+        pose = self._scene.pose(look, by_marker, self._lay, advance)
         by = None if pose is None else "marker" if pose is by_marker else "scene"
         return WornView(worn_image, *self._intrinsics, pose, by, self._scene.points)
+
+    def rest(self):
+        """What the last :meth:`view` left, once nobody waits for it: the next one does it
+        otherwise."""
+        if not self._unwatched:
+            return
+        self._unwatched = False
+        self._watch(self._turn, self._image)
+        if self._scene is not None:
+            self._scene.grow()
 
     def _watch(self, c, image):
         """Look for the marker in fixed camera ``c``'s image: place it, or see that it moved."""

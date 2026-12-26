@@ -138,6 +138,14 @@ def test_every_frame_is_processed_recorded_and_shown(make_session):
     assert got.closed == ["recorder"]
 
 
+def test_waiting_for_an_image_leaves_the_processor_to_the_page(make_session, monkeypatch):
+    session, got = make_session([None, None, frame_set(1)])
+    naps = []
+    monkeypatch.setattr(live.time, "sleep", naps.append)
+    session.run(lambda frame: None)
+    assert len(naps) == 2 and 0 < max(naps) <= 1e-3 and len(got.process) == 1
+
+
 def test_the_worn_camera_comes_last_and_the_rest_see_the_fixed_ones_only(make_session):
     session, got = make_session([frame_set(7, cameras=3)], worn_camera=4)
     shown = []

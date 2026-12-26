@@ -23,6 +23,9 @@ from rtcosmik.saver.recorder import Recorder
 
 LOGGER = logging.getLogger(__name__)
 
+#: Seconds between two looks for new images: without it, the wait would keep Python from
+#: the page's thread, whose drawing then slowed the next frame by 3 ms.
+PAUSE = 0.0005
 #: Seconds between two lines of :class:`SpeedReport`.
 REPORT_EVERY = 2.0
 
@@ -136,6 +139,7 @@ class LiveSession:
                 times = [time.perf_counter()]
                 frame_set = self._rig.read()
                 if frame_set is None:
+                    time.sleep(PAUSE)
                     continue
                 times.append(time.perf_counter())
                 if self._recalibrate.is_set():

@@ -199,3 +199,18 @@ def test_the_worn_camera_has_its_own_calibration(tmp_path):
     np.testing.assert_allclose(np.ravel(distortion), DISTORTION)
     with pytest.raises(FileNotFoundError, match="calibrate_cameras.py --cameras 5 --no-pairs"):
         worn_calibration(str(tmp_path), 5)
+
+
+def test_the_images_can_be_written_over_once_the_view_is_given(rig):  # noqa: F811
+    """The live run's are in shared memory, and the next ones come while the tracker rests."""
+    tracker = WornTracker(rig, K, DISTORTION, 40)
+    fixed, worn = fixed_images(), photo(looking(AT, MARKER_T))
+    images = [image.copy() for image in fixed]
+    for _ in range(45):
+        for image, new in zip(images, fixed):
+            image[:] = new
+        tracker.view(images, worn)
+        for image in images:
+            image[:] = 0
+        tracker.rest()
+    assert tracker.marker is not None

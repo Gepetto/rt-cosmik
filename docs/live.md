@@ -111,11 +111,11 @@ camera cannot always tell its tilt. Not placed after 5 s, the log says why: most
 often a fixed camera's image cuts it, or its white border.
 
 It skips the person detector and the pose estimator; its hands take the GPU about
-5 ms an image, and a process of its own locates it meanwhile, on the CPU. Measured on
-replays at 40 fps with the budget preset (RTX 4500 Ada), in turns per second: one
-fixed camera and the worn one 39 to 41; two fixed cameras 45; two and the worn one 36.
-On those of three people, one fixed camera and the worn one, the marker shown to it for
-the first seconds only, the hands were 15 to 23 mm from the motion capture's (median).
+3 ms an image, followed from one image to the next and sought anew every tenth, and a
+process of its own locates it meanwhile, on the CPU. Measured on replays at 40 fps of
+four people, one fixed camera and the worn one, with the budget preset (RTX 4500 Ada):
+48 to 53 turns per second, 19 to 21 ms of work each. The marker shown to it for the
+first seconds only, the hands were 15 to 25 mm from the motion capture's (median).
 
 It runs in step with the fixed cameras, at their image size and frame rate: a
 slower camera slows them all. It is recorded as they are, and a recording with

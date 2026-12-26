@@ -13,6 +13,11 @@ import numpy as np
 MODEL = "fah-s"
 #: The size FAH's hand detector runs at, which its engine is built for.
 DETECTOR_SIZE = 640
+#: In a worn camera's images, FAH's detector runs once in this many at least; between,
+#: each hand's box is where FAH expects it from the image before. Measured on four
+#: OakInk2 people, a camera on the head: 4, 10 and 40 give the same hands (18 mm off
+#: the motion capture, median) as the detector on every image, in 3.2 ms for 5.8.
+DETECT_EVERY = 10
 #: The smallest box (px a side, in the image) FAH is given from a forearm.
 MIN_BOX = 8
 
@@ -41,11 +46,13 @@ class FAHEstimator:
             hand in any box, there or not: the stream gives it only the
             forearms whose hand NLF is sure of. The fingertips are not
             stretched to the detector's outline of the hand, which there is
-            none of. An image given without forearms (``arms`` None: a worn
-            camera's) is looked at with the detector all the same: from the
-            head, a forearm is seen from its end, and on OakInk2's eight people
-            the hand in its box was right in 68 % of the images, for 90 % with
-            the detector.
+            none of.
+
+    An image given without forearms (``arms`` None) is a worn camera's, there being
+    one at most: its hands are followed from image to image, and sought with the
+    detector when two are not (:data:`DETECT_EVERY`). Not on the forearms, seen from
+    their end: on OakInk2's eight people the hand in their box was right in 68 %
+    of the images, for 90 % with the detector.
 
     Raises:
         RuntimeError: FAH is not installed.
@@ -72,6 +79,7 @@ class FAHEstimator:
                                sam3d=os.path.join(fah_dir, "sam-3d-body-dinov3"),
                                trt_dir=engines, det_size=DETECTOR_SIZE, mesh="none",
                                mano_head=False, mano_dir=mano if os.path.isdir(mano) else None)
+        self._followed = _Followed(self._model.method.detector)
         self._forearms = None
         if boxes == "body":
             from fah.body import wrist_rois
@@ -83,10 +91,15 @@ class FAHEstimator:
             self._model.method.schedule = self._forearms
 
     def __call__(self, image, K, arms=()):
-        if self._forearms is None:
-            return self._model(image, K)
-        self._model.method.schedule = None if arms is None else self._forearms
+        method = self._model.method
         if arms is None:
+            # FAH keeps the hands of the last image it saw, a fixed camera's here.
+            method.schedule, method.prev = self._followed, self._followed.hands
+            hands = self._model(image, K)
+            self._followed.hands = method.prev
+            return hands
+        method.schedule = self._forearms
+        if self._forearms is None:
             return self._model(image, K)
         rois = self._wrist_rois([dict(arm, length=float(np.linalg.norm(
             np.asarray(arm["wrist"]) - np.asarray(arm["elbow"])))) for arm in arms], hw=image.shape[:2])
@@ -106,6 +119,31 @@ class _Boxes:
 
     def __call__(self, image, previous):
         return self.boxes, np.ones(len(self.boxes), dtype=np.float32), self.is_right
+
+    def reset(self):
+        pass
+
+
+class _Followed:
+    """FAH's box schedule for the images of one camera: the boxes where it expects the
+    hands of the image before, or the ``detector``'s (:data:`DETECT_EVERY`)."""
+
+    def __init__(self, detector):
+        self.hands = []         # the last image's, as FAH keeps them
+        self._detector = detector
+        self._since = 0         # images since the detector ran
+
+    def __call__(self, image, previous):
+        height, width = image.shape[:2]
+        boxes = np.clip(np.array([hand["pred_box"] for hand in previous], dtype=np.float32).reshape(-1, 4),
+                        0, np.array([width - 1, height - 1] * 2, dtype=np.float32))
+        inside = np.minimum(boxes[:, 2] - boxes[:, 0], boxes[:, 3] - boxes[:, 1]) >= MIN_BOX
+        self._since += 1
+        if inside.sum() < 2 or self._since >= DETECT_EVERY:
+            self._since = 0
+            return self._detector(image)
+        return (boxes[inside], np.array([hand["det_score"] for hand in previous], dtype=np.float32)[inside],
+                np.array([bool(hand["is_right"]) for hand in previous])[inside])
 
     def reset(self):
         pass

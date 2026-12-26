@@ -10,7 +10,7 @@ import numpy as np
 import pytest
 
 from rtcosmik.calibration import Calibration
-from rtcosmik.hands.fah import FAHEstimator
+from rtcosmik.hands.fah import DETECT_EVERY, FAHEstimator, _Followed
 
 SAMPLE = Path(__file__).resolve().parents[3] / "data" / "comfi_sample"
 
@@ -23,6 +23,32 @@ def test_without_its_tensorrt_engines_fah_is_refused(tmp_path, monkeypatch):
 
     with pytest.raises(FileNotFoundError, match=r"fah-s-pose-fp16\.engine is not in .*weights/trt.*scripts/bash/fetch_fah\.sh"):
         FAHEstimator(str(tmp_path))
+
+
+def _hand(box, right=True):
+    """A hand FAH found, whose box in the next image it expects at ``box``."""
+    return {"pred_box": np.array(box, dtype=np.float32), "det_score": 0.8, "score": 0.9, "is_right": right}
+
+
+def test_a_worn_cameras_hands_are_followed_from_image_to_image():
+    image, detected = np.zeros((720, 1280, 3), np.uint8), []
+    boxes = _Followed(lambda image: detected.append(1) or "detected")
+    two = [_hand([600, 300, 700, 400]), _hand([1200, 650, 1300, 750], right=False)]
+
+    assert boxes(image, []) == "detected"               # nothing to follow yet
+    followed, scores, is_right = boxes(image, two)
+    np.testing.assert_array_equal(followed, [[600, 300, 700, 400], [1200, 650, 1279, 719]])
+    assert scores.tolist() == pytest.approx([0.8, 0.8]) and is_right.tolist() == [True, False]
+    assert len(detected) == 1
+
+    # Sought again when one is lacking: out of the image, or not found.
+    assert boxes(image, two[:1]) == "detected"
+    assert boxes(image, [two[0], _hand([1300, 300, 1400, 400])]) == "detected"
+    # And now and then, for a hand that came, or a box that left its hand.
+    detected.clear()
+    for _ in range(3 * DETECT_EVERY):
+        boxes(image, two)
+    assert len(detected) == 3
 
 
 def _on_the_gpu(boxes):
@@ -106,16 +132,20 @@ def test_on_the_forearms_fah_finds_the_hands_there_without_its_detector(fah_on_t
     assert fah_on_the_forearms(image, K, []) == []
 
 
-def test_an_image_without_forearms_is_looked_at_with_the_detector(fah_on_the_forearms, fah_on_the_gpu):
-    # A worn camera's, between two of a fixed one's.
+def test_a_worn_cameras_image_is_looked_at_between_two_of_a_fixed_one(fah_on_the_forearms, fah_on_the_gpu):
     image, K = _the_welder()
     before = fah_on_the_forearms(image, K, FOREARMS)
 
     hands, detected = fah_on_the_forearms(image, K, None), fah_on_the_gpu(image, K)
 
     assert [hand["is_right"] for hand in hands] == [hand["is_right"] for hand in detected]
-    for hand, same in zip(hands, detected):
+    for hand, same in zip(hands, detected):             # the first one, with the detector
         np.testing.assert_allclose(hand["joints2d"], same["joints2d"], atol=0.5)
+    fah_on_the_forearms(image, K, FOREARMS)
+    followed = {hand["is_right"]: hand for hand in fah_on_the_forearms(image, K, None)}
+    assert len(followed) == 2
+    for hand in hands:                                  # the next, on their boxes
+        assert np.linalg.norm(hand["joints2d"] - followed[hand["is_right"]]["joints2d"], axis=1).mean() < 5
     after = fah_on_the_forearms(image, K, FOREARMS)
     for hand, same in zip(after, before):
         np.testing.assert_allclose(hand["joints2d"], same["joints2d"], atol=0.5)
