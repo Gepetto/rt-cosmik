@@ -7,7 +7,6 @@ Segment frames built from the landmarks, scaling of the model to the person
 import pinocchio as pin
 import numpy as np 
 from typing import List, Dict
-from rtcosmik.utils.linear_algebra_utils import col_vector_3D
 import logging 
 LOGGER = logging.getLogger(__name__)
 
@@ -65,246 +64,90 @@ def orthogonalize_matrix(matrix:np.ndarray)->np.ndarray:
     return orthogonal_matrix
 
 
-def get_left_upperarm_pose(mks_positions, gender='m', subject_height= 1.80):
-    """
-    Calculate the pose of the left upper arm based on  marker positions.
-    This function computes the transformation matrix representing the pose of the left upper arm.
-    The pose is calculated using the positions of specific markers on the body, such as the shoulder
-    and elbow markers. The resulting pose matrix is a 4x4 homogeneous transformation matrix.
+def _joint_landmarks(mks_positions, side, joint):
+    """A limb joint's middle, and the vector between its two landmarks.
+
     Args:
-        mks_positions (dict): A dictionary containing the positions of  markers.
-            The keys are marker names (e.g., 'LSHO', 'RSHO', 'LMELB', 'LELB'),
-            and the values are numpy arrays of shape (3,) representing the 3D coordinates of the markers.
+        mks_positions (dict): marker name -> (3,) position.
+        side (str): 'R' or 'L'.
+        joint (str): 'ELB', 'WRI', 'KNE' or 'ANK'; an 'M' before it names the
+            medial landmark, as in 'RMKNE'.
+
     Returns:
-        numpy.ndarray: A 4x4 homogeneous transformation matrix representing the pose of the left upper arm.
+        tuple: the middle, and the vector towards the person's right (standing,
+        palms forward), both (3,).
     """
-
-    pose = np.eye(4,4)
-    X, Y, Z, shoulder_center = [], [], [], []
-    torso_pose = get_torso_pose(mks_positions)
-    bi_acromial_dist = np.linalg.norm(mks_positions['LSHO'] - mks_positions['RSHO'])
-    shoulder_center = mks_positions['LSHO'].reshape(3,1) + (torso_pose[:3, :3].reshape(3,3) @ col_vector_3D(0.0, -0.17*bi_acromial_dist, 0.0)).reshape(3,1)
-    elbow_center = (mks_positions['LMELB'] + mks_positions['LELB']).reshape(3,1)/2.0
-    
-    Y = shoulder_center - elbow_center
-    Y = Y/np.linalg.norm(Y)
-
-    Z = (mks_positions['LMELB'] - mks_positions['LELB']).reshape(3,1)
-    Z = Z/np.linalg.norm(Z)
-
-    X = np.cross(Y, Z, axis=0)
-    Z = np.cross(X, Y, axis=0)
+    lateral, medial = mks_positions[side + joint], mks_positions[side + "M" + joint]
+    return (lateral + medial)/2.0, (lateral - medial if side == 'R' else medial - lateral)
 
 
-    pose[:3, 0] = X.flatten()
-    pose[:3, 1] = Y.flatten()
-    pose[:3, 2] = Z.flatten()
-    pose[:3, 3] = shoulder_center.flatten()
-    pose[:3, :3] = orthogonalize_matrix(pose[:3, :3])
-
-    return pose
-
-#construct thigh frames and get their poses
-def get_right_upperleg_pose(mks_positions, gender='m', subject_height= 1.80):
-    """
-    Calculate the pose of the right thigh based on  marker positions.
-    Parameters:
-    mks_positions (dict): A dictionary containing the positions of  markers. 
-                                Expected keys include 'RASI', 'LASI', 'RKNE', 
-                                'RMKNE'.
-    Returns:
-    numpy.ndarray: A 4x4 transformation matrix representing the pose of the right thigh. The matrix 
-                   includes rotation and translation components.
-    """
-    if gender == 'm':
-        ratio_x = 0.3
-        ratio_y = 0.37
-        ratio_z = 0.361
-    else : 
-        ratio_x = 0.3
-        ratio_y = 0.336
-        ratio_z = 0.372
-
-    pose = np.eye(4,4)
-    X, Y, Z = [], [], []
-    hip_center = np.zeros((3,1))
-
-    dist_rPL_lPL = np.linalg.norm(mks_positions["RASI"]-mks_positions["LASI"])
-    virtual_pelvis_pose = get_virtual_pelvis_pose(mks_positions)
-    hip_center = virtual_pelvis_pose[:3, 3].reshape(3,1)
-
-    hip_center = hip_center + virtual_pelvis_pose[:3,:3].reshape(3,3) @ col_vector_3D(-ratio_x*dist_rPL_lPL, 0.0, 0.0)
-    hip_center = hip_center + virtual_pelvis_pose[:3,:3].reshape(3,3) @ col_vector_3D(0.0, -ratio_y*dist_rPL_lPL, 0.0)
-    hip_center = hip_center + virtual_pelvis_pose[:3,:3].reshape(3,3) @ col_vector_3D(0.0, 0.0, ratio_z*dist_rPL_lPL)
-
-    knee_center = (mks_positions['RKNE'] + mks_positions['RMKNE']).reshape(3,1)/2.0
-    Y = hip_center - knee_center
-    Y = Y/np.linalg.norm(Y)
-    Z = (mks_positions['RKNE'] - mks_positions['RMKNE']).reshape(3,1)
-    Z = Z/np.linalg.norm(Z)
-    X = np.cross(Y, Z, axis=0)
-    Z = np.cross(X, Y, axis=0)
-
-    pose[:3,0] = X.reshape(3,)
-    pose[:3,1] = Y.reshape(3,)
-    pose[:3,2] = Z.reshape(3,)
-    pose[:3,3] = hip_center.reshape(3,)
-    pose[:3,:3] = orthogonalize_matrix(pose[:3,:3])
+def _limb_pose(origin, end, to_right):
+    """4x4 pose of a limb's segment, all arguments (3,): at ``origin``, Y from
+    ``end`` up to it, Z towards the person's right (``to_right``), X forward."""
+    Y = (origin - end)/np.linalg.norm(origin - end)
+    X = np.cross(Y, to_right/np.linalg.norm(to_right))
+    pose = np.eye(4)
+    pose[:3, :3] = orthogonalize_matrix(np.column_stack([X, Y, np.cross(X, Y)]))
+    pose[:3, 3] = origin
     return pose
 
 
-def get_left_upperleg_pose(mks_positions, gender='m', subject_height= 1.80):
-    """
-    Calculate the pose of the left thigh based on  marker positions.
-    Parameters:
-    mks_positions (dict): A dictionary containing the positions of  markers. 
-                                Expected keys are 'LASI', 'RASI', 'LKNE', 'LMKNE'.
-    Returns:
-    numpy.ndarray: A 4x4 transformation matrix representing the pose of the left thigh. The matrix includes
-                   rotation and translation components.
-    """
-    if gender == 'm':
-        ratio_x = 0.3
-        ratio_y = 0.37
-        ratio_z = 0.361
-    else : 
-        ratio_x = 0.3
-        ratio_y = 0.336
-        ratio_z = 0.372
+def get_upperarm_pose(mks_positions, side):
+    """4x4 pose of an upper arm (``side`` 'R' or 'L'), at the shoulder's centre:
+    0.17 times the shoulders' width under the shoulder's landmark, along the torso."""
+    shoulders_width = np.linalg.norm(mks_positions['LSHO'] - mks_positions['RSHO'])
+    down = get_torso_pose(mks_positions)[:3, :3] @ np.array([0.0, -0.17*shoulders_width, 0.0])
+    elbow, to_right = _joint_landmarks(mks_positions, side, 'ELB')
+    return _limb_pose(mks_positions[side + 'SHO'] + down, elbow, to_right)
 
-    pose = np.eye(4,4)
-    X, Y, Z = [], [], []
-    hip_center = np.zeros((3,1))
 
-    dist_rPL_lPL = np.linalg.norm(mks_positions["LASI"]-mks_positions["RASI"])
-    virtual_pelvis_pose = get_virtual_pelvis_pose(mks_positions)
-    hip_center = virtual_pelvis_pose[:3, 3].reshape(3,1)
-    hip_center = hip_center + virtual_pelvis_pose[:3,:3].reshape(3,3) @ col_vector_3D(-ratio_x*dist_rPL_lPL, 0.0, 0.0)
-    hip_center = hip_center + virtual_pelvis_pose[:3,:3].reshape(3,3) @ col_vector_3D(0.0, -ratio_y*dist_rPL_lPL, 0.0)
-    hip_center = hip_center + virtual_pelvis_pose[:3,:3].reshape(3,3) @ col_vector_3D(0.0, 0.0, -ratio_z*dist_rPL_lPL)
+def get_lowerarm_pose(mks_positions, side):
+    """4x4 pose of a lower arm (``side`` 'R' or 'L'), at the elbow's middle."""
+    elbow, _ = _joint_landmarks(mks_positions, side, 'ELB')
+    wrist, to_right = _joint_landmarks(mks_positions, side, 'WRI')
+    return _limb_pose(elbow, wrist, to_right)
 
-    knee_center = (mks_positions['LKNE'] + mks_positions['LMKNE']).reshape(3,1)/2.0
-    Y = hip_center - knee_center
-    Y = Y/np.linalg.norm(Y)
-    Z = (mks_positions['LMKNE'] - mks_positions['LKNE']).reshape(3,1)
-    Z = Z/np.linalg.norm(Z)
-    X = np.cross(Y, Z, axis=0)
-    Z = np.cross(X, Y, axis=0)
 
-    pose[:3,0] = X.reshape(3,)
-    pose[:3,1] = Y.reshape(3,)
-    pose[:3,2] = Z.reshape(3,)
-    pose[:3,3] = hip_center.reshape(3,)
-    pose[:3,:3] = orthogonalize_matrix(pose[:3,:3])
-    return pose
+def get_hand_pose(mks_positions, side):
+    """4x4 pose of a hand (``side`` 'R' or 'L'), at the wrist's middle."""
+    wrist, to_right = _joint_landmarks(mks_positions, side, 'WRI')
+    return _limb_pose(wrist, mks_positions[side + 'MID'], to_right)
 
-#construct shank frames and get their poses
-def get_left_lowerleg_pose(mks_positions, gender='m', subject_height= 1.80):
-    """
-    Calculate the pose of the left shank based on  marker positions.
-    Parameters:
-    mks_positions (dict): A dictionary containing the positions of  markers. 
-                                The keys should include 'LKNE', 'LMKNE', 
-                                'LMANK', 'LANK'.
-    Returns:
-    numpy.ndarray: A 4x4 transformation matrix representing the pose of the left shank. The matrix 
-                   includes the rotation (3x3) and translation (3x1) components.
-    """
 
-    pose = np.eye(4,4)
-    X, Y, Z, knee_center, ankle_center = [], [], [], [], []
+def get_upperleg_pose(mks_positions, side, gender):
+    """4x4 pose of a thigh (``side`` 'R' or 'L'), at the hip's centre: ratios of
+    the ASIS's distance, by ``gender``, behind, under and beside their middle."""
+    back, under, beside = (0.3, 0.37, 0.361) if gender == 'm' else (0.3, 0.336, 0.372)
+    offset = np.array([-back, -under, beside if side == 'R' else -beside])
+    pelvis = get_virtual_pelvis_pose(mks_positions)
+    asis_distance = np.linalg.norm(mks_positions['RASI'] - mks_positions['LASI'])
+    knee, to_right = _joint_landmarks(mks_positions, side, 'KNE')
+    return _limb_pose(pelvis[:3, 3] + pelvis[:3, :3] @ (offset*asis_distance), knee, to_right)
 
-    knee_center = (mks_positions['LKNE'] + mks_positions['LMKNE']).reshape(3,1)/2.0
-    ankle_center = (mks_positions['LMANK'] + mks_positions['LANK']).reshape(3,1)/2.0
-    Y = knee_center - ankle_center
-    Y = Y/np.linalg.norm(Y)
-    Z = (mks_positions['LMKNE'] - mks_positions['LKNE']).reshape(3,1)
-    Z = Z/np.linalg.norm(Z)
-    X = np.cross(Y, Z, axis=0)
-    Z = np.cross(X, Y, axis=0)
 
-    pose[:3,0] = X.reshape(3,)
-    pose[:3,1] = Y.reshape(3,)
-    pose[:3,2] = Z.reshape(3,)
-    pose[:3,3] = knee_center.reshape(3,)
-    pose[:3,:3] = orthogonalize_matrix(pose[:3,:3])
-    return pose
+def get_lowerleg_pose(mks_positions, side):
+    """4x4 pose of a shank (``side`` 'R' or 'L'), at the knee's middle."""
+    knee, to_right = _joint_landmarks(mks_positions, side, 'KNE')
+    ankle, _ = _joint_landmarks(mks_positions, side, 'ANK')
+    return _limb_pose(knee, ankle, to_right)
 
-#construct foot frames and get their poses
-def get_right_foot_pose(mks_positions, gender='m', subject_height= 1.80):
-    """
-    Calculate the pose of the right foot based on  marker positions.
-    Parameters:
-    mks_positions (dict): A dictionary containing the positions of  markers. 
-                                The keys include 'RMANK', 'RANK', 'RTOE', 
-                                'RHEE', 'R5MHD'.
-    Returns:
-    numpy.ndarray: A 4x4 transformation matrix representing the pose of the right foot. The matrix 
-                   includes the orientation (rotation) and position (translation) of the foot.
-    """
 
-    pose = np.eye(4,4)
-    X, Y, Z, ankle_center = [], [], [], []
-
-    ankle_center = (mks_positions['RMANK'] + mks_positions['RANK']).reshape(3,1)/2.0
-    toe_pos = (mks_positions['RTOE'] + mks_positions['R5MHD'])/2.0
-    
-    X = (toe_pos - mks_positions['RHEE']).reshape(3,1)  
+def get_foot_pose(mks_positions, side):
+    """4x4 pose of a foot (``side`` 'R' or 'L'), at the ankle's middle: X from the
+    heel to the middle of the toe and the fifth metatarsal, Z towards the person's
+    right, Y up."""
+    ankle, to_right = _joint_landmarks(mks_positions, side, 'ANK')
+    X = (mks_positions[side + 'TOE'] + mks_positions[side + '5MHD'])/2.0 - mks_positions[side + 'HEE']
     X = X/np.linalg.norm(X)
-    Z = (mks_positions['RANK'] - mks_positions['RMANK']).reshape(3,1)
-    Z = Z/np.linalg.norm(Z)
-    Y = np.cross(Z, X, axis=0)
-    Z = np.cross(X, Y, axis=0)
-
-    pose[:3,0] = X.reshape(3,)
-    pose[:3,1] = Y.reshape(3,)
-    pose[:3,2] = Z.reshape(3,)
-    pose[:3,3] = ankle_center.reshape(3,)
-    pose[:3,:3] = orthogonalize_matrix(pose[:3,:3])
+    Y = np.cross(to_right/np.linalg.norm(to_right), X)
+    pose = np.eye(4)
+    pose[:3, :3] = orthogonalize_matrix(np.column_stack([X, Y, np.cross(X, Y)]))
+    pose[:3, 3] = ankle
     return pose
 
-def get_left_foot_pose(mks_positions, gender='m', subject_height= 1.80):
-    """
-    Calculate the pose of the left foot based on  marker positions.
-    This function computes the transformation matrix (pose) of the left foot using
-    the positions of various markers from  data. The pose is represented
-    as a 4x4 homogeneous transformation matrix.
-    Parameters:
-    mks_positions (dict): A dictionary containing the positions of  markers.
-                                The keys are marker names and the values are their respective
-                                3D coordinates (numpy arrays).
-    Returns:
-    numpy.ndarray: A 4x4 homogeneous transformation matrix representing the pose of the left foot.
-    Notes:
-    - The function checks for the presence of specific markers ('LMANK', 'LANK',
-      'LTOE', 'LHEE') to compute the pose.
-    - The resulting pose matrix includes the orientation (rotation) and position (translation)
-      of the left foot.
-    - The orientation matrix is orthogonalized to ensure it is a valid rotation matrix.
-    """
-
-    pose = np.eye(4,4)
-    X, Y, Z, ankle_center = [], [], [], []
-
-    ankle_center = (mks_positions['LMANK'] + mks_positions['LANK']).reshape(3,1)/2.0
-    toe_pos = (mks_positions['LTOE'] + mks_positions['L5MHD'])/2.0
-
-    X = (toe_pos - mks_positions['LHEE']).reshape(3,1)
-    X = X/np.linalg.norm(X)
-    Z = (mks_positions['LMANK'] - mks_positions['LANK']).reshape(3,1)
-    Z = Z/np.linalg.norm(Z)
-    Y = np.cross(Z, X, axis=0)
-    Z = np.cross(X, Y, axis=0)
-
-    pose[:3,0] = X.reshape(3,)
-    pose[:3,1] = Y.reshape(3,)
-    pose[:3,2] = Z.reshape(3,)
-    pose[:3,3] = ankle_center.reshape(3,)
-    pose[:3,:3] = orthogonalize_matrix(pose[:3,:3])
-    return pose
 
 #get_virtual_pelvis_pose, used to get thigh pose
-def get_virtual_pelvis_pose(mks_positions, gender='m', subject_height= 1.80):
+def get_virtual_pelvis_pose(mks_positions):
     """
     Calculate the pelvis pose matrix from  marker positions.
     The function computes the pelvis pose based on the positions of specific markers.
@@ -342,7 +185,7 @@ def get_virtual_pelvis_pose(mks_positions, gender='m', subject_height= 1.80):
     return pose
 
 
-def get_pelvis_pose(mks_positions, gender='m', subject_height= 1.80):
+def get_pelvis_pose(mks_positions):
     """
     Calculate the pelvis pose matrix from  marker positions.
     The function computes the pelvis pose based on the positions of specific markers.
@@ -353,7 +196,6 @@ def get_pelvis_pose(mks_positions, gender='m', subject_height= 1.80):
     mks_positions (dict): A dictionary containing the positions of the  markers.
                                 The keys include 'RPSI', 'LPSI', 'RASI', 
                                 'LASI'.
-    gender, subject_height: not used: the arguments every segment's pose takes.
     Returns:
     numpy.ndarray: A 4x4 pose matrix representing the pelvis pose.
     """
@@ -380,84 +222,6 @@ def get_pelvis_pose(mks_positions, gender='m', subject_height= 1.80):
 
     return pose
 
-def get_left_lowerarm_pose(mks_positions, gender='m', subject_height= 1.80):
-    """
-    Calculate the pose of the left lower arm based on  marker positions.
-    This function computes the transformation matrix representing the pose of the left lower arm.
-    It uses the positions of specific markers to determine the orientation and position of the arm.
-    Parameters:
-    mks_positions (dict): A dictionary containing the positions of  markers.
-                                The keys should include 'LMELB', 'LELB', 
-                                'LMWRI', 'LWRI'.
-    Returns:
-    numpy.ndarray: A 4x4 transformation matrix representing the pose of the left lower arm.
-    """
-
-    pose = np.eye(4,4)
-    X, Y, Z, elbow_center = [], [], [], []
-    elbow_center = (mks_positions['LMELB'] + mks_positions['LELB']).reshape(3,1)/2.0
-    wrist_center = (mks_positions['LMWRI'] + mks_positions['LWRI']).reshape(3,1)/2.0
-    
-    Y = elbow_center - wrist_center
-    Y = Y/np.linalg.norm(Y)
-    Z = (mks_positions['LMWRI'] - mks_positions['LWRI']).reshape(3,1)
-    Z = Z.reshape(3, 1) / np.linalg.norm(Z)
-
-    X = np.cross(Y, Z, axis=0)
-    X = X.reshape(3, 1) / np.linalg.norm(X)
-
-    Z = np.cross(X.flatten(), Y.flatten())
-    Z = Z.reshape(3, 1) / np.linalg.norm(Z)
-
-    pose[:3, 0] = X.flatten()
-    pose[:3, 1] = Y.flatten()
-    pose[:3, 2] = Z.flatten()
-    pose[:3, 3] = elbow_center.flatten()
-    pose[:3, :3] = orthogonalize_matrix(pose[:3, :3])
-
-    return pose
-
-
-#construct upperarm frames and get their poses
-def get_right_upperarm_pose(mks_positions, gender='m', subject_height= 1.80):
-    """
-    Calculate the pose of the right upper arm based on  marker positions.
-    Parameters:
-    mks_positions (dict): A dictionary containing the positions of  markers. 
-                                Expected keys include 'LSHO', 'RSHO', 'RMELB', 
-                                'RELB'.
-    Returns:
-    numpy.ndarray: A 4x4 transformation matrix representing the pose of the right upper arm. 
-                   The matrix includes rotation (3x3) and translation (3x1) components.
-    """
-    
-    pose = np.eye(4,4)
-    X, Y, Z, shoulder_center = [], [], [], []
-
-    torso_pose = get_torso_pose(mks_positions)
-    bi_acromial_dist = np.linalg.norm(mks_positions['LSHO'] - mks_positions['RSHO'])
-    shoulder_center = mks_positions['RSHO'].reshape(3,1) + torso_pose[:3, :3] @ col_vector_3D(0.0, -0.17*bi_acromial_dist, 0.0)
-    elbow_center = (mks_positions['RMELB'] + mks_positions['RELB']).reshape(3,1)/2.0
-    
-    Y = shoulder_center - elbow_center
-    Y = Y/np.linalg.norm(Y)
-
-    Z = (mks_positions['RELB'] - mks_positions['RMELB']).reshape(3,1)
-    Z = Z/np.linalg.norm(Z)
-
-    X = np.cross(Y, Z, axis=0)
-    Z = np.cross(X, Y, axis=0)
-
-        
-    pose[:3,0] = X.reshape(3,)
-    pose[:3,1] = Y.reshape(3,)
-    pose[:3,2] = Z.reshape(3,)
-    pose[:3,3] = shoulder_center.reshape(3,)
-
-    pose[:3,:3] = orthogonalize_matrix(pose[:3,:3])
-
-    return pose
-
 def get_thorax_pose(mks_positions, gender='m', subject_height= 1.80):
     """
     Calculate the thorax pose matrix from marker positions.
@@ -480,7 +244,7 @@ def get_thorax_pose(mks_positions, gender='m', subject_height= 1.80):
     else :
         abdomen_ratio = 0.0776
 
-    pelvis = get_pelvis_pose(mks_positions, gender)[:3,3].reshape(3,1)
+    pelvis = get_pelvis_pose(mks_positions)[:3,3].reshape(3,1)
     torso = get_torso_pose(mks_positions)[:3,3].reshape(3,1)
     direction = torso - pelvis
     direction = direction / np.linalg.norm(direction)
@@ -509,7 +273,7 @@ def get_thorax_pose(mks_positions, gender='m', subject_height= 1.80):
     return pose
 
 
-def get_head_pose(mks_positions, gender='m', subject_height= 1.80):
+def get_head_pose(mks_positions):
     """
     Calculate the pose of the head based on  marker positions.
     The function computes a 4x4 transformation matrix representing the pose of the head.
@@ -549,7 +313,7 @@ def get_head_pose(mks_positions, gender='m', subject_height= 1.80):
     return pose
 
 
-def get_torso_pose(mks_positions, gender='m', subject_height= 1.80):
+def get_torso_pose(mks_positions):
     """
     Calculate the torso pose matrix from  marker positions.
     The function computes a 4x4 transformation matrix representing the pose of the torso.
@@ -586,125 +350,6 @@ def get_torso_pose(mks_positions, gender='m', subject_height= 1.80):
     pose[:3,3] = trunk_center.reshape(3,)
     pose[:3,:3] = orthogonalize_matrix(pose[:3,:3])
     return pose
-
-def get_right_lowerarm_pose(mks_positions, gender='m', subject_height= 1.80):
-    """
-    Calculate the pose of the right lower arm based on  marker positions.
-    The function computes the transformation matrix (pose) of the right lower arm using the positions of specific markers.
-    The pose is represented as a 4x4 homogeneous transformation matrix.
-    Parameters:
-    mks_positions (dict): A dictionary containing the positions of  markers. The keys are marker names,
-                                and the values are their corresponding 3D positions (numpy arrays). Expected keys include 'RMELB', 'RELB', 'RWRI', 'RMWRI'
-    Returns:
-    numpy.ndarray: A 4x4 homogeneous transformation matrix representing the pose of the right lower arm.
-    """
-
-    pose = np.eye(4,4)
-    X, Y, Z, elbow_center = [], [], [], []
-    elbow_center = (mks_positions['RMELB'] + mks_positions['RELB']).reshape(3,1)/2.0
-    wrist_center = (mks_positions['RWRI'] + mks_positions['RMWRI']).reshape(3,1)/2.0
-    
-    Y = elbow_center - wrist_center
-    Y = Y/np.linalg.norm(Y)
-    Z = (mks_positions['RWRI'] - mks_positions['RMWRI']).reshape(3,1)
-    Z = Z/np.linalg.norm(Z)
-    X = np.cross(Y, Z, axis=0)
-    Z = np.cross(X, Y, axis=0)
-
-    pose[:3,0] = X.reshape(3,)
-    pose[:3,1] = Y.reshape(3,)
-    pose[:3,2] = Z.reshape(3,)
-    pose[:3,3] = elbow_center.reshape(3,)
-    pose[:3,:3] = orthogonalize_matrix(pose[:3,:3])
-    return pose
-
-#construct shank frames and get their poses
-def get_right_lowerleg_pose(mks_positions, gender='m', subject_height= 1.80):
-    """
-    Calculate the pose of the right shank based on  marker positions.
-    Parameters:
-    mks_positions (dict): A dictionary containing the positions of  markers. 
-                                The keys should include  'RKNE', 'RMKNE', 
-                                'RMANK', 'RANK'.
-    Returns:
-    numpy.ndarray: A 4x4 transformation matrix representing the pose of the right shank. The matrix 
-                   includes rotation (in the top-left 3x3 submatrix) and translation (in the top-right 
-                   3x1 subvector).
-    """
-
-    pose = np.eye(4,4)
-    X, Y, Z, knee_center, ankle_center = [], [], [], [], []
-
-    knee_center = (mks_positions['RKNE'] + mks_positions['RMKNE']).reshape(3,1)/2.0
-    ankle_center = (mks_positions['RMANK'] + mks_positions['RANK']).reshape(3,1)/2.0
-    Y = knee_center - ankle_center
-    Y = Y/np.linalg.norm(Y)
-    Z = (mks_positions['RKNE'] - mks_positions['RMKNE']).reshape(3,1)
-    Z = Z/np.linalg.norm(Z)
-    X = np.cross(Y, Z, axis=0)
-    Z = np.cross(X, Y, axis=0)
-
-
-    pose[:3,0] = X.reshape(3,)
-    pose[:3,1] = Y.reshape(3,)
-    pose[:3,2] = Z.reshape(3,)
-    pose[:3,3] = knee_center.reshape(3,)
-    pose[:3,:3] = orthogonalize_matrix(pose[:3,:3])
-    return pose
-
-def get_right_hand_pose(mks_positions, gender='m', subject_height=1.80):
-    """4x4 pose of the right hand segment, from the wrist and hand landmarks."""
-    pose = np.eye(4, 4)
-
-    wrist_center = ((mks_positions['RWRI'] + mks_positions['RMWRI']) / 2.0).reshape(3, 1)
-
-    Y = (wrist_center - mks_positions['RMID'].reshape(3, 1))
-    Y = Y / np.linalg.norm(Y)
-
-    Z = (mks_positions['RWRI'].reshape(3, 1) - mks_positions['RMWRI'].reshape(3, 1))
-    Z = Z / np.linalg.norm(Z)
-
-    X = np.cross(Y, Z, axis=0)
-    X = X / np.linalg.norm(X)
-
-    Z = np.cross(X, Y, axis=0)
-    Z = Z / np.linalg.norm(Z)
-
-    pose[:3, 0] = X.reshape(3,)
-    pose[:3, 1] = Y.reshape(3,)
-    pose[:3, 2] = Z.reshape(3,)
-    pose[:3, 3] = wrist_center.reshape(3,)
-
-    pose[:3, :3] = orthogonalize_matrix(pose[:3, :3])
-    return pose
-
-
-def get_left_hand_pose(mks_positions, gender='m', subject_height=1.80):
-    """4x4 pose of the left hand segment, from the wrist and hand landmarks."""
-    pose = np.eye(4, 4)
-
-    wrist_center = ((mks_positions['LWRI'] + mks_positions['LMWRI']) / 2.0).reshape(3, 1)
-
-    Y = (wrist_center - mks_positions['LMID'].reshape(3, 1))
-    Y = Y / np.linalg.norm(Y)
-
-    Z = (mks_positions['LMWRI'].reshape(3, 1) - mks_positions['LWRI'].reshape(3, 1))
-    Z = Z / np.linalg.norm(Z)
-
-    X = np.cross(Y, Z, axis=0)
-    X = X / np.linalg.norm(X)
-
-    Z = np.cross(X, Y, axis=0)
-    Z = Z / np.linalg.norm(Z)
-
-    pose[:3, 0] = X.reshape(3,)
-    pose[:3, 1] = Y.reshape(3,)
-    pose[:3, 2] = Z.reshape(3,)
-    pose[:3, 3] = wrist_center.reshape(3,)
-
-    pose[:3, :3] = orthogonalize_matrix(pose[:3, :3])
-    return pose
-
 
 def get_local_mks_positions(sgts_poses: Dict, mks_positions: Dict, sgts_mks_dict: Dict)-> Dict:
     """Each marker's position in the frame of the segment it is attached to.
@@ -778,7 +423,7 @@ def construct_segments_frames(mks_positions, gender='m', subject_height=1.80):
     Constructs a dictionary of segment poses from  marker positions.
     Args:
         mks_positions (dict): A dictionary containing the positions of  markers.
-        gender, subject_height: passed to each segment's pose function.
+        gender, subject_height: the person's: the thorax and the thighs depend on them.
     Returns:
         dict: A dictionary where keys are segment names (e.g., 'torso', 'right_upperarm')
         and values are the corresponding poses; a segment whose markers are not
@@ -788,32 +433,26 @@ def construct_segments_frames(mks_positions, gender='m', subject_height=1.80):
     # Check if all required markers are in the dataset for each segment
     sgts_poses = {}
     
-    def maybe_add_pose(segment_name, marker_list, compute_func):
+    def maybe_add_pose(segment_name, marker_list, compute_func, *args):
         if all(m in mks_positions for m in marker_list):
-            sgts_poses[segment_name] = compute_func(mks_positions, gender, subject_height)
+            sgts_poses[segment_name] = compute_func(mks_positions, *args)
 
-    maybe_add_pose("head",      ['RSHO', 'LSHO', 'C7', 'Head', 'REar', 'LEar'],          get_head_pose)
+    trunk = ['RSHO', 'LSHO', 'RASI', 'LASI', 'RPSI', 'LPSI', 'C7']
+    maybe_add_pose("head", ['RSHO', 'LSHO', 'C7', 'Head', 'REar', 'LEar'], get_head_pose)
+    maybe_add_pose("torso", trunk, get_torso_pose)
+    maybe_add_pose("thorax", trunk, get_thorax_pose, gender, subject_height)
+    maybe_add_pose("pelvis", ['RPSI', 'LPSI', 'RASI', 'LASI'], get_pelvis_pose)
 
-    maybe_add_pose("torso",     ['RSHO', 'LSHO', 'RASI', 'LASI', 'RPSI', 'LPSI', 'C7'], get_torso_pose)
-    maybe_add_pose("thorax",     ['RSHO', 'LSHO', 'RASI', 'LASI', 'RPSI', 'LPSI', 'C7'], get_thorax_pose) # same as torso as it calls torso
-
-    maybe_add_pose("right_upperarm", ['LSHO','RSHO','RMELB','RELB'],      get_right_upperarm_pose)
-    maybe_add_pose("right_lowerarm", ['RMELB','RELB','RMWRI','RWRI'],          get_right_lowerarm_pose)
-    maybe_add_pose("right_hand",     ['RMWRI','RWRI','RMID'],      get_right_hand_pose)
-    
-    maybe_add_pose("left_upperarm", ['LSHO','RSHO','LMELB','LELB'],      get_left_upperarm_pose)
-    maybe_add_pose("left_lowerarm", ['LMELB','LELB','LMWRI','LWRI'],          get_left_lowerarm_pose)
-    maybe_add_pose("left_hand",     ['LMWRI','LWRI','LMID'],      get_left_hand_pose)
-    
-    maybe_add_pose("pelvis",    ['RPSI','LPSI','RASI','LASI'],                  get_pelvis_pose)
-    
-    maybe_add_pose("right_upperleg",    ['RASI','LASI','RKNE','RMKNE'],                 get_right_upperleg_pose)
-    maybe_add_pose("right_lowerleg",    ['RKNE','RMKNE','RMANK','RANK'],              get_right_lowerleg_pose)
-    maybe_add_pose("right_foot",     ['RMANK','RANK','RTOE','R5MHD','RHEE'],      get_right_foot_pose)
-    
-    maybe_add_pose("left_upperleg",    ['LASI','RASI','LKNE','LMKNE'],                 get_left_upperleg_pose)
-    maybe_add_pose("left_lowerleg",    ['LKNE','LMKNE','LMANK','LANK'],              get_left_lowerleg_pose)
-    maybe_add_pose("left_foot",     ['LMANK','LANK','LTOE','L5MHD','LHEE'],      get_left_foot_pose)
+    for name, side in (("right", 'R'), ("left", 'L')):
+        elbow, wrist, knee, ankle = ([side + joint, side + 'M' + joint]
+                                     for joint in ('ELB', 'WRI', 'KNE', 'ANK'))
+        maybe_add_pose(f"{name}_upperarm", ['LSHO', 'RSHO', *elbow], get_upperarm_pose, side)
+        maybe_add_pose(f"{name}_lowerarm", [*elbow, *wrist], get_lowerarm_pose, side)
+        maybe_add_pose(f"{name}_hand", [*wrist, side + 'MID'], get_hand_pose, side)
+        maybe_add_pose(f"{name}_upperleg", ['RASI', 'LASI', *knee], get_upperleg_pose, side, gender)
+        maybe_add_pose(f"{name}_lowerleg", [*knee, *ankle], get_lowerleg_pose, side)
+        maybe_add_pose(f"{name}_foot", [*ankle, side + 'TOE', side + '5MHD', side + 'HEE'],
+                       get_foot_pose, side)
     return sgts_poses
 
 
