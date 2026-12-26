@@ -51,6 +51,8 @@ def test_it_leaves_the_processor_to_the_pipeline(monkeypatch, rig):  # noqa: F81
     monkeypatch.delenv("OMP_NUM_THREADS", raising=False)
     process = WornProcess(rig, K, DISTORTION, 40, (720, 1280, 3))
     try:
+        process.start(fixed_images(), None)
+        process.view()                                  # it has started: its environment is its own
         with open(f"/proc/{process._process.pid}/environ") as environment:
             assert "OMP_NUM_THREADS=1" in environment.read().split("\0")
         assert "OMP_NUM_THREADS" not in os.environ      # the pipeline's own stay
