@@ -22,7 +22,7 @@ REPO_URL = "https://github.com/Gepetto/rt-cosmik/blob/main"
 PAGES = [
     ("camera.md", "Cameras and calibration",
      "Loading a calibration, finding the attached cameras, and reading them.",
-     ["camera.cam_utils", "camera.camera", "camera.sources"]),
+     ["camera.cam_utils", "camera.rig", "camera.camera", "camera.sources"]),
     ("calibration.md", "Calibration",
      "Calibrating a rig with a checkerboard, setting the world frame with a wand, "
      "or placing the cameras from a person walking.",
@@ -44,8 +44,8 @@ PAGES = [
      ["filtering.iir", "filtering.one_euro"]),
     ("pipeline.md", "Pipeline and solver",
      "The per-frame chain every run shares, the calibration and inverse kinematics of one "
-     "person, and the live pipeline process.",
-     ["pipeline.frame_pipeline", "pipeline.solver", "pipeline.pipeline"]),
+     "person, and a live run from its start to its stop.",
+     ["pipeline.frame_pipeline", "pipeline.solver", "pipeline.live_session"]),
     ("ik.md", "Inverse kinematics",
      "The per-frame and moving-horizon solvers, the generated optimal control problem, "
      "and moving a shoulder off a joint limit.",

@@ -1,4 +1,4 @@
-"""Shared memory between the camera processes and the pipeline process, and
+"""Shared memory between the camera processes and the pipeline, and
 how the processes of a live session stop.
 
 A session stops in one way, whatever ends it -- Ctrl-C, SIGTERM, or its parent

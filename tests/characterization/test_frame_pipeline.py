@@ -520,7 +520,7 @@ def test_the_configured_fusion_rule_is_used(stub_solver):
 
 
 def test_default_front_end_uses_the_given_image_size(monkeypatch):
-    """PipelineProcess sizes NLF from its frame shape, not from the settings."""
+    """A caller's images may be of another size than the settings'."""
     import rtcosmik.front_end.nlf.estimator as nlf
     from rtcosmik.config_loader import settings
     from rtcosmik.front_end.estimator import EstimatorFrontEnd

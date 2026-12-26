@@ -3,7 +3,7 @@
 Every entry point that turns markers into joint angles needs the same sequence:
 build the model for the subject, scale and register it against the first frame,
 solve once to calibrate, then solve every frame after that. That sequence used
-to be copy-pasted into the offline script, the online pipeline process and the
+to be copy-pasted into the offline script, the live run and the
 ROS bridge, so a change to the IK API broke whichever copies were not updated
 together. :class:`HumanSolver` owns it once; callers keep only what is genuinely
 theirs -- reading frames, drawing, publishing, saving.

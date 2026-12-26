@@ -1,13 +1,8 @@
-"""Recording control and CSV output, in the process that produces the data.
+"""Recording control and CSV output, where the frames are processed.
 
-The pipeline process has the calibrated model and the results already, so it
-writes them directly, and the display stays a pure consumer that can be
-dropped when it falls behind.
-
-The recording flag is a shared ``Value``: the session's parent toggles it from
-the keyboard, and the pipeline process reads it. It gates the CSV files only:
-each camera process copies its stream to a video file for the whole session
-when ``SAVE_VID`` is on.
+Recording is turned on and off (:meth:`Recorder.set_enabled`) for the CSV files
+only: each camera process copies its stream to a video file for the whole
+session when ``SAVE_VID`` is on.
 """
 
 import logging
@@ -32,17 +27,14 @@ class Recorder:
             ``record_on_start`` whether recording begins immediately, and
             ``hand_estimator`` whether the hands are recorded too.
         num_cameras: how many per-camera frame counters to record.
-        saving_flag: optional shared ``Value`` the session's parent toggles
-            from the keyboard; None keeps the recorder's own state.
         logger: optional logger. Messages are pre-formatted rather than passed
             printf-style, because the ROS bridge injects an rclpy logger whose
             ``info(message, **kwargs)`` takes no positional format arguments.
     """
 
-    def __init__(self, settings, num_cameras, saving_flag=None, logger=None):
+    def __init__(self, settings, num_cameras, logger=None):
         self.settings = settings
         self.num_cameras = num_cameras
-        self.saving_flag = saving_flag
         self.logger = logger or LOGGER
 
         self.enabled = bool(getattr(settings, "record_on_start", False))
@@ -52,9 +44,6 @@ class Recorder:
         self._counter_names = [f"Frame_{i}" for i in range(num_cameras)]
         self._hands = getattr(settings, "hand_estimator", None) is not None
         self.rows = 0
-
-        if self.saving_flag is not None:
-            self.saving_flag.value = self.enabled
 
     # -- lifecycle --------------------------------------------------------
 
@@ -78,12 +67,9 @@ class Recorder:
         if getattr(self.settings, "record_hotkeys", True):
             self._start_hotkeys()
 
-        # The toggle may also arrive through the shared flag, from the terminal
-        # listener in the parent process, so do not claim it is untoggleable.
-        toggleable = self.hotkeys_active or self.saving_flag is not None
         state = ("ON" if self.enabled else
-                 "OFF (press 's' to start)" if toggleable else
-                 "OFF and NOT TOGGLEABLE -- set settings.record_on_start = True")
+                 "OFF (press 's' to start)" if self.hotkeys_active else
+                 "OFF (settings.record_on_start starts it with the run)")
         self.logger.info(f"[REC] csv={self.settings.SAVE_CSV} "
                          f"video={self.settings.SAVE_VID}, recording {state}")
         if not (self.settings.SAVE_CSV or self.settings.SAVE_VID):
@@ -98,8 +84,7 @@ class Recorder:
             # Headless runs have no input device; recording still works from
             # settings, it just cannot be toggled live.
             self.logger.debug(
-                f"[REC] in-process hotkeys unavailable ({exc}); the terminal "
-                f"listener in the parent handles this")
+                f"[REC] desktop hotkeys unavailable ({exc}); the terminal's remain")
             return
 
         def on_press(key):
@@ -115,12 +100,10 @@ class Recorder:
         self.logger.info("[REC] press 's' to start recording, 'q' to stop")
 
     def set_enabled(self, enabled):
-        """Turn recording on or off, keeping the shared flag in step."""
+        """Turn recording on or off, from any thread."""
         if enabled == self.enabled:
             return
         self.enabled = enabled
-        if self.saving_flag is not None:
-            self.saving_flag.value = enabled
         self.logger.info(
             f"[REC] recording {'started' if enabled else 'stopped'}")
 
@@ -144,21 +127,6 @@ class Recorder:
 
     # -- per-frame --------------------------------------------------------
 
-    def poll(self):
-        """Adopt the shared flag, which the terminal listener may have changed.
-
-        The hotkey listener runs in the parent process -- a spawned child gets
-        /dev/null for stdin -- so the flag is how the toggle reaches here.
-        """
-        if self.saving_flag is None:
-            return self.enabled
-        wanted = bool(self.saving_flag.value)
-        if wanted != self.enabled:
-            self.enabled = wanted
-            self.logger.info(
-                f"[REC] recording {'started' if wanted else 'stopped'}")
-        return self.enabled
-
     def record(self, frame_counters, timestamps, result):
         """Write one processed frame, if recording is on and CSV output is configured.
 
@@ -167,7 +135,6 @@ class Recorder:
             timestamps: each camera's capture time, in seconds since the epoch.
             result: the frame's ``FrameResult``, LOST frames included.
         """
-        self.poll()
         if not (self.enabled and self._csv is not None):
             return False
 

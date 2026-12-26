@@ -144,7 +144,8 @@ class PreviewProcess(Process):
             from rtcosmik.front_end.estimator import EstimatorFrontEnd
             front_end = EstimatorFrontEnd(self.settings, self.calibration.intrinsics,
                                           image_size=(self.frame_shape[1], self.frame_shape[0]))
-        # Only now is there anything to finish before ending (see PipelineProcess.run).
+        # Only now is there anything to finish before ending: until here a stop
+        # ends the loading at once.
         should_stop = StopRequest(self.stop_event)
         preview = start_page(lambda: Preview(self.mode, self.camera_ids, self.calibration,
                                              front_end, self.settings), self.logger)

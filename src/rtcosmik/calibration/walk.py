@@ -90,8 +90,8 @@ class WalkCapture(Process):
     def run(self):
         """Capture until the session stops, then save the walk."""
         views_of = self._front_end()
-        # Only now is there anything to finish before ending (see
-        # PipelineProcess.run): from here a stop saves the walk.
+        # Only now is there anything to finish before ending: until here a stop
+        # ends the loading at once, from here it saves the walk.
         should_stop = StopRequest(self.stop_event)
         if self.ready_event is not None:
             self.ready_event.set()

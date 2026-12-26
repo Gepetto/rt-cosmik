@@ -46,6 +46,18 @@ def test_it_gives_what_the_tracker_does(process, rig):  # noqa: F811
     np.testing.assert_allclose(process.marker.t, tracker.marker.t, atol=1e-6)
 
 
+def test_it_leaves_the_processor_to_the_pipeline(monkeypatch, rig):  # noqa: F811
+    """With as many BLAS threads as cores, it halved the whole run's speed."""
+    monkeypatch.delenv("OMP_NUM_THREADS", raising=False)
+    process = WornProcess(rig, K, DISTORTION, 40, (720, 1280, 3))
+    try:
+        with open(f"/proc/{process._process.pid}/environ") as environment:
+            assert "OMP_NUM_THREADS=1" in environment.read().split("\0")
+        assert "OMP_NUM_THREADS" not in os.environ      # the pipeline's own stay
+    finally:
+        process.close()
+
+
 @pytest.mark.parametrize("ask", [True, False])
 def test_a_frame_is_processed_while_it_is_located(process, monkeypatch, ask):
     """``ask``: whether the pipeline comes to the hands."""

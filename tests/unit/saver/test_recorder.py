@@ -71,18 +71,6 @@ def test_record_on_start_needs_no_toggle():
             assert rec.record([3, 3], STAMPS, frame()) is True
 
 
-def test_shared_flag_follows_the_toggle():
-    """The video writers are separate processes reading this flag."""
-    flag = SimpleNamespace(value=False)
-    with tempfile.TemporaryDirectory() as d:
-        with Recorder(make_settings(d), num_cameras=1, saving_flag=flag) as rec:
-            assert flag.value is False
-            rec.set_enabled(True)
-            assert flag.value is True
-            rec.set_enabled(False)
-            assert flag.value is False
-
-
 def test_csv_carries_a_frame_counter_per_camera():
     with tempfile.TemporaryDirectory() as d:
         with Recorder(make_settings(d, record_on_start=True), num_cameras=3) as rec:

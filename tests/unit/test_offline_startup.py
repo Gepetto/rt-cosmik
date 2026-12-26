@@ -37,14 +37,14 @@ def run(monkeypatch, tmp_path):
     monkeypatch.setattr(module, "start_page", lambda make_page, logger: None)
     monkeypatch.setattr(module, "OfflineVideoSource", NoVideos)
     monkeypatch.setattr(module, "FramePipeline", failing_pipeline)
-    args = argparse.Namespace(online=False, no_save=False, landmarks=None)
+    args = argparse.Namespace(no_save=False, landmarks=None)
     return module, args, out_dir
 
 
 def test_a_pipeline_that_cannot_be_built_says_why_in_one_line(run, caplog):
     module, args, _ = run
     with pytest.raises(SystemExit) as exit_:
-        module.main(args)
+        module.run_offline(args)
     assert exit_.value.code == 1
     errors = [record for record in caplog.records if record.levelname == "ERROR"]
     assert [record.getMessage() for record in errors] == [f"[ERR] {REASON}"]
@@ -54,5 +54,5 @@ def test_a_pipeline_that_cannot_be_built_says_why_in_one_line(run, caplog):
 def test_a_pipeline_that_cannot_be_built_leaves_no_result_files(run):
     module, args, out_dir = run
     with pytest.raises(SystemExit):
-        module.main(args)
+        module.run_offline(args)
     assert list(out_dir.iterdir()) == []

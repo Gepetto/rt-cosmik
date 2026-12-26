@@ -8,10 +8,9 @@ to an input device. Neither exists over SSH, which is how this is normally drive
 The terminal is available in exactly that situation, so read it instead. This
 also removes the X dependency from a headless server run.
 
-Where this must live: the online pipeline starts its children with the ``spawn``
-method, and a spawned child gets ``/dev/null`` for stdin. Only the parent process
-owns the terminal, so the listener runs there and communicates through the shared
-recording flag that the pipeline and the video writers already watch.
+Where this must live: a live run starts its camera processes with the ``spawn``
+method, and a spawned child gets ``/dev/null`` for stdin. Only the main program
+owns the terminal, so the listener runs there, on a thread of its own.
 """
 
 import logging

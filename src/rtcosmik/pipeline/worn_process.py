@@ -5,6 +5,7 @@ thread of the pipeline's process, the two would wait for each other.
 """
 import logging
 import multiprocessing as mp
+import os
 import signal
 
 import cv2
@@ -56,6 +57,21 @@ def _follow(connection, buffers, frame_shape, *tracker):
         messages.kept = []
 
 
+def _start_with_one_blas_thread(process):
+    """Start ``process`` with NumPy's matrix products on one thread: its matrices are
+    small, and one thread per core took the processor from the pipeline, which ran at
+    half its speed. Read from the environment when the process loads NumPy."""
+    before = os.environ.get("OMP_NUM_THREADS")
+    os.environ["OMP_NUM_THREADS"] = "1"
+    try:
+        process.start()
+    finally:
+        if before is None:
+            del os.environ["OMP_NUM_THREADS"]
+        else:
+            os.environ["OMP_NUM_THREADS"] = before
+
+
 class WornProcess:
     """A :class:`~rtcosmik.calibration.worn_camera.WornTracker` in its own process: give
     it a frame set (:meth:`start`), then ask for the view (:meth:`view`); :meth:`process`
@@ -82,7 +98,7 @@ class WornProcess:
         self._process = mp.get_context("spawn").Process(
             target=_follow, name="worn camera", daemon=True,
             args=(theirs, self._buffers, frame_shape, calibration, camera_matrix, dist_coeffs, fs))
-        self._process.start()
+        _start_with_one_blas_thread(self._process)
         theirs.close()                          # so that its end is seen from here
         self._image = None
         self._waiting = False                   # for the view of the last frame set
