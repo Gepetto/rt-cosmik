@@ -98,7 +98,7 @@ from rtcosmik.viewer.page import Body, Page
 
 
 def check_native():
-    assert np.__version__ == "1.26.4"
+    assert np.__version__ == "2.5.5"
     print(f"NumPy {np.__version__}, CasADi {casadi.__version__}, Pinocchio {pin.__version__}")
     print(f"PyTorch {torch.__version__}, torchaudio {torchaudio.__version__}, CUDA {torch.version.cuda}")
     print(f"TensorRT {trt.__version__}, ONNX Runtime {ort.__version__}")
@@ -229,7 +229,7 @@ INSIDE
 
 cat > "${LOGS}/ros.sh" <<'ROS'
 set -eo pipefail
-source /opt/ros/humble/setup.bash
+source /opt/ros/jazzy/setup.bash
 LOGS="$2"
 ROS_WS=/tmp/rt-cosmik-ros-check
 if [[ "$1" == build ]]; then

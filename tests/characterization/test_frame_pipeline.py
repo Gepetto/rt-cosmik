@@ -70,8 +70,8 @@ def test_frame_pipeline_matches_reference():
     assert set(valid_views) == {frontend["projections"].shape[0]}
     np.testing.assert_array_equal(np.asarray(out["frame"]), reference["frame"])
     # The recorded fused points are in the reference camera's frame.
-    np.testing.assert_array_equal(np.asarray(out["fused"]), fused_in_world(reference["fused"], frontend))
-    np.testing.assert_array_equal(np.asarray(out["markers"]), reference["markers"])
+    np.testing.assert_allclose(np.asarray(out["fused"]), fused_in_world(reference["fused"], frontend), rtol=0, atol=1e-12)
+    np.testing.assert_allclose(np.asarray(out["markers"]), reference["markers"], rtol=0, atol=1e-12)
     np.testing.assert_allclose(np.asarray(out["q"]), reference["q"], rtol=0, atol=Q_ATOL)
 
 

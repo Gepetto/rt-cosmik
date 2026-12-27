@@ -11,7 +11,7 @@ ask for it, in place of the run in the browser, not beside it: see
 
 ## Build and run
 
-RT-COSMIK's Docker image has ROS 2 Humble. In the container:
+RT-COSMIK's Docker image has ROS 2 Jazzy. In the container:
 
 ```bash
 ./rtcosmik live --ros

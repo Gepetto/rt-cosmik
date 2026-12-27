@@ -607,7 +607,7 @@ def write_plots(results, reference, out_dir, reference_label, colours):
                 valid = np.isfinite(est).all(1) & np.isfinite(ref).all(1)
                 errors.append(np.linalg.norm(est[valid] - ref[valid], axis=1) * 1000.0)
             series.append(np.concatenate(errors) if errors else np.array([]))
-        boxes = axes.boxplot(series, labels=[l for l, _ in results],
+        boxes = axes.boxplot(series, tick_labels=[l for l, _ in results],
                              showfliers=False, patch_artist=True)
         for patch, colour in zip(boxes["boxes"], colours):
             patch.set_facecolor(colour); patch.set_alpha(0.65)

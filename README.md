@@ -12,8 +12,8 @@
 <p align="center">
   <a href="https://gepetto.github.io/rt-cosmik/"><img src="https://img.shields.io/badge/docs-book-D53920" alt="Documentation"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-BSD--2--Clause-D53920" alt="License: BSD-2-Clause"></a>
-  <img src="https://img.shields.io/badge/python-3.10-D53920" alt="Python 3.10">
-  <img src="https://img.shields.io/badge/ROS%202-Humble-D53920" alt="ROS 2 Humble">
+  <img src="https://img.shields.io/badge/python-3.12-D53920" alt="Python 3.12">
+  <img src="https://img.shields.io/badge/ROS%202-Jazzy-D53920" alt="ROS 2 Jazzy">
   <img src="https://img.shields.io/badge/runs%20on-Linux%20%2B%20NVIDIA%20GPU-D53920" alt="Runs on Linux with an NVIDIA GPU">
   <a href="https://doi.org/10.5281/zenodo.17223909"><img src="https://img.shields.io/badge/evaluated%20on-COMFI-D53920" alt="Evaluated on the COMFI dataset"></a>
 </p>

@@ -20,7 +20,7 @@ commands, the calibrations included.
 RT-COSMIK itself uses nothing from ROS and runs on a computer that does not have
 it. The ROS node is a separate package, in `ros2/rtcosmik_ros`, which only
 `--ros` builds, in about a second at each start; the Docker image has ROS 2
-Humble for it. From a launch file of your own, include the package's
+Jazzy for it. From a launch file of your own, include the package's
 `start.launch.py` ([Publish to ROS 2](howto/ros2.md)).
 
 `./rtcosmik` is a short script that calls those of `scripts/`, which can also be

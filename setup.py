@@ -30,7 +30,7 @@ setup(
     # would replace the one Pinocchio was built with; TensorRT's wheel follows
     # the CUDA version. docs/installation.md installs them.
     install_requires=[
-        "numpy<2",  # the compiled dependencies are built against numpy 1
+        "numpy>=2",  # the compiled dependencies are built against numpy 2
         "scipy",
         "PyYAML",
         "opencv-python",

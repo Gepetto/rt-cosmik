@@ -29,7 +29,7 @@ root, in the rt-cosmik checkout: ROS's setuptools is too old for `pip install -e
 models fetched and its solver generated (`./rtcosmik setup`). `ffmpeg` must be on
 `PATH`: cameras are opened through it, not OpenCV.
 
-RT-COSMIK's Docker image has all of this, and ROS 2 Humble: there, `<ws>` is
+RT-COSMIK's Docker image has all of this, and ROS 2 Jazzy: there, `<ws>` is
 `/root/workspace/ros_ws` and `<rt-cosmik>` is `/root/workspace/rt-cosmik`. See
 RT-COSMIK's [installation guide](../../docs/installation.md).
 

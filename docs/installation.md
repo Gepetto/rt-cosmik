@@ -7,8 +7,8 @@ the reference for a native install.
 
 ## Requirements
 
-- Linux on x86-64. Ubuntu 22.04 is the tested system.
-- An NVIDIA GPU and its driver. The image uses CUDA 12.1.
+- Linux on x86-64. Ubuntu 24.04 is the tested system.
+- An NVIDIA GPU and its driver. The image uses CUDA 12.
 - For Docker: [Docker Engine](https://docs.docker.com/engine/install/) and, for
   GPU runs, the [NVIDIA Container Toolkit](https://docs.nvidia.com/datacenter/cloud-native/container-toolkit/latest/install-guide.html).
 - For live capture: USB webcams that stream MJPEG (see
@@ -67,24 +67,25 @@ the ROS overlay. TensorRT changes also require regenerating detector engines.
 
 | Component | Version |
 |---|---|
-| Base image | `nvidia/cuda:12.1.1-cudnn8-runtime-ubuntu22.04` |
-| Python, numpy | 3.10, 1.26.4 |
+| Base image | `nvidia/cuda:12.6.3-cudnn-runtime-ubuntu24.04` |
+| Python, numpy | 3.12, 2.5.5 |
 | PyTorch | 2.4.1 (CUDA 12.1) |
 | TensorRT | 10.15.1.29 |
 | ultralytics (person detector) | 8.4.14 |
-| ROS 2 | Humble (ROS base, RViz and overlay build tools) |
+| ROS 2 | Jazzy (ROS base, RViz and overlay build tools) |
 | CasADi | 3.7.2, with fatrop and IPOPT |
 | fatrop, blasfeo | commits `45ee388`, `9923ac8` |
-| eigenpy, coal | ROS Humble binary packages (exact versions in `/opt/manifest/dpkg.txt`) |
+| eigenpy, coal | 3.13.0, 3.0.3 |
 | Pinocchio | 4.2.0, with CasADi and collision support |
 | example-robot-data | commit `0a054d1` of [a fork](https://github.com/MaximeSabbah/example-robot-data) (provides the human model, with hands and toes) |
 | acados | commit `8e1a6f8` (v0.5.4-20) |
 | FAH (`hand_estimator = "fah"`) | commit `4c0902a`, patched by `docker/patches/fah.patch`; its engine builder's environment `/opt/fah-build`: Python 3.12, PyTorch 2.11 (CPU), nvidia-modelopt 0.49, the image's TensorRT |
 
-Eigenpy and coal come from the ROS Humble APT repository. Pinocchio is compiled
-against those libraries with CasADi support, which the standard ROS package
-does not provide. The custom CasADi/fatrop and acados builds are kept for the
-solver backends, together with the pinned example-robot-data human model.
+Eigenpy and coal are compiled too: ROS's packages are built for numpy 1 and
+crash with numpy 2. Pinocchio is compiled against them with CasADi support,
+which the standard ROS package does not provide. The custom CasADi/fatrop and
+acados builds are kept for the solver backends, together with the pinned
+example-robot-data human model.
 
 Python dependencies are installed with a pinned `uv` in a virtual environment at `/usr/local`,
 alongside the source-built Python bindings. It can read the system packages
@@ -129,9 +130,9 @@ until `docker/run.sh true`, run from the host, hands them back.
 ## Native install
 
 Without Docker, follow [`docker/Dockerfile`](https://github.com/Gepetto/rt-cosmik/blob/main/docker/Dockerfile) on Ubuntu
-22.04: it is the tested recipe, step by step. The points that matter:
+24.04: it is the tested recipe, step by step. The points that matter:
 
-1. **numpy below 2**, which the compiled dependencies are built against.
+1. **numpy 2**, which the compiled dependencies are built against.
 2. **PyTorch with CUDA**, then `ultralytics`, `opencv-python`,
    `viser` (the viewer), `pandas`, `quadprog`, `onnx` and `tensorrt`.
 3. **Pinocchio with CasADi support** (`-DBUILD_WITH_CASADI_SUPPORT=ON`), and

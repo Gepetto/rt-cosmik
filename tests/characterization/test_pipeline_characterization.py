@@ -66,8 +66,8 @@ def test_chain_matches_reference(recording, replayed):
         reference = {key: data[key] for key in data.files}
 
     np.testing.assert_array_equal(replayed["frame"], reference["frame"])
-    np.testing.assert_array_equal(replayed["fused"], reference["fused"])
-    np.testing.assert_array_equal(replayed["markers"], reference["markers"])
+    np.testing.assert_allclose(replayed["fused"], reference["fused"], rtol=0, atol=1e-12)
+    np.testing.assert_allclose(replayed["markers"], reference["markers"], rtol=0, atol=1e-12)
     np.testing.assert_allclose(replayed["q"], reference["q"], rtol=0, atol=Q_ATOL)
 
 

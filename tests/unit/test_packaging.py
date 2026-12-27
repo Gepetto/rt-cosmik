@@ -25,7 +25,7 @@ DISTRIBUTIONS = {"cv2": "opencv-python", "yaml": "PyYAML", "onnxruntime": "onnxr
 #: Imported but left to docs/installation.md: built from source (a CasADi wheel
 #: would replace the one Pinocchio was built with), or tied to the CUDA version.
 NOT_DECLARED = {"pinocchio", "casadi", "example_robot_data", "acados_template", "tensorrt",
-                "tensorrt_libs"}
+                "tensorrt_libs", "fah"}
 #: Imported only by the vendored NLF backbone, and shimmed by rtcosmik.front_end.nlf.crop_network.
 SHIMMED = {"florch", "simplepyutils"}
 #: What a checkout holds besides the sources once it has been used.
@@ -73,7 +73,7 @@ def imported_packages(*roots):
 
 
 def distribution(requirement):
-    """The normalized distribution name of a requirement such as ``numpy<2``."""
+    """The normalized distribution name of a requirement such as ``numpy>=2``."""
     return re.split(r"[\s;<>=!~\[]", requirement, maxsplit=1)[0].lower().replace("_", "-")
 
 
@@ -90,8 +90,8 @@ def test_the_declared_dependencies_are_the_pip_packages_the_toolbox_imports(buil
     *_, metadata = built
     imported = imported_packages(REPO_ROOT / "src" / "rtcosmik", REPO_ROOT / "scripts" / "python")
     expected = {distribution(DISTRIBUTIONS.get(name, name)) for name in imported - NOT_DECLARED - SHIMMED}
-    # Older wheel versions write "numpy (<2)".
+    # Older wheel versions write "numpy (>=2)".
     requires = [re.sub(r"[\s()]", "", r) for r in metadata.get_all("Requires-Dist", [])]
     assert sorted({distribution(r) for r in requires}) == sorted(expected)
-    assert "numpy<2" in requires
+    assert "numpy>=2" in requires
     assert metadata["Requires-Python"] == ">=3.10"
