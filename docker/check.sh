@@ -89,7 +89,6 @@ import psutil
 import scipy.signal
 import tensorrt as trt
 import torch
-import torchaudio
 import viser
 
 import acados_template  # noqa: F401
@@ -100,7 +99,7 @@ from rtcosmik.viewer.page import Body, Page
 def check_native():
     assert np.__version__ == "2.5.5"
     print(f"NumPy {np.__version__}, CasADi {casadi.__version__}, Pinocchio {pin.__version__}")
-    print(f"PyTorch {torch.__version__}, torchaudio {torchaudio.__version__}, CUDA {torch.version.cuda}")
+    print(f"PyTorch {torch.__version__}, CUDA {torch.version.cuda}")
     print(f"TensorRT {trt.__version__}, ONNX Runtime {ort.__version__}")
     x = casadi.SX.sym("x")
     for backend in ("ipopt", "fatrop"):

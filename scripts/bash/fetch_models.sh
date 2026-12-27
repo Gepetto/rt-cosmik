@@ -111,6 +111,17 @@ echo "[INFO] Exporting engines for '${YOLO_EXPORT_MODELS}' (settings.yolo_model)
 echo "[INFO]   other checkpoints are downloaded but not exported; to build them:"
 echo "[INFO]   YOLO_EXPORT_MODELS=\"yolo11n yolo26n\" BATCHES=\"4\" bash scripts/bash/fetch_models.sh"
 
+# An engine loads only in the TensorRT that built it, and is built for one GPU
+# model: with another of either, every engine is built again.
+BUILT_FOR="$(python3 -c 'import tensorrt, torch; print(f"{tensorrt.__version__},{torch.cuda.get_device_name(0)}")' 2> /dev/null)" || {
+  echo "[ERR] the engines are built on the GPU: run this script with it (docker/run.sh, without --cpu)" >&2
+  exit 1
+}
+if [[ "$(cat "${YOLO_DIR}/engines.built_for" 2> /dev/null)" != "${BUILT_FOR}" ]]; then
+  rm -f "${YOLO_DIR}"/*.engine "${YOLO_DIR}"/*.engine.meta
+  echo "${BUILT_FOR}" > "${YOLO_DIR}/engines.built_for"
+fi
+
 for MODEL in ${YOLO_EXPORT_MODELS}; do
 YOLO_PT="${YOLO_DIR}/${MODEL}.pt"
 YOLO_ENGINE="${YOLO_DIR}/${MODEL}.engine"
@@ -139,7 +150,8 @@ for BATCH in ${BATCHES}; do
     imgsz=${IMGSZ} \
     batch=${BATCH} \
     dynamic=False \
-    simplify=False
+    simplify=False \
+    nms=False
 
   # 'yolo export' writes next to the .pt, so move it to its per-batch name.
   if [[ ! -f "${YOLO_ENGINE}" ]]; then
@@ -164,7 +176,8 @@ else
     imgsz="${TILED_IMGSZ/x/,}" \
     batch=1 \
     dynamic=False \
-    simplify=False
+    simplify=False \
+    nms=False
   if [[ ! -f "${YOLO_ENGINE}" ]]; then
     echo "[ERR] Export for tiled detection produced no artifact at ${YOLO_ENGINE}" >&2
     exit 2

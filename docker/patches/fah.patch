@@ -9,14 +9,3 @@
              if vidx is not None:  # subset of the template vertices: full surface from a weighted fit of the spectral basis
                  from .models.heads.spectral import smooth_surface, template_basis
  
---- a/scripts/build_pose_engine.py
-+++ b/scripts/build_pose_engine.py
-@@ -90,7 +90,7 @@
-     net, outs = (Wrap(st.float().eval()), ["feat"]) if hb is None else (WrapHidden(st.float().eval(), hb), ["feat", f"hidden{hb}"])
-     with torch.no_grad():
-         torch.onnx.export(net, x.float(), os.path.join(args.work, "student.onnx"), input_names=["x"], output_names=outs,
--                          dynamic_axes={"x": {0: "b"}, **{o: {0: "b"} for o in outs}}, opset_version=19, dynamo=False)
-+                          dynamic_axes={"x": {0: "b"}, **{o: {0: "b"} for o in outs}}, opset_version=19)
-     print("exported ->", args.work, "input", tuple(x.shape), "outputs", outs)
- 
- 

@@ -8,7 +8,8 @@ the reference for a native install.
 ## Requirements
 
 - Linux on x86-64. Ubuntu 24.04 is the tested system.
-- An NVIDIA GPU and its driver. The image uses CUDA 12.
+- An NVIDIA GPU, Turing (2018) or newer, and its driver, 580 or newer: the image
+  uses CUDA 13.
 - For Docker: [Docker Engine](https://docs.docker.com/engine/install/) and, for
   GPU runs, the [NVIDIA Container Toolkit](https://docs.nvidia.com/datacenter/cloud-native/container-toolkit/latest/install-guide.html).
 - For live capture: USB webcams that stream MJPEG (see
@@ -63,15 +64,17 @@ they are not minimum requirements or a claim that newer versions are
 incompatible. Source versions are build arguments in `docker/Dockerfile`, and
 Python package pins are in `docker/requirements.txt`. When upgrading, run
 `docker/check.sh` to check imports, solver generation, the sample pipeline and
-the ROS overlay. TensorRT changes also require regenerating detector engines.
+the ROS overlay. After a TensorRT change, `./rtcosmik setup` builds the engines
+again.
 
 | Component | Version |
 |---|---|
-| Base image | `nvidia/cuda:12.6.3-cudnn-runtime-ubuntu24.04` |
+| Base image | `nvidia/cuda:13.2.0-cudnn-runtime-ubuntu24.04` |
 | Python, numpy | 3.12, 2.5.5 |
-| PyTorch | 2.4.1 (CUDA 12.1) |
-| TensorRT | 10.15.1.29 |
-| ultralytics (person detector) | 8.4.14 |
+| PyTorch | 2.15.0 (CUDA 13.2) |
+| TensorRT | 10.16.1.11 |
+| ONNX Runtime | 1.32.0 |
+| ultralytics (person detector) | 8.4.263 |
 | ROS 2 | Jazzy (ROS base, RViz and overlay build tools) |
 | CasADi | 3.7.2, with fatrop and IPOPT |
 | fatrop, blasfeo | commits `45ee388`, `9923ac8` |
@@ -103,7 +106,8 @@ utility updates reuse their large layers. NumPy is installed before compilation
 because its ABI matters to the bindings. The CUDA runtime base omits the CUDA
 compiler, profiler and development
 archives; C/C++ compilers and acados headers remain available for solver generation.
-ONNX Runtime runs InstantHMR; torchaudio is retained for development.
+ONNX Runtime runs InstantHMR; its releases support TensorRT 10, not yet 11.
+PyTorch 2.15 is the last with `torch.jit.load`, which opens NLF's and FAH's models.
 
 Source downloads use Docker
 `ADD`, with release tarballs or pinned commit archives and the required

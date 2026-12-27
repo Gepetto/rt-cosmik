@@ -38,7 +38,7 @@ setup(
         "matplotlib",
         "viser==1.1.1",  # the viewer
         "quadprog",
-        "torch",
+        "torch<2.16",  # 2.16 has no torch.jit.load, which opens NLF's model
         "torchvision",
         "ultralytics",
     ],

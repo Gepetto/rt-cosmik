@@ -59,7 +59,7 @@ FROM ghcr.io/astral-sh/uv:0.13.5 AS uv
 
 # The toolbox builds C/C++, but no CUDA kernels. Keep the CUDA runtime without
 # nvcc, Nsight and the CUDA/cuDNN development archives from the devel image.
-FROM nvidia/cuda:12.6.3-cudnn-runtime-ubuntu24.04 AS base
+FROM nvidia/cuda:13.2.0-cudnn-runtime-ubuntu24.04 AS base
 
 SHELL ["/bin/bash", "-euxo", "pipefail", "-c"]
 
@@ -295,18 +295,19 @@ FROM native AS development
 COPY --from=uv /uv /usr/local/bin/uv
 # Keep the large GPU wheels ahead of application requirements, so changing a
 # Python utility does not reinstall or re-export PyTorch and TensorRT.
+# PyTorch 2.16 no longer has torch.jit.load, which opens NLF's and FAH's models.
 RUN --mount=type=cache,target=/root/.cache/uv \
     uv pip install --python "${VIRTUAL_ENV}/bin/python" --link-mode=copy \
         -c /opt/rt-cosmik/constraints.txt \
-        --index-url https://download.pytorch.org/whl/cu121 \
-        "torch==2.4.1+cu121" "torchvision==0.19.1+cu121" "torchaudio==2.4.1+cu121"
+        --index-url https://download.pytorch.org/whl/cu132 \
+        "torch==2.15.0+cu132" "torchvision==0.29.1+cu132"
 
 # Engines are generated on the target GPU. Keep the full Python TensorRT API
 # for export and inference; an unrelated APT libnvinfer-bin is unnecessary.
-ARG TENSORRT_VERSION=10.15.1.29
+ARG TENSORRT_VERSION=10.16.1.11
 RUN --mount=type=cache,target=/root/.cache/uv \
     uv pip install --python "${VIRTUAL_ENV}/bin/python" --link-mode=copy \
-        -c /opt/rt-cosmik/constraints.txt "tensorrt-cu12==${TENSORRT_VERSION}"
+        -c /opt/rt-cosmik/constraints.txt "tensorrt-cu13==${TENSORRT_VERSION}"
 
 COPY requirements.txt /opt/rt-cosmik/
 RUN --mount=type=cache,target=/root/.cache/uv \
@@ -333,15 +334,14 @@ RUN --mount=type=cache,target=/root/.cache/uv \
         "torch==2.11.0" "torchvision==0.26.0" "nvidia-modelopt[onnx]==0.49.0" "onnx==1.21.0" \
         opencv-python-headless roma einops yacs omegaconf "timm==1.0.32" dill scipy pillow huggingface_hub \
     && uv pip install --python "${FAH_BUILD_ENV}/bin/python" --link-mode=copy --no-deps \
-        "tensorrt-cu12==${TENSORRT_VERSION}" "tensorrt-cu12-bindings==${TENSORRT_VERSION}" \
+        "tensorrt-cu13==${TENSORRT_VERSION}" "tensorrt-cu13-bindings==${TENSORRT_VERSION}" \
     && ln -s "$(python -c 'import os, tensorrt_libs; print(os.path.dirname(tensorrt_libs.__file__))')" \
         "$("${FAH_BUILD_ENV}/bin/python" -c 'import sysconfig; print(sysconfig.get_paths()["purelib"])')/tensorrt_libs" \
     && "${FAH_BUILD_ENV}/bin/python" -c "import torch, tensorrt; assert torch.__version__ == '2.11.0+cpu' and tensorrt.__version__ == '${TENSORRT_VERSION}'"
 
 # FAH at a pinned commit, patched (docker/patches/fah.patch) to run without
-# MANO and to export its pose network with this PyTorch (its detector exports in
-# the environment above); its requirements are in requirements.txt. A source
-# tree, as fah-build-trt runs its scripts, in both environments.
+# MANO; its requirements are in requirements.txt. A source tree, as
+# fah-build-trt runs its scripts, in both environments.
 COPY patches/fah.patch /opt/rt-cosmik/
 RUN --mount=type=bind,from=sources,source=/fah.tar.gz,target=/tmp/fah.tar.gz \
     --mount=type=cache,target=/root/.cache/uv \
@@ -357,7 +357,7 @@ RUN --mount=type=bind,from=sources,source=/fah.tar.gz,target=/tmp/fah.tar.gz \
 # Native libraries use ldconfig; compilers and pkg-config already search
 # /usr/local. Preserve the CUDA image's own library environment unchanged.
 # Both the venv and ROS's system interpreter must load the compiled bindings.
-RUN python -c "import numpy, scipy.signal, casadi, eigenpy, coal, pinocchio.casadi, acados_template, tensorrt, torch, torchaudio, onnxruntime, fah; assert numpy.__version__ == '2.5.5'" \
+RUN python -c "import numpy, scipy.signal, casadi, eigenpy, coal, pinocchio.casadi, acados_template, tensorrt, torch, onnxruntime, fah; assert numpy.__version__ == '2.5.5'" \
     && /usr/bin/python3 -c "import numpy, casadi, pinocchio.casadi, acados_template; assert numpy.__version__ == '2.5.5'"
 
 RUN --mount=type=bind,from=sources,target=/tmp/sources \
