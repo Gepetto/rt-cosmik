@@ -44,8 +44,9 @@ PAGES = [
      ["filtering.iir", "filtering.one_euro"]),
     ("pipeline.md", "Pipeline and solver",
      "The per-frame chain every run shares, the calibration and inverse kinematics of one "
-     "person, and a live run from its start to its stop.",
-     ["pipeline.frame_pipeline", "pipeline.solver", "pipeline.live_session"]),
+     "person, and a live or an offline run from its start to its stop.",
+     ["pipeline.frame_pipeline", "pipeline.solver", "pipeline.live_session",
+      "pipeline.offline_run"]),
     ("ik.md", "Inverse kinematics",
      "The per-frame and moving-horizon solvers, the generated optimal control problem, "
      "and moving a shoulder off a joint limit.",

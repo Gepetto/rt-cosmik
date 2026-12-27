@@ -262,3 +262,52 @@ class CSVSaver:
 
     def __exit__(self, exc_type, exc_val, exc_tb):
         self.close()
+
+
+class FrameFiles:
+    """A run's CSV files, one row per processed frame (docs/outputs.md).
+
+    A live run's rows start with each camera's frame counter and end with the
+    images' capture times. An offline run's start with one frame number, which
+    ``joint_angles.csv`` leaves out, as the reference mocap's does.
+
+    Args:
+        directory: where they are written.
+        settings: the RT-COSMIK settings object: the landmarks' and joint angles'
+            names, and with ``hand_estimator`` the hands'.
+        num_cameras: how many cameras the run has.
+        live: whether it is a live run.
+    """
+
+    def __init__(self, directory, settings, num_cameras, live=False):
+        self._settings, self._num_cameras, self._live = settings, num_cameras, live
+        self._hands = getattr(settings, "hand_estimator", None) is not None
+        self._counters = [f"Frame_{i}" for i in range(num_cameras)] if live else ["Frame"]
+        self._csv = CSVSaver(
+            str(directory),
+            markers_header=self._counters + list(settings.marker_names)
+            + (list(HAND_MARKERS) if self._hands else []),
+            joint_angles_header=(self._counters if live else []) + list(settings.joint_angles_names)
+            + (list(FINGER_ANGLES) if self._hands else []),
+            status_header=status_header(num_cameras, timestamps=live, hands=self._hands),
+            reba_header=self._counters + list(REBA_COLUMNS))
+
+    def write(self, counters, result, timestamps=None):
+        """Write one frame's :class:`~rtcosmik.pipeline.frame_pipeline.FrameResult`.
+
+        Args:
+            counters: each camera's frame counter; offline, the frame's number alone.
+            result: LOST frames included.
+            timestamps: live, each camera's capture time, in seconds since the epoch.
+        """
+        markers, angles, status = frame_rows(
+            result, self._settings.marker_names, self._settings.joint_angles_names,
+            self._num_cameras, timestamps, hands=self._hands)
+        counters = list(zip(self._counters, counters))
+        self._csv.save_markers(OrderedDict([*counters, *markers.items(), *status.items()]))
+        self._csv.save_joint_angles(OrderedDict(
+            [*(counters if self._live else []), *angles.items(), *status.items()]))
+        self._csv.save_reba(OrderedDict([*counters, *reba_row(result).items(), *status.items()]))
+
+    def close(self):
+        self._csv.close()

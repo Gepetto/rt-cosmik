@@ -9,7 +9,6 @@ wears, the recording and the log of its speed.
 import logging
 import threading
 import time
-from dataclasses import replace
 from typing import NamedTuple, Optional
 
 import numpy as np
@@ -18,6 +17,7 @@ from rtcosmik.calibration import Calibration
 from rtcosmik.calibration.worn_camera import WornView, worn_calibration
 from rtcosmik.camera.rig import CameraRig
 from rtcosmik.pipeline.frame_pipeline import FramePipeline, FrameResult, FrameStatus
+from rtcosmik.pipeline.speed_report import SpeedReport
 from rtcosmik.pipeline.worn_process import WornProcess
 from rtcosmik.saver.recorder import Recorder
 
@@ -26,8 +26,6 @@ LOGGER = logging.getLogger(__name__)
 #: Seconds between two looks for new images: without it, the wait would keep Python from
 #: the page's thread, whose drawing then slowed the next frame by 3 ms.
 PAUSE = 0.0005
-#: Seconds between two lines of :class:`SpeedReport`.
-REPORT_EVERY = 2.0
 
 
 class LiveFrame(NamedTuple):
@@ -179,74 +177,7 @@ class LiveSession:
             *images, worn_image = images
             result, worn_view = self._worn.process(self._pipeline, images, worn_image, advance)
         fingers = self._pipeline.solver.fingers
-        # The pipeline writes the next frame over this one's arrays.
-        result = replace(result, markers=None if result.markers is None else result.markers.copy(),
-                         q=None if result.q is None else np.array(result.q, copy=True))
-        return LiveFrame(result, images, frame_set.captured, worn_view,
+        return LiveFrame(result.copy(), images, frame_set.captured, worn_view,
                          None if self._worn is None else self._worn.marker,
                          frame_set.stamps[:len(images)],
                          None if fingers is None else np.array(fingers, copy=True))
-
-
-class SpeedReport:
-    """What a frame costs and whether the run keeps up with the cameras, in the
-    log: a line every :data:`REPORT_EVERY` seconds, and a summary at the end."""
-
-    #: The parts of a frame, in ms; ``loop`` is all of it.
-    PARTS = ("wait", "pose", "reconstruct", "ik", "record", "display", "loop")
-
-    def __init__(self, fs, logger, worn=False, clock=time.perf_counter):
-        self._fs, self._logger, self._worn, self._clock = fs, logger, worn, clock
-        self._ms = {part: [] for part in self.PARTS}
-        self._steps = []            # camera frames from a processed frame to the next
-        self._window = []           # (step, worn_by) of the tracked frames not reported yet
-        self._since = clock()
-
-    def add(self, advance, ms=None, worn_by=None):
-        """One processed frame.
-
-        Args:
-            advance: the camera frames since the last one; None for the first.
-            ms: how long each of :data:`PARTS` took; None for a frame without joint
-                angles, or one that calibrated the model: it is not timed.
-            worn_by: what located the worn camera; None when nothing did.
-        """
-        if advance is not None:
-            self._steps.append(advance)
-        if ms is None:
-            return
-        for part, values in self._ms.items():
-            values.append(ms[part])
-        self._window.append((advance or 1, worn_by))
-        now = self._clock()
-        if now - self._since >= REPORT_EVERY:
-            self._line(now - self._since)
-            self._window, self._since = [], now
-
-    def _line(self, seconds):
-        turns = len(self._window)
-        steps, worn_by = zip(*self._window)
-        loop, pose, ik = (float(np.median(self._ms[part][-turns:])) for part in ("loop", "pose", "ik"))
-        worn = " | worn camera located in {:.0f}% (by the marker {:.0f}%)".format(*(
-            100 * np.mean([by in ways for by in worn_by])
-            for ways in (("marker", "scene"), ("marker",)))) if self._worn else ""
-        self._logger.info(
-            f"[TIME] {1000.0 / loop:5.1f} turns/s | loop {loop:5.1f} ms (pose {pose:4.1f}, ik "
-            f"{ik:4.1f}) | kept {100.0 / np.mean(steps):3.0f}% of camera frames | {turns} turns "
-            f"in {seconds:.1f}s{worn}")
-
-    def close(self):
-        """Log the summary."""
-        if not self._ms["loop"]:
-            return
-        self._logger.info(f"[TIME] over {len(self._ms['loop'])} turns (median / p95 / max, ms):")
-        for part, values in self._ms.items():
-            self._logger.info(f"[TIME]   {part:<11} {np.median(values):7.1f} / "
-                              f"{np.percentile(values, 95):7.1f} / {max(values):7.1f}")
-        self._logger.info(f"[TIME]   -> {1000.0 / np.median(self._ms['loop']):.1f} turns/s "
-                          f"(cameras run at {self._fs} fps)")
-        if self._steps:
-            self._logger.info(
-                f"[TIME]   camera frames per processed frame: median {np.median(self._steps):.0f}, "
-                f"p95 {np.percentile(self._steps, 95):.0f}, max {max(self._steps):.0f} -> "
-                f"{100.0 / np.mean(self._steps):.0f}% of frames processed")

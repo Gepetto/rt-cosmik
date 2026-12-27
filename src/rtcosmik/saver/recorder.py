@@ -6,11 +6,8 @@ session when ``SAVE_VID`` is on.
 """
 
 import logging
-from collections import OrderedDict
 
-from rtcosmik.hands.stream import HAND_MARKERS
-from rtcosmik.human_model.hand_chain import FINGER_ANGLES
-from rtcosmik.saver.csv_saver import REBA_COLUMNS, CSVSaver, frame_rows, reba_row, status_header
+from rtcosmik.saver.csv_saver import FrameFiles
 
 LOGGER = logging.getLogger(__name__)
 
@@ -19,7 +16,7 @@ class Recorder:
     """Start/stop recording, and write every processed frame while on.
 
     Each row starts with the cameras' frame counters and ends with the frame's
-    status and each camera's capture time (``csv_saver.status_header``).
+    status and each camera's capture time (:class:`~rtcosmik.saver.csv_saver.FrameFiles`).
 
     Args:
         settings: the RT-COSMIK settings object. ``SAVE_CSV`` enables the CSV
@@ -38,8 +35,6 @@ class Recorder:
 
         self.enabled = bool(getattr(settings, "record_on_start", False))
         self._csv = None
-        self._counter_names = [f"Frame_{i}" for i in range(num_cameras)]
-        self._hands = getattr(settings, "hand_estimator", None) is not None
         self.rows = 0
 
     # -- lifecycle --------------------------------------------------------
@@ -47,17 +42,8 @@ class Recorder:
     def start(self):
         """Open the CSV files."""
         if self.settings.SAVE_CSV:
-            self._csv = CSVSaver(
-                self.settings.SAVE_DIR,
-                markers_header=self._counter_names + list(self.settings.marker_names)
-                + (list(HAND_MARKERS) if self._hands else []),
-                joint_angles_header=self._counter_names
-                + list(self.settings.joint_angles_names)
-                + (list(FINGER_ANGLES) if self._hands else []),
-                status_header=status_header(self.num_cameras, timestamps=True,
-                                            hands=self._hands),
-                reba_header=self._counter_names + list(REBA_COLUMNS),
-            )
+            self._csv = FrameFiles(self.settings.SAVE_DIR, self.settings, self.num_cameras,
+                                   live=True)
             self.logger.info(f"[REC] writing CSV to {self.settings.SAVE_DIR}")
 
         state = "ON" if self.enabled else "OFF (settings.record_on_start starts it with the run)"
@@ -104,12 +90,6 @@ class Recorder:
         if not (self.enabled and self._csv is not None):
             return False
 
-        markers, angles, status = frame_rows(
-            result, self.settings.marker_names, self.settings.joint_angles_names,
-            self.num_cameras, timestamps, hands=self._hands)
-        counters = list(zip(self._counter_names, frame_counters))
-        self._csv.save_markers(OrderedDict([*counters, *markers.items(), *status.items()]))
-        self._csv.save_joint_angles(OrderedDict([*counters, *angles.items(), *status.items()]))
-        self._csv.save_reba(OrderedDict([*counters, *reba_row(result).items(), *status.items()]))
+        self._csv.write(frame_counters, result, timestamps)
         self.rows += 1
         return True

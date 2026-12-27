@@ -22,7 +22,7 @@ their own calibration.
 import logging
 import time
 from collections import deque
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from enum import Enum
 from typing import NamedTuple, Optional
 
@@ -202,6 +202,12 @@ class FrameResult:
     reba: Optional[dict] = None
     hands: Optional[object] = None
     fingers: Optional[np.ndarray] = None
+
+    def copy(self):
+        """This result with its own ``markers`` and ``q``, to keep: the pipeline
+        writes the next frame over them."""
+        return replace(self, markers=None if self.markers is None else self.markers.copy(),
+                       q=None if self.q is None else np.array(self.q, copy=True))
 
 
 class FramePipeline:

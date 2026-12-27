@@ -142,5 +142,6 @@ written per trial, ready to be compared with motion capture. See
 | One frame, from the views to the joint angles | [`rtcosmik.pipeline.frame_pipeline`](https://gepetto.github.io/rt-cosmik/api/pipeline.html) | `FramePipeline` |
 | Ergonomics | [`rtcosmik.ergonomics`](https://gepetto.github.io/rt-cosmik/api/ergonomics.html) | `PostureReba` |
 | A live run | [`rtcosmik.pipeline.live_session`](https://gepetto.github.io/rt-cosmik/api/pipeline.html) | `LiveSession` |
+| An offline run | [`rtcosmik.pipeline.offline_run`](https://gepetto.github.io/rt-cosmik/api/pipeline.html) | `OfflineRun` |
 | Recording | [`rtcosmik.saver`](https://gepetto.github.io/rt-cosmik/api/saver.html) | `Recorder` |
 | Viewer | [`rtcosmik.viewer`](https://gepetto.github.io/rt-cosmik/api/viewer.html) | `Page`, `LiveView`, `RunView`, `Timeline`, `Room` |
