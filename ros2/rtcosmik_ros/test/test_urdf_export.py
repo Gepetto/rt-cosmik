@@ -61,3 +61,26 @@ def test_each_link_of_the_hands_is_drawn(exported):
     drawn = {link.get("name"): link.findall("visual") for link in root.findall("link")}
     assert not any("hand_mesh" in mesh.get("filename") for mesh in root.findall(".//visual/geometry/mesh"))
     assert not any(drawn[name] for name in HAND_MARKERS)
+
+
+def test_a_joints_axis_is_read_inside_the_angles_given(exported):
+    """Pinocchio reads the joint's angles at its place in the whole model's, and
+    does not check the size: a shorter vector is read beyond its end."""
+    model, _ = exported
+
+    class Joint:
+        def __init__(self, joint):
+            self.joint = joint
+
+        def __getattr__(self, name):
+            return getattr(self.joint, name)
+
+        def calc(self, data, q):
+            self.given = len(q)
+            if self.given >= self.idx_q + self.nq:
+                self.joint.calc(data, q)
+
+    for name, joint in zip(list(model.names)[2:], list(model.joints)[2:]):
+        joint = Joint(joint)
+        urdf_export._joint_axis_in_parent(joint, "revolute")
+        assert joint.given >= joint.idx_q + joint.nq, name

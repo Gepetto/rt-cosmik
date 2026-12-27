@@ -50,7 +50,7 @@ def _joint_axis_in_parent(joint, joint_type):
 
     try:
         joint_data = joint.createData()
-        q_local = np.zeros(joint.nq)
+        q_local = np.zeros(joint.idx_q + joint.nq)      # the model's: calc reads the joint's part
         joint.calc(joint_data, q_local)
         S = np.asarray(joint_data.S)
     except Exception:
