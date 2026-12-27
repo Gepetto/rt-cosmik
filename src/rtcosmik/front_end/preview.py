@@ -1,30 +1,30 @@
 """Previews of a rig in the viewer, to check it before a session.
 
-As a mode says (:data:`MODES`): ``"images"``, every camera's image
-(``run_cameras.py``); ``"landmarks"``, each view with the pose estimator's
-landmarks and tracked box drawn over it (``run_pose_estimation.py``);
-``"fused"``, the views fused into 3D points, coloured by side and projected
-into the images, beside the reference camera's own (``run_triangulation.py``).
+As a mode says (:data:`MODES`): ``"cameras"``, every camera's image;
+``"landmarks"``, each view with the pose estimator's landmarks and tracked box
+drawn over it; ``"fused"``, the views fused into 3D points, coloured by side and
+projected into the images, beside the reference camera's own.
 
 :class:`Preview` draws one set of frames, the same way live and offline. Live,
 the cameras are those of a :class:`~rtcosmik.camera.rig.CameraRig`, as the
 pipeline's: a camera that stops is left out once it is offline, and the preview
 goes on with the others.
-:func:`preview_live` and :func:`preview_offline` run a whole preview for the
-scripts.
+:func:`preview_live` and :func:`preview_offline` run a whole preview
+(``run_preview.py``).
 """
 import logging
 import time
 
 import numpy as np
 
+from rtcosmik.calibration import Calibration
 from rtcosmik.camera.rig import CameraRig
 from rtcosmik.viewer.live_view import LivePage
 from rtcosmik.viewer.page import keep_open, start_page
 
 LOGGER = logging.getLogger(__name__)
 
-MODES = ("images", "landmarks", "fused")
+MODES = ("cameras", "landmarks", "fused")
 #: The fused points' colours by side; the arms' medial points stand out.
 MIDLINE, RIGHT, LEFT, MEDIAL = (25, 102, 255), (0, 204, 0), (230, 25, 25), (0, 0, 0)
 MEDIAL_NAMES = ("RMELB", "RMWRI", "LMELB", "LMWRI")
@@ -71,7 +71,7 @@ class Preview:
     def show(self, frames, captured):
         """Show one set of frames (BGR, None for a camera without one), captured
         at ``captured`` (s since the epoch)."""
-        if self.mode == "images":
+        if self.mode == "cameras":
             self.page.show_images(frames, captured)
             return
         # As FramePipeline does: a camera without an image is a black one.
@@ -105,7 +105,7 @@ def _open(settings, mode, camera_ids, calibration, logger):
     """The :class:`Preview` of a run, its pose estimator loaded if ``mode`` needs
     it; None when no page can be started."""
     front_end = None
-    if mode != "images":
+    if mode != "cameras":
         from rtcosmik.front_end.estimator import EstimatorFrontEnd
         front_end = EstimatorFrontEnd(settings, calibration.intrinsics)
     return start_page(lambda: Preview(mode, camera_ids, calibration, front_end, settings), logger)
@@ -122,12 +122,15 @@ def show_newest(rig, preview):
     return True
 
 
-def preview_live(settings, mode, camera_ids, calibration=None, logger=LOGGER):
-    """Run a live preview on the cameras ``camera_ids`` until Ctrl-C: those of
-    ``calibration``, or, without one, the ``/dev/video`` numbers. Returns the
-    exit status (1 without a viewer)."""
-    rig = CameraRig(settings, camera_ids,
-                    None if calibration is None else settings.cam_calib_path, logger=logger)
+def preview_live(settings, mode, camera_ids, cam_params=None, logger=LOGGER):
+    """Run a live preview on the cameras ``camera_ids`` until Ctrl-C: those of the
+    calibration in ``cam_params``, or, without one, the ``/dev/video`` numbers.
+    Returns the exit status (1 without a viewer)."""
+    calibration = None
+    if cam_params is not None:
+        calibration = Calibration.load(cam_params, camera_ids)
+        camera_ids = list(calibration.cameras)      # the reference camera first
+    rig = CameraRig(settings, camera_ids, cam_params, logger=logger)
     try:
         preview = _open(settings, mode, camera_ids, calibration, logger)
     except KeyboardInterrupt:

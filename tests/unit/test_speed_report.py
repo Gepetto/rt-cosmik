@@ -21,4 +21,14 @@ def test_the_log_says_what_a_frame_costs_and_what_is_kept(caplog):
                          "marker 0%)")
     assert summary[0] == "[TIME] over 3 turns (median / p95 / max, ms):"
     assert "[TIME]   -> 50.0 turns/s (cameras run at 40 fps)" in summary
+    assert "hands" not in caplog.text               # a run without them
     assert summary[-1].endswith("-> 60% of frames processed")
+
+
+def test_with_hands_their_time_is_said_too(caplog):
+    caplog.set_level("INFO")
+    speed = SpeedReport(40, logging.getLogger(__name__), clock=iter([0.0, 2.0]).__next__)
+    speed.add(1, dict(wait=1, pose=4, reconstruct=1, hands=12, ik=3, record=0, display=0, loop=20))
+    speed.close()
+    assert "(pose  4.0, hands 12.0, ik  3.0)" in caplog.records[0].getMessage()
+    assert "[TIME]   hands          12.0 /    12.0 /    12.0" in caplog.text

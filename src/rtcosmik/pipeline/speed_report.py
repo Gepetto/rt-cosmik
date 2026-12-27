@@ -11,8 +11,8 @@ class SpeedReport:
     """What a frame costs and whether the run keeps up with the cameras, in the
     log: a line every :data:`REPORT_EVERY` seconds, and a summary at the end."""
 
-    #: The parts of a frame, in ms; ``loop`` is all of it.
-    PARTS = ("wait", "pose", "reconstruct", "ik", "record", "display", "loop")
+    #: The parts of a frame, in ms; ``loop`` is all of it. A run without hands has no ``hands``.
+    PARTS = ("wait", "pose", "reconstruct", "hands", "ik", "record", "display", "loop")
 
     def __init__(self, fs, logger, worn=False, clock=time.perf_counter):
         self._fs, self._logger, self._worn, self._clock = fs, logger, worn, clock
@@ -36,7 +36,8 @@ class SpeedReport:
         if ms is None:
             return
         for part, values in self._ms.items():
-            values.append(ms[part])
+            if part in ms:
+                values.append(ms[part])
         self._window.append((advance or 1, worn_by))
         now = self._clock()
         if now - self._since >= REPORT_EVERY:
@@ -46,14 +47,16 @@ class SpeedReport:
     def _line(self, seconds):
         turns = len(self._window)
         steps, worn_by = zip(*self._window)
-        loop, pose, ik = (float(np.median(self._ms[part][-turns:])) for part in ("loop", "pose", "ik"))
+        loop = np.median(self._ms["loop"][-turns:])
+        parts = ", ".join(f"{part} {np.median(self._ms[part][-turns:]):4.1f}"
+                          for part in ("pose", "hands", "ik") if self._ms[part])
         worn = " | worn camera located in {:.0f}% (by the marker {:.0f}%)".format(*(
             100 * np.mean([by in ways for by in worn_by])
             for ways in (("marker", "scene"), ("marker",)))) if self._worn else ""
         kept = f" | kept {100.0 / np.mean(steps):3.0f}% of camera frames" if self._steps else ""
         self._logger.info(
-            f"[TIME] {1000.0 / loop:5.1f} turns/s | loop {loop:5.1f} ms (pose {pose:4.1f}, ik "
-            f"{ik:4.1f}){kept} | {turns} turns in {seconds:.1f}s{worn}")
+            f"[TIME] {1000.0 / loop:5.1f} turns/s | loop {loop:5.1f} ms ({parts}){kept} | "
+            f"{turns} turns in {seconds:.1f}s{worn}")
 
     def close(self):
         """Log the summary."""
@@ -61,6 +64,8 @@ class SpeedReport:
             return
         self._logger.info(f"[TIME] over {len(self._ms['loop'])} turns (median / p95 / max, ms):")
         for part, values in self._ms.items():
+            if not values:
+                continue
             self._logger.info(f"[TIME]   {part:<11} {np.median(values):7.1f} / "
                               f"{np.percentile(values, 95):7.1f} / {max(values):7.1f}")
         self._logger.info(f"[TIME]   -> {1000.0 / np.median(self._ms['loop']):.1f} turns/s "

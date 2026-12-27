@@ -7,6 +7,7 @@ launch it**: you choose by the command you type, and no setting turns it on.
 | To | Run | Watch in | ROS 2 |
 |---|---|---|---|
 | process a recorded trial | `./rtcosmik offline --dataset ...` ([Recorded data](offline.md)) | the browser | no |
+| check the cameras and their calibration | `./rtcosmik preview cameras`, `landmarks` or `fused` ([Checking a rig](live.md#checking-a-rig)) | the browser | no |
 | track a person live | `./rtcosmik live` ([Live capture](live.md)) | the browser | no |
 | track a person live, for a robot or any ROS software | `./rtcosmik live --ros` ([Publish to ROS 2](howto/ros2.md)) | RViz, or nothing with `use_rviz:=false` | yes |
 

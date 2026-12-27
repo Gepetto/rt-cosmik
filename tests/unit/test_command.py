@@ -67,6 +67,8 @@ echo "$(basename "$1") ${{*:2}}" >> "{{log}}"
     (["live"], "run_pipeline.py --online"),
     (["live", "--cameras", "0", "2"], "run_pipeline.py --online --cameras 0 2"),
     (["offline", "--dataset", "D", "--task", "a task"], "run_pipeline.py --dataset D --task a task"),
+    (["preview", "cameras"], "run_preview.py cameras"),
+    (["preview", "fused", "--dataset", "D"], "run_preview.py fused --dataset D"),
     (["compare", "--reference", "R"], "compare_to_mocap.py --reference R"),
 ])
 def test_a_command_runs_its_script_with_the_options_given(run, args, script):
@@ -150,7 +152,7 @@ def test_a_package_that_does_not_build_is_not_launched(run):
 def test_help_lists_the_commands(run):
     done, calls = run()
     assert done.returncode == 0 and calls == []
-    for command in ("setup", "sample", "calibrate", "live", "offline", "compare", "settings.py"):
+    for command in ("setup", "sample", "calibrate", "preview", "live", "offline", "compare", "settings.py"):
         assert command in done.stdout
 
 

@@ -19,6 +19,9 @@ solver, the recording. Edit it, run setup, then any other command:
   ./rtcosmik calibrate cameras   each camera and their pairs, on the checkerboard
   ./rtcosmik calibrate walk      the pairs, from a person walking
   ./rtcosmik calibrate world     the world frame, with the wand
+  ./rtcosmik preview cameras     what the cameras see, to place them
+  ./rtcosmik preview landmarks   the pose estimator's landmarks, over each view
+  ./rtcosmik preview fused       the views fused in 3D: a check of the calibration
   ./rtcosmik live                the cameras, live, in the browser; no ROS
   ./rtcosmik live --ros          the cameras, live, on ROS 2 topics and in RViz
   ./rtcosmik offline ...         a recorded trial, in the browser
@@ -116,7 +119,7 @@ case "${COMMAND}" in
       *) wrong_use "calibrate what: cameras, walk or world?" ;;
     esac
     shift ;;
-  sample | live | offline | compare) ;;
+  sample | preview | live | offline | compare) ;;
   *) wrong_use "no command ${COMMAND}" ;;
 esac
 
@@ -130,6 +133,7 @@ case "${COMMAND}" in
   setup) setup ;;
   sample) exec "${FETCH}/fetch_sample.sh" "$@" ;;
   calibrate) exec python3 "${CALIBRATION}/${SCRIPT}" "$@" ;;
+  preview) exec python3 "${CORE}/run_preview.py" "$@" ;;
   offline) exec python3 "${CORE}/run_pipeline.py" "$@" ;;
   compare) exec python3 "${ROOT}/scripts/python/eval/compare_to_mocap.py" "$@" ;;
   live)

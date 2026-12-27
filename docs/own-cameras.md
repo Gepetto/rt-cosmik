@@ -25,12 +25,11 @@ models and the solver.
 
 ## 1. Place the cameras
 
-Frame the whole working area in every view: `run_cameras.py` shows every
-attached camera's live image in the viewer, at the URL it prints (Ctrl-C
-stops):
+Frame the whole working area in every view: this shows every attached camera's
+live image in the viewer, at the URL it prints (Ctrl-C stops):
 
 ```bash
-python3 scripts/python/core/run_cameras.py
+./rtcosmik preview cameras
 ```
 
 <video controls preload="metadata" width="100%" src="assets/viewer/cameras.mp4"></video>

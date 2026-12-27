@@ -67,7 +67,7 @@ def halves(preview):
 def test_a_stopped_camera_does_not_freeze_the_preview(previews):
     # The previews used to wait for a new frame from every camera.
     rig = Rig(2)
-    preview = previews("images", camera_ids=[0, 2])
+    preview = previews("cameras", camera_ids=[0, 2])
     preview.page._image_period = 0.0
     rig.grab(0, 10)
     rig.grab(1, 20)
@@ -85,7 +85,7 @@ def test_a_stopped_camera_does_not_freeze_the_preview(previews):
 
 
 def test_the_images_need_no_calibration(previews):
-    preview = previews("images", camera_ids=[0, 2])
+    preview = previews("cameras", camera_ids=[0, 2])
     preview.show([np.full(SHAPE, 60, np.uint8), np.full(SHAPE, 180, np.uint8)], 0.0)
     assert halves(preview) == (60, 180)
 
@@ -168,9 +168,12 @@ def test_a_live_preview_opens_the_calibrated_cameras_or_the_attached_ones(monkey
 
     monkeypatch.setattr(preview_module, "CameraRig", ShortRig)
     monkeypatch.setattr(preview_module, "Preview", Page)
-    calibration = SimpleNamespace(intrinsics=[K, K]) if calibrated else None
+    # The calibration may put another camera first: the preview follows its order.
+    monkeypatch.setattr(preview_module.Calibration, "load", lambda path, cameras: SimpleNamespace(
+        intrinsics=[K, K], cameras=(2, 0)))
+    cam_params = "rig" if calibrated else None
 
-    assert preview_live(settings, "images", [0, 2], calibration) == 0
+    assert preview_live(settings, "cameras", [0, 2], cam_params) == 0
 
-    assert ShortRig.made[-1].given == ([0, 2], settings.cam_calib_path if calibrated else None)
+    assert ShortRig.made[-1].given == ([2, 0] if calibrated else [0, 2], cam_params)
     assert shown == [(2, 1797156000.0), "closed"]

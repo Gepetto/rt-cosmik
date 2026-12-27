@@ -282,6 +282,7 @@ The pipeline prints a line every couple of seconds while it runs:
 
 and a per-stage summary on exit. `wait` is time blocked waiting for every camera
 to publish a new frame, so a late camera shows up there rather than in `pose`.
+With hands, their time is there too, as `hands`.
 
 `kept %` is how many camera frames were processed; [Throughput](throughput.md)
 gives it for each front-end configuration. To see *where* frames were lost — a
@@ -291,23 +292,24 @@ warm-up cost, or a recurring stall:
 python3 scripts/python/eval/frame_drops.py output/<run>/markers.csv
 ```
 
-## Related entry points
+## Checking a rig
 
-Three scripts stop at an earlier stage, to isolate it or to check a rig and its
-calibration. Each serves its viewer at the URL it prints; live, a camera that
-stops is left out once it is offline, as in a session. `run_cameras.py` shows
-the attached cameras' images alone, before any calibration (see
-[Your own cameras](own-cameras.md#1-place-the-cameras)). The other two accept
-the same trial arguments as `run_pipeline.py`.
+`./rtcosmik preview` stops at an earlier stage, to isolate it or to check a rig
+and its calibration. It serves its viewer at the URL it prints; a camera that
+stops is left out once it is offline, as in a session. It runs live, or over a
+recorded trial with the options of `./rtcosmik offline` (`--dataset ...`).
 
-`run_pose_estimation.py` runs the pose estimator of `settings.py` only: each
+`./rtcosmik preview cameras` shows the attached cameras' images alone, before any
+calibration (see [Your own cameras](own-cameras.md#1-place-the-cameras)).
+
+`./rtcosmik preview landmarks` runs the pose estimator of `settings.py` only: each
 view's landmarks and box, drawn over its image.
 
 <video controls preload="metadata" width="100%" src="assets/viewer/pose_estimation.mp4"></video>
 
 ([Download the video](assets/viewer/pose_estimation.mp4) if it does not play here.)
 
-`run_triangulation.py` goes through fusion: the points in 3D, the person's right
+`./rtcosmik preview fused` goes through fusion: the points in 3D, the person's right
 side in green and left side in red, with the cameras and the points projected
 into their images. Points that miss the person in an image mean a calibration
 to redo.
