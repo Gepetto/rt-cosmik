@@ -53,19 +53,8 @@ docker/run.sh --cpu python3 -m pytest tests/unit  # without NVIDIA devices or dr
 The same image supports the standalone toolbox and the ROS 2 bridge, which
 comes with this repository in `ros2/rtcosmik_ros` ([Publish to ROS 2](howto/ros2.md)),
 including RViz, `robot_state_publisher`, TF and the required messages. In the
-container:
-
-```bash
-cd /root/workspace/ros_ws
-colcon build --base-paths /root/workspace/rt-cosmik/ros2
-source install/setup.bash
-ros2 launch rtcosmik_ros start.launch.py
-```
-
-`--base-paths` points colcon at `ros2/` alone: over the whole checkout it would
-stop at RT-COSMIK's own `setup.py` and never find the bridge. The bridge remains
-optional for standalone use. Its build and install directories are local to the
-container; rebuild it in each new session.
+container, `./rtcosmik live --ros` builds and launches it. The bridge remains
+optional: nothing else needs it.
 
 ### What the image contains
 
@@ -167,13 +156,20 @@ Without Docker, follow [`docker/Dockerfile`](https://github.com/Gepetto/rt-cosmi
    makes `rtcosmik` importable for every interpreter, including ROS 2's, where
    the system setuptools is too old for editable installs.
 
-## Models
+## Models and solver
 
 ```bash
-scripts/bash/fetch_models.sh
+./rtcosmik setup
 ```
 
-This downloads the NLF and YOLO weights into `weights/`: NLF's and yolov10n's
+This prepares what `settings.py` selects: the models, InstantHMR's or FAH's
+files if they are chosen, and the inverse kinematics solver. Run it again after
+changing `settings.py`: what is ready is kept. It calls the scripts below, which
+can also be run by themselves.
+
+### NLF and the person detector
+
+`scripts/bash/fetch_models.sh` downloads the NLF and YOLO weights into `weights/`: NLF's and yolov10n's
 are checked against their checksums, yolo11n and yolo26n come from ultralytics.
 A file already there is kept (if intact, for the checked ones), so running the
 script again downloads nothing new. It then exports a TensorRT
@@ -215,7 +211,7 @@ again does it).
 
 `pose_estimator = "instanthmr"` estimates the landmarks with
 [InstantHMR](https://github.com/Naturalpad-studio/InstantHMR) instead of NLF.
-Its files are downloaded on request only:
+`./rtcosmik setup` downloads its files when it is selected, with:
 
 ```bash
 scripts/bash/fetch_instanthmr.sh     # or: scripts/bash/fetch_models.sh --instanthmr
@@ -237,8 +233,8 @@ TensorRT engine for the GPU, about 2.5 minutes, and keeps it in
 
 `hand_estimator = "fah"` adds each hand's 21 joints, from
 [FAH](https://github.com/noahcao/FAH). FAH is in the Docker image, patched to
-run without MANO; its files are downloaded and its engines built on request, in
-the container, with the GPU:
+run without MANO. When it is selected, `./rtcosmik setup` downloads its files and
+builds its engines, in the container, with the GPU, with:
 
 ```bash
 scripts/bash/fetch_fah.sh     # --calib-images DIR: calibrate the engines on your own images
@@ -263,13 +259,15 @@ non-commercial use only ([FAH's weights licence](https://github.com/noahcao/FAH/
 SAM 3D Body's configuration comes under the SAM License
 (`src/rtcosmik/hands/third_party/LICENSE.sam`), MHR under the Apache License 2.0.
 
-## Inverse kinematics solver
+### Inverse kinematics solver
 
 ```bash
 python3 scripts/python/core/run_ocp_codegen.py --backend acados --profile realtime
 ```
 
-Only needed for the default moving-horizon inverse kinematics. It generates the
+`./rtcosmik setup` runs it for the solver and the profile of `settings.py`, when
+the present one no longer matches. Only needed for the default moving-horizon
+inverse kinematics. It generates the
 solver of every preset (their horizons differ), so switching presets needs
 nothing more. One generated solver serves every person; regenerate it after
 changing what it is built from.
@@ -312,8 +310,8 @@ Then run the [sample trial](getting-started.md).
 
 | Message or symptom | What to do |
 |---|---|
-| `No '<model>' detector engine for <N> camera(s)` | Build it, as the message says: `YOLO_EXPORT_MODELS=<model> BATCHES=<N> bash scripts/bash/fetch_models.sh`. |
-| `The generated acados OCP in ... does not match the current configuration` | A setting the solver is built from changed (it lists which). Regenerate with `run_ocp_codegen.py`. |
+| `No '<model>' detector engine for <N> camera(s)` | Run `./rtcosmik setup`; or build that one alone, as the message says. |
+| `The generated acados OCP in ... does not match the current configuration` | A setting the solver is built from changed (it lists which). Run `./rtcosmik setup`. |
 | `Camera(s) [...] requested but not attached` | Check the cables and `v4l2-ctl --list-devices`, or request the cameras you have with `--cameras`. See [Live capture](live.md#which-cameras-are-used). |
 | `Camera(s) [...] requested but not available` | Another program is using the camera: close it. `fuser -v /dev/video<n>`, on the computer rather than in the container, finds it. |
 | The viewer page does not load | Use the URL the run prints: its port moves up from 8080 when taken. From another computer, forward it over SSH (`ssh -L 8080:127.0.0.1:8080 <this computer>`): the viewer is served on this computer only. |

@@ -6,14 +6,24 @@ launch it**: you choose by the command you type, and no setting turns it on.
 
 | To | Run | Watch in | ROS 2 |
 |---|---|---|---|
-| process a recorded trial | `run_pipeline.py --dataset ...` ([Recorded data](offline.md)) | the browser | no |
-| track a person live | `run_pipeline.py --online` ([Live capture](live.md)) | the browser | no |
-| track a person live, for a robot or any ROS software | `ros2 launch rtcosmik_ros start.launch.py` ([Publish to ROS 2](howto/ros2.md)) | RViz, or nothing with `use_rviz:=false` | yes |
+| process a recorded trial | `./rtcosmik offline --dataset ...` ([Recorded data](offline.md)) | the browser | no |
+| track a person live | `./rtcosmik live` ([Live capture](live.md)) | the browser | no |
+| track a person live, for a robot or any ROS software | `./rtcosmik live --ros` ([Publish to ROS 2](howto/ros2.md)) | RViz, or nothing with `use_rviz:=false` | yes |
 
-`run_pipeline.py` is in `scripts/python/core/`. RT-COSMIK itself uses nothing
-from ROS and runs on a computer that does not have it. The ROS node is a
-separate package, in `ros2/rtcosmik_ros`, built only by those who need it; the
-Docker image has ROS 2 Humble to build it with.
+What a run does is set in one place, [`settings.py`](configuration.md): the
+cameras, the person, the models, the solver, the recording. Edit it, run
+`./rtcosmik setup`, which prepares what it selects, then any of these. An option
+on the command line holds for that run only. `./rtcosmik` alone lists all the
+commands, the calibrations included.
+
+RT-COSMIK itself uses nothing from ROS and runs on a computer that does not have
+it. The ROS node is a separate package, in `ros2/rtcosmik_ros`, which only
+`--ros` builds, in about a second at each start; the Docker image has ROS 2
+Humble for it. From a launch file of your own, include the package's
+`start.launch.py` ([Publish to ROS 2](howto/ros2.md)).
+
+`./rtcosmik` is a short script that calls those of `scripts/`, which can also be
+run by themselves.
 
 ## What is the same with and without ROS
 
@@ -22,19 +32,18 @@ Docker image has ROS 2 Humble to build it with.
 - **The settings**: [`settings.py`](configuration.md) holds them all, the
   cameras and the person included.
 - **The calibration** of the cameras ([Your own cameras](own-cameras.md)).
+- **The options** of a live run: `--cameras 0 2` and `--subject FILE` in place of
+  the settings' cameras and person, and `--replay DIR`, recordings as if live.
 - **The recordings** of a live run: the same files, in `output/<no_trial>/`
   ([Recording](live.md#recording)).
 
 ## What differs between the two live runs
 
-| | In the browser | With ROS 2 |
+| | In the browser | With ROS 2 (`--ros`) |
 |---|---|---|
 | Results go to | the page and the recordings | topics, TF, a URDF of the person, and the recordings |
-| Cameras: `cameras` in `settings.py`, or | `--cameras 0 2` | `cameras:='0 2'` |
-| The person: `settings.py`, or their file | `--subject FILE` | `subject:=FILE` |
 | Start and stop the CSV files | the keys `s` and `q` | the service `/rtcosmik/record` |
 | Calibrate the model on a new person | the key `c` | the service `/rtcosmik/recalibrate` |
-| Replay recordings as if live | `--online --replay DIR` | `replay_dir:=DIR` |
 | The body's collision capsules | no | yes |
 
 **Run one of the two at a time.** Each opens the cameras itself, and a camera

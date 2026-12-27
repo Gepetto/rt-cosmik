@@ -131,4 +131,4 @@ asks: with `preset = "budget"` only the shorter horizon (`N = 2`) applies.
 - **Fewer cameras** mean less work per frame: each view is detected and cropped.
 
 The TensorRT engines are built for the GPU they run on, by
-`scripts/bash/fetch_models.sh` (see [Installation](installation.md#models)).
+`./rtcosmik setup` (see [Installation](installation.md#models-and-solver)).

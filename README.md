@@ -109,22 +109,21 @@ can use **Dev Containers: Reopen in Container** instead.
 **2. Download the models and generate the solver.** Once, inside the container:
 
 ```bash
-# the pose estimator and the person detector
-scripts/bash/fetch_models.sh
-# the inverse kinematics solver
-python3 scripts/python/core/run_ocp_codegen.py --backend acados --profile realtime
+./rtcosmik setup
 ```
 
-The first downloads the network weights and builds the TensorRT engines for
+It prepares what [`settings.py`](settings.py) selects, here the defaults. It
+downloads the network weights and builds the TensorRT engines for
 this GPU: the detector's, for each camera count and for tiled detection, and
-NLF's. The second generates and compiles the solver, one per preset, in about
-two minutes.
+NLF's. It then generates and compiles the inverse kinematics solver, one per
+preset, in about two minutes. Run it again after changing `settings.py`: what is
+ready is kept.
 
 **3. Run the sample.**
 
 ```bash
-scripts/bash/fetch_sample.sh
-python3 scripts/python/core/run_pipeline.py \
+./rtcosmik sample
+./rtcosmik offline \
     --dataset data/comfi_sample --participant 2112 --task RobotWelding
 ```
 
@@ -141,7 +140,7 @@ until Enter. From another computer, forward its port over SSH:
 marker-based reference of the same trial:
 
 ```bash
-python3 scripts/python/eval/compare_to_mocap.py \
+./rtcosmik compare \
     --reference data/comfi_sample/mocap/aligned/2112/RobotWelding \
     rt-cosmik=output/2112/RobotWelding/4cam_mhe_acados \
     --plots output/2112/eval
@@ -185,20 +184,20 @@ place them for what you measure (from the paper's evaluation; see
   cameras side by side double the position error.
 
 **2. Calibrate them.** [Calibration](docs/calibration.md) has the checkerboard
-and the wand to print, and shows how to use them. Set their dimensions in
-`settings.py`. Then, in the container:
+and the wand to print, and shows how to use them. In `settings.py`, set their dimensions, and
+`cameras` to your cameras' ids: the `/dev/video<id>` numbers, for instance
+`(0, 2)`. Then, in the container:
 
 ```bash
 # checkerboard: each camera, then the camera pairs
-python3 scripts/python/calibration/calibrate_cameras.py --cameras 0 2 4 6
+./rtcosmik calibrate cameras
 # wand: the world frame on the floor (add --robot to put it at the robot base)
-python3 scripts/python/calibration/set_world_frame.py --cameras 0 2 4 6
+./rtcosmik calibrate world
 ```
 
 The calibration is written to `config/cam_params/`, where RT-COSMIK reads it
-(see [Your own cameras](docs/own-cameras.md)). Camera ids are the
-`/dev/video<id>` numbers when you calibrate; the calibration records which USB
-port each camera is on, so a recabled rig is recognised later.
+(see [Your own cameras](docs/own-cameras.md)). It records which USB port each
+camera is on, so a recabled rig is recognised later.
 
 **3. Say who is in front of the cameras.** Set `human_height` (m),
 `human_weight` (kg) and `human_gender` (`'m'` or `'f'`) in `settings.py`.
@@ -206,7 +205,7 @@ port each camera is on, so a recabled rig is recognised later.
 **4. Run live.**
 
 ```bash
-python3 scripts/python/core/run_pipeline.py --online --cameras 0 2 4 6
+./rtcosmik live
 ```
 
 Stand still and fully in view for a second when it starts: the model is fitted
@@ -221,15 +220,17 @@ The results are written from the start; with `record_on_start = False`, press
 `s` in the terminal to start them and `q` to stop. The videos cover the whole
 session either way.
 
-None of this uses ROS. To publish the results to other robot software, launch the
-ROS 2 node in [`ros2/rtcosmik_ros`](ros2/rtcosmik_ros) instead: it runs this same
-pipeline. [Ways to run RT-COSMIK](docs/running.md) compares the two.
+None of this uses ROS. To publish the results to other robot software, run
+`./rtcosmik live --ros` instead: this same pipeline, in the ROS 2 node of
+[`ros2/rtcosmik_ros`](ros2/rtcosmik_ros).
+[Ways to run RT-COSMIK](docs/running.md) compares the two.
 
 ## Configuration
 
 All configuration lives in [`settings.py`](settings.py), which lists every
 setting with what it does and its default: to change one, remove the `# ` in
-front of its line and edit the value. Command-line arguments only say which data
+front of its line and edit the value, then run `./rtcosmik setup`, which prepares
+what the settings need. Command-line arguments only say which data
 to process. The settings you are most likely to change:
 
 | Setting | Default | What it does |
@@ -241,12 +242,12 @@ to process. The settings you are most likely to change:
 | `SAVE_VID`, `SAVE_CSV`, `record_on_start` | `True`, `True`, `True` | What a live run records, and whether it starts at once. |
 | `filter_type` | `"one_euro"` | The landmarks' filter: One-Euro, 1 Hz at rest and faster with speed; or `"lowpass"`, a 10 Hz Butterworth (`cutoff_freq`). |
 | `ik_type` | `"mhe"` | Moving-horizon inverse kinematics, or `"sbs"` to solve each frame on its own. |
-| `mhe_backend`, `mhe_profile` | `"acados"`, `"realtime"` | Solver, and its speed/accuracy trade-off. Regenerate the solver after changing them. |
-| `yolo_model` | `"yolov10n"` | Person detector. Run `fetch_models.sh` again after changing it. |
+| `mhe_backend`, `mhe_profile` | `"acados"`, `"realtime"` | Solver, and its speed/accuracy trade-off. Run `./rtcosmik setup` after changing them. |
+| `yolo_model` | `"yolov10n"` | Person detector. Run `./rtcosmik setup` after changing it. |
 
 The solver has to be regenerated after a change to what it is built from (the
-time step `fs`, the horizon `N`, the estimated landmarks): `run_ocp_codegen.py
---check` says whether it is up to date, and the pipeline refuses a stale one.
+time step `fs`, the horizon `N`, the estimated landmarks): `./rtcosmik setup`
+does it when needed, and the pipeline refuses a stale one.
 
 ## Accuracy
 

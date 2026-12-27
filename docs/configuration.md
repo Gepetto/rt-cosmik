@@ -13,6 +13,9 @@ class Settings(DefaultSettings):
     cameras = (0, 2)
 ```
 
+Then run `./rtcosmik setup`: it prepares the models and the solver the settings
+select, and keeps what is ready. Every command reads this file.
+
 The lines left commented keep their default. The defaults are in effect from
 `rtcosmik.config_loader.DefaultSettings`; the tests check that `settings.py` and
 the tables below show them. Command-line arguments only say which data to
@@ -103,11 +106,11 @@ save per frame: [Throughput](throughput.md).
 
 | Setting | Default | Meaning |
 |---|---|---|
-| `yolo_model` | `"yolov10n"` | Person detector. Run `fetch_models.sh` again after changing it. |
+| `yolo_model` | `"yolov10n"` | Person detector. Run `./rtcosmik setup` after changing it. |
 | `yolo_conf` | `0.2` | Minimum detection confidence. |
-| `yolo_imgsz` | `640` | Detector input size (pixels), a multiple of 32. The detector engines are built at this size: run `fetch_models.sh` again after changing it. |
+| `yolo_imgsz` | `640` | Detector input size (pixels), a multiple of 32. The detector engines are built at this size: run `./rtcosmik setup` after changing it. |
 | `detection_mode` | `"tiled"` | How the detector sees the views: `"tiled"`, all the views shrunk into one image, in one call; or `"per_view"`, one image per view. Tiled detection applies to 2 to 4 cameras; 1, 5 or 6 are detected per view, which the log says at startup. |
-| `yolo_tiled_imgsz` | `(736, 1280)` | (height, width) of the tiled detector image, multiples of 32. Up to four 1280 x 720 views, 736 x 1280 keeps each at the scale per-view detection gives it. Run `fetch_models.sh` again after changing it. |
+| `yolo_tiled_imgsz` | `(736, 1280)` | (height, width) of the tiled detector image, multiples of 32. Up to four 1280 x 720 views, 736 x 1280 keeps each at the scale per-view detection gives it. Run `./rtcosmik setup` after changing it. |
 | `detection_trigger` | `"every_frame"` | When the detector runs: `"every_frame"`; or `"when_lost"`, on the first frame and when a view loses the person. In between, each view's box follows NLF's keypoints of the previous frame, enlarged to the size the detector's boxes have (a relation fitted on COMFI), so most frames skip the detector. When a view loses the person (its box leaves the image, or NLF's uncertainty says the box holds nobody, a view then reported as `none` with either trigger), the detector runs on the next frames until it finds the person again. InstantHMR (`pose_estimator`) cannot tell when a view loses the person: with it the detector runs on every frame, and the startup message says so. |
 | `nlf_indices` | 43 vertex indices | Points of the SMPL-X template NLF is queried at, one per landmark of `marker_names`. |
 | `nlf_backend` | `"tensorrt"` | How NLF runs: `"tensorrt"`, its crop network as a TensorRT engine at `nlf_engine_path`, which `fetch_models.sh` builds for this GPU ([installation](installation.md#nlf-engine)); or `"torchscript"`, the released model, the reference. The TensorRT backend takes at most 8 cameras. |
@@ -181,8 +184,7 @@ lost when the frames are skipped, whichever filter runs.
 The solver must be regenerated after a change to what it is built from: `fs`,
 `N`, the profile, the estimated landmarks (`marker_names`), or `hand_estimator`,
 whose hands have a solver of their own.
-`run_ocp_codegen.py --check` says whether it is up to date, and the pipeline
-refuses a stale one.
+`./rtcosmik setup` does it when needed, and the pipeline refuses a stale one.
 
 ## Landmarks and outputs
 

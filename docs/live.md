@@ -3,11 +3,12 @@
 Running RT-COSMIK on cameras: which cameras it opens, how it records, how to
 test the live path without a rig, and how to read its timings. Calibrate the
 cameras first (see [Your own cameras](own-cameras.md) and
-[Data format and camera conventions](data-format.md)). This run does not use ROS:
+[Data format and camera conventions](data-format.md)), and set `cameras` and the
+person in `settings.py`. This run does not use ROS:
 [Ways to run RT-COSMIK](running.md) says which command does what.
 
 ```bash
-python3 scripts/python/core/run_pipeline.py --online --cameras 0 2 4 6
+./rtcosmik live
 ```
 
 The session prints the URL of its viewer, <http://127.0.0.1:8080>. Stand still
@@ -51,7 +52,7 @@ the `camera_<id>` of the calibration files. RT-COSMIK lists the attached
 devices, works out which calibrated camera each one is, and opens only the ones
 requested, in the requested order:
 
-- With a `cameras.yaml` in the calibration (`calibrate_cameras.py` writes one), each
+- With a `cameras.yaml` in the calibration (`calibrate cameras` writes one), each
   device is recognised by its USB port, so a camera keeps its calibration when
   the rig is recabled or the computer rebooted.
 - Without it, the id is the `/dev/video<id>` number.
@@ -78,7 +79,7 @@ changed little: 29 to 28 mm.
 
 1. Calibrate it alone, held in the hand, with the
    [checkerboard](calibration.md#the-checkerboard):
-   `calibrate_cameras.py --cameras 4 --no-pairs`.
+   `./rtcosmik calibrate cameras --cameras 4 --no-pairs`.
 2. In `settings.py`: `hand_estimator = "fah"`, `worn_camera = 4`, and in
    `cameras` the fixed ones only, one or more, with their calibration.
 3. Lay the [wand](calibration.md#the-wand) on the work surface, its marker up,
@@ -253,7 +254,7 @@ Recordings can be replayed through the *live* path — the same camera processes
 barrier, shared buffers and pipeline, with files standing in for devices:
 
 ```bash
-python3 scripts/python/core/run_pipeline.py --online \
+./rtcosmik live \
   --replay     <dataset>/videos/<participant>/<task> \
   --cam-params <dataset>/cam_params/<participant> \
   --subject    <dataset>/metadata/<participant>.yaml \

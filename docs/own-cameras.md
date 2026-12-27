@@ -50,20 +50,22 @@ Then place the cameras for what you measure (from the paper's evaluation; see
 
 A checkerboard places the cameras, and a wand sets the world frame.
 [Calibration](calibration.md) has both to print, with their dimensions, and
-shows on video how to use them. In short, in the container, with a display:
+shows on video how to use them. Set `cameras` in `settings.py` to the ids of
+yours, the `/dev/video<id>` numbers, for instance `(0, 2, 4, 6)`. Then, in the
+container, with a display:
 
 ```bash
 # checkerboard: each camera, then the camera pairs
-python3 scripts/python/calibration/calibrate_cameras.py --cameras 0 2 4 6
+./rtcosmik calibrate cameras
 # wand: the world frame on the floor (add --robot to put it at the robot base)
-python3 scripts/python/calibration/set_world_frame.py --cameras 0 2 4 6
+./rtcosmik calibrate world
 ```
 
 The calibration is written to `config/cam_params/`, where RT-COSMIK reads it.
 
-`calibrate_cameras.py` records the USB port behind each camera in
-`cameras.yaml`, and both scripts find the cameras by it, as live runs do: after
-recabling or a reboot, `set_world_frame.py` still pairs each view with its own
+`calibrate cameras` records the USB port behind each camera in
+`cameras.yaml`, and both commands find the cameras by it, as live runs do: after
+recabling or a reboot, `calibrate world` still pairs each view with its own
 intrinsics, and calibrating some cameras again (`--cameras 2`) takes the same
 cameras and keeps the others' entries.
 
@@ -72,22 +74,20 @@ across the workspace, can be placed from
 [a person walking](calibration.md#without-a-checkerboard-from-a-person-walking)
 instead.
 
-Camera ids are the `/dev/video<id>` numbers when you calibrate; the
-calibration also records which USB port each camera is on, so a recabled rig is
-recognised later (see [Live capture](live.md#which-cameras-are-used)). The
+A camera keeps the id it was calibrated with, even when a recabled rig gives it
+another number (see [Live capture](live.md#which-cameras-are-used)). The
 format of the calibration is described in
 [Data format and camera conventions](data-format.md).
 
 ## 3. Say who is in front of the cameras
 
 Set `human_height` (m), `human_weight` (kg) and `human_gender` (`'m'` or `'f'`)
-in `settings.py`, and `cameras` to the ids you calibrated, for instance
-`(0, 2, 4, 6)`.
+in `settings.py`.
 
 ## 4. Run live
 
 ```bash
-python3 scripts/python/core/run_pipeline.py --online --cameras 0 2 4 6
+./rtcosmik live
 ```
 
 Stand still and fully in view for a second when it starts: the model is fitted
@@ -105,5 +105,5 @@ and `q` to stop. The videos cover the whole session either way.
 Recording, replays of recordings through the live path, and the timings the
 pipeline prints are covered in [Live capture](live.md).
 
-To publish the results to other robot software, see
+To publish the results to other robot software, `./rtcosmik live --ros`: see
 [Publish to ROS 2](howto/ros2.md).

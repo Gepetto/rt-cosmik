@@ -28,22 +28,21 @@ Code users can use **Dev Containers: Reopen in Container** instead.
 Once, inside the container:
 
 ```bash
-# the pose estimator and the person detector
-scripts/bash/fetch_models.sh
-# the inverse kinematics solver
-python3 scripts/python/core/run_ocp_codegen.py --backend acados --profile realtime
+./rtcosmik setup
 ```
 
-The first downloads the network weights and builds the TensorRT engines for
+It prepares what [`settings.py`](configuration.md) selects, here the defaults. It
+downloads the network weights and builds the TensorRT engines for
 this GPU: the detector's, for each camera count and for tiled detection, and
-NLF's. The second generates and compiles the solver, one per preset, in
-about two minutes.
+NLF's. It then generates and compiles the inverse kinematics solver, one per
+preset, in about two minutes. Run it again after changing `settings.py`: what is
+ready is kept.
 
 ## 3. Run the sample
 
 ```bash
-scripts/bash/fetch_sample.sh
-python3 scripts/python/core/run_pipeline.py \
+./rtcosmik sample
+./rtcosmik offline \
     --dataset data/comfi_sample --participant 2112 --task RobotWelding
 ```
 
@@ -71,7 +70,7 @@ Their columns, units and frames are described in
 The sample includes the marker-based reference of the same trial:
 
 ```bash
-python3 scripts/python/eval/compare_to_mocap.py \
+./rtcosmik compare \
     --reference data/comfi_sample/mocap/aligned/2112/RobotWelding \
     rt-cosmik=output/2112/RobotWelding/4cam_mhe_acados \
     --plots output/2112/eval

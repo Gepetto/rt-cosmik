@@ -11,7 +11,8 @@ tracks changes to the toolbox without being edited.
 
 ## Build and run
 
-This package lives in RT-COSMIK's repository, in `ros2/rtcosmik_ros`. Build it
+This package lives in RT-COSMIK's repository, in `ros2/rtcosmik_ros`. From the
+checkout, `./rtcosmik live --ros` builds and launches it. Or build it yourself,
 from any colcon workspace `<ws>`:
 
 ```bash
@@ -25,8 +26,7 @@ stop at RT-COSMIK's own `setup.py` and never find this package.
 
 RT-COSMIK must be importable by ROS's Python (`scripts/bash/setup_env.sh`, as
 root, in the rt-cosmik checkout: ROS's setuptools is too old for `pip install -e .`), its
-models fetched (`scripts/bash/fetch_models.sh`), and — for `ik_type = "mhe"` —
-its OCP generated (`scripts/python/core/run_ocp_codegen.py`). `ffmpeg` must be on
+models fetched and its solver generated (`./rtcosmik setup`). `ffmpeg` must be on
 `PATH`: cameras are opened through it, not OpenCV.
 
 RT-COSMIK's Docker image has all of this, and ROS 2 Humble: there, `<ws>` is
@@ -129,7 +129,7 @@ lands on.
 This exercises the software path, not the capture hardware: every file source is
 always ready, so the barrier never waits and real inter-camera skew is invisible.
 
-RT-COSMIK's sample trial (`scripts/bash/fetch_sample.sh` in rt-cosmik) replays as
+RT-COSMIK's sample trial (`./rtcosmik sample` in rt-cosmik) replays as
 is with the default `settings.cameras = (0, 2, 4, 6)`. The subject comes from
 `settings.py`, or from the participant's own file, as here.
 

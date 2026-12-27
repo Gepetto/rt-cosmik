@@ -102,17 +102,17 @@ generated once for everybody; a new person only changes its parameters. See
 
 ## Live and offline
 
-**Live** (`run_pipeline.py --online`, or the ROS 2 node), the work is split
+**Live** (`./rtcosmik live`, in the browser or with `--ros`), the work is split
 across processes. One process per camera reads it through ffmpeg into shared
 memory, keeping only its newest frame, and records its stream as is when
 recording is on. A single pipeline
 process runs the detector and the pose estimator on the GPU and the inverse
 kinematics on the CPU. It always takes the latest image of every camera: when
 processing falls behind, frames are skipped rather than queued, so the delay
-does not grow. `run_pipeline.py` serves a 3D viewer in the browser; the ROS 2
-node shows RViz. See [Live capture](live.md).
+does not grow. The results show in a 3D viewer in the browser or, with ROS 2, in
+RViz. See [Live capture](live.md).
 
-**Offline** (`run_pipeline.py --dataset ...`), the same stages run one after
+**Offline** (`./rtcosmik offline --dataset ...`), the same stages run one after
 the other over recorded videos, every frame is processed, and results are
 written per trial, ready to be compared with motion capture. See
 [Recorded data and evaluation](offline.md).

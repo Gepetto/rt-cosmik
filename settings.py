@@ -6,6 +6,9 @@ the lines you leave commented keep their default. RT-COSMIK checks this file
 when it starts: it stops on a misspelled setting or a value it does not accept,
 and otherwise says which settings differ from their default.
 
+After a change, run ./rtcosmik setup: it prepares the models and the solver the
+settings below select, and keeps what is ready. Every command reads this file.
+
 docs/configuration.md explains the settings further. Another file written the
 same way can be used for a run: point RTCOSMIK_SETTINGS_PATH at it.
 """
@@ -40,16 +43,14 @@ class Settings(DefaultSettings):
     # The cameras to use, by calibration id (camera_<id>: the /dev/video number
     # each was calibrated as, found again by USB port), in order; the first with
     # a world pose is the reference of the triangulated points. Each must be
-    # calibrated, and the detector engines built for this many cameras
-    # (fetch_models.sh).
-    # --cameras overrides it.
+    # calibrated. --cameras overrides it.
     # cameras = (0, 2, 4, 6)
     # A camera the person wears on the head, by its calibration id too, not one
     # of the above: one more view of the hands, in live runs (docs/live.md, "A
     # worn camera"). Needs hand_estimator, and the wand's marker lying in the scene.
     # worn_camera = None
     # The frame rate. The moving-horizon solver is generated for it: run
-    # run_ocp_codegen.py after changing it.
+    # ./rtcosmik setup after changing it.
     # fs = 40                           # Hz
     # The image the cameras stream: its size, and its format.
     # width = 1280
@@ -91,16 +92,15 @@ class Settings(DefaultSettings):
     # wand_marker_id = 20
 
     ### PERSON DETECTION #######################################################
-    # The detector: fetch_models.sh downloads them all and builds the engines
-    # of this one; run it again after changing it.
+    # The detector: run ./rtcosmik setup after changing it.
     # yolo_model = "yolov10n"           # or "yolo11n", "yolo26n"
     # yolo_conf = 0.2                   # minimum detection confidence
     # The detector's image size, in pixels, a multiple of 32. The engines are
-    # built for it: run fetch_models.sh again after changing it.
+    # built for it: run ./rtcosmik setup after changing it.
     # yolo_imgsz = 640
     # "tiled": all the views shrunk into one image of yolo_tiled_imgsz (height,
     # width, multiples of 32), one detector call, for 2 to 4 cameras (1, 5 or 6
-    # are detected per view); or "per_view". fetch_models.sh builds both.
+    # are detected per view); or "per_view".
     # detection_mode = "tiled"          # "tiled" or "per_view"
     # yolo_tiled_imgsz = (736, 1280)
     # "every_frame"; or "when_lost": the detector on the first frame and when a
@@ -111,7 +111,7 @@ class Settings(DefaultSettings):
 
     ### POSE ESTIMATION ########################################################
     # "tensorrt" runs NLF's crop network as a TensorRT engine, at
-    # nlf_engine_path, which fetch_models.sh builds for this GPU; "torchscript"
+    # nlf_engine_path, which ./rtcosmik setup builds for this GPU; "torchscript"
     # runs the released NLF model, the reference.
     # nlf_backend = "tensorrt"          # "tensorrt" or "torchscript"
     # nlf_path = None                   # None: weights/nlf/nlf_s_multi_0.2.2.torchscript
@@ -121,14 +121,14 @@ class Settings(DefaultSettings):
     # "nlf", or "instanthmr": InstantHMR's landmarks after the same detection,
     # without uncertainties (the views are averaged, and its detector runs on
     # every frame, as nothing tells when a view loses the person). Its files: run
-    # scripts/bash/fetch_instanthmr.sh. The weights come under the SAM License;
+    # ./rtcosmik setup. The weights come under the SAM License;
     # "medium" is for non-commercial use only.
     # pose_estimator = "nlf"            # "nlf" or "instanthmr"
     # instanthmr_model = "medium-commercial"  # or "medium"
     # instanthmr_dir = None             # None: weights/instanthmr
     # None, or "fah": each hand's 21 joints from FAH (FAH-S on TensorRT) in the
     # views that saw the person, written after the body's in markers.csv. Its
-    # files: scripts/bash/fetch_fah.sh, into fah_dir. The FAH weights are for
+    # files: run ./rtcosmik setup. The FAH weights are for
     # non-commercial research only.
     # hand_estimator = None             # None or "fah"
     # fah_dir = None                    # None: weights/fah
@@ -158,12 +158,12 @@ class Settings(DefaultSettings):
     # The moving horizon's solver, "acados" or "fatrop" (the reference acados
     # is compared with), and its profile: "realtime" bounds the cost of a frame,
     # "accurate" converges fully. Each is generated apart, for N frames: run
-    # run_ocp_codegen.py after changing any of the three.
+    # ./rtcosmik setup after changing any of the three.
     # mhe_backend = "acados"            # "acados" or "fatrop"
     # mhe_profile = "realtime"          # "realtime" or "accurate"
     # N = 10                            # frames the horizon fits at once
     # cost_weights = [1, 1e-3, 1e-5]    # landmarks, state, acceleration
-    # fatrop only: "c" loads the solver run_ocp_codegen.py compiled under the
+    # fatrop only: "c" loads the solver ./rtcosmik setup compiled under the
     # solvers' folder (acados_export_dir), in fatrop/; "python" runs the CasADi
     # function directly.
     # ik_code = "c"                     # "c" or "python"

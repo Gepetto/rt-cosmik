@@ -6,12 +6,20 @@ rest of a robot's software. It is a thin wrapper: cameras, calibration,
 inverse kinematics and recording are RT-COSMIK's own, configured by the same
 `settings.py`. Its [README](https://github.com/Gepetto/rt-cosmik/tree/main/ros2/rtcosmik_ros#readme)
 has the details; this page is the short version. The node runs only when you
-launch it, in place of `run_pipeline.py --online`, not beside it: see
+ask for it, in place of the run in the browser, not beside it: see
 [Ways to run RT-COSMIK](../running.md).
 
 ## Build and run
 
 RT-COSMIK's Docker image has ROS 2 Humble. In the container:
+
+```bash
+./rtcosmik live --ros
+```
+
+This builds the package, in about a second, and launches the node with what
+`settings.py` says. To build and launch it yourself, for instance from another
+launch file:
 
 ```bash
 cd /root/workspace/ros_ws
@@ -26,13 +34,14 @@ local to the container: rebuild it in each new container. Outside Docker, build
 from any colcon workspace the same way, with the path of your checkout's
 `ros2/`.
 
-The node opens the cameras of `settings.cameras`, as `run_pipeline.py --online`
+The node opens the cameras of `settings.cameras`, as a run in the browser
 does (see [Live capture](../live.md#which-cameras-are-used)), and starts RViz
 once the model is calibrated on the person in front of the cameras. Other cameras,
-and the person's file (`height`, `weight`, `gender`) in place of the settings', as
-`--cameras` and `--subject` there:
+and the person's file (`height`, `weight`, `gender`) in place of the settings':
 
 ```bash
+./rtcosmik live --ros --cameras 0 2 --subject /path/to/person.yaml
+# or
 ros2 launch rtcosmik_ros start.launch.py cameras:='0 2' subject:=/path/to/person.yaml
 ```
 
@@ -195,13 +204,13 @@ Recordings replay through the node as if they were cameras. The
 [sample trial](../getting-started.md) works as is, with the default `cameras`:
 
 ```bash
-ros2 launch rtcosmik_ros start.launch.py \
-    replay_dir:=/root/workspace/rt-cosmik/data/comfi_sample/videos/2112/RobotWelding \
-    cam_calib_path:=/root/workspace/rt-cosmik/data/comfi_sample/cam_params/2112
+./rtcosmik live --ros \
+    --replay data/comfi_sample/videos/2112/RobotWelding \
+    --cam-params data/comfi_sample/cam_params/2112 \
+    --subject data/comfi_sample/metadata/2112.yaml
 ```
 
-The person's height, mass and sex come from `settings.py`; for the sample's
-participant, add `subject:=/root/workspace/rt-cosmik/data/comfi_sample/metadata/2112.yaml`.
+Without `--subject`, the person's height, mass and sex come from `settings.py`.
 
 ## Checking what the bridge publishes
 

@@ -10,7 +10,7 @@ examples below use COMFI participant `1012`, task `Lifting`; the
 ## Run one trial
 
 ```bash
-python3 scripts/python/core/run_pipeline.py \
+./rtcosmik offline \
     --dataset /path/to/COMFI --participant 1012 --task Lifting
 ```
 
@@ -83,7 +83,7 @@ not a dataset trial (`--trial-dir`, `--videos`) show the body, the landmarks
 and the cameras alone. For example:
 
 ```bash
-python3 scripts/python/core/run_pipeline.py --dataset /path/to/COMFI \
+./rtcosmik offline --dataset /path/to/COMFI \
     --participant 1012 --task RobotWelding --no-save
 # open the printed http://127.0.0.1:8080 URL
 COMFI_ROOT=/path/to/COMFI python3 -m pytest tests/unit/viewer/test_comfi_scene.py
@@ -92,7 +92,7 @@ COMFI_ROOT=/path/to/COMFI python3 -m pytest tests/unit/viewer/test_comfi_scene.p
 Fully explicit paths work for data outside the shorthand layout:
 
 ```bash
-python3 scripts/python/core/run_pipeline.py \
+./rtcosmik offline \
     --cam-params CAL/S03 --trial-dir VIDEO/S03/Lifting --subject META/S03.yaml
 ```
 
@@ -105,12 +105,12 @@ A single camera is supported - there is nothing to triangulate, so the metric
 ```bash
 # produce one run per setup (variant directories keep them apart)
 for cams in "0" "0 2" "0 2 4 6"; do
-  python3 scripts/python/core/run_pipeline.py --dataset /path/to/COMFI \
+  ./rtcosmik offline --dataset /path/to/COMFI \
       --participant 1012 --task Lifting --cameras $cams
 done
 
 # compare them all against mocap: tables, figures and the 3D view
-python3 scripts/python/eval/compare_to_mocap.py \
+./rtcosmik compare \
     --reference /path/to/COMFI/mocap/aligned/1012/Lifting \
     1cam=output/1012/Lifting/1cam_mhe_acados \
     2cam=output/1012/Lifting/2cam_mhe_acados \
@@ -122,7 +122,7 @@ Any labels work, so the same command compares IK methods instead of camera
 counts:
 
 ```bash
-python3 scripts/python/eval/compare_to_mocap.py \
+./rtcosmik compare \
     --reference /path/to/COMFI/mocap/aligned/1012/Lifting \
     sbs=output/1012/Lifting/4cam_sbs \
     mhe=output/1012/Lifting/4cam_mhe_acados \
@@ -190,7 +190,7 @@ There is no batch script; a shell loop does the job.
 ```bash
 for p in $(ls /path/to/COMFI/videos); do
   for t in $(ls /path/to/COMFI/videos/$p); do
-    python3 scripts/python/core/run_pipeline.py \
+    ./rtcosmik offline \
         --dataset /path/to/COMFI --participant $p --task $t || echo "FAILED $p/$t"
   done
 done

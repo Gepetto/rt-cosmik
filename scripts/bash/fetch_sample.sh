@@ -40,5 +40,5 @@ SHOWN="${SAMPLE#"${ROOT_DIR}/"}"
 cat <<EOF
 
 Run RT-COSMIK on it:
-  python3 scripts/python/core/run_pipeline.py --dataset ${SHOWN} --participant 2112 --task RobotWelding
+  ./rtcosmik offline --dataset ${SHOWN} --participant 2112 --task RobotWelding
 EOF

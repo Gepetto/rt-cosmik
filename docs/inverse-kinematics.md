@@ -246,7 +246,9 @@ body's, without hands.
 ## Generating the solver
 
 Only for `ik_type = "mhe"`. Like the detector engines, these are compiled
-artefacts: generated once, gitignored, never committed.
+artefacts: generated once, gitignored, never committed. `./rtcosmik setup`
+generates the one `settings.py` selects, when the present one no longer matches;
+by hand:
 
 ```bash
 python3 scripts/python/core/run_ocp_codegen.py                 # everything

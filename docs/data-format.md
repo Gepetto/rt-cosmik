@@ -135,15 +135,15 @@ coordinates.
 
 ## Calibrating a rig
 
-The calibration scripts write this layout into `config/cam_params/`
+The calibration commands write this layout into `config/cam_params/`
 (see [Your own cameras](own-cameras.md#2-calibrate-them)):
 
 ```bash
-python3 scripts/python/calibration/calibrate_cameras.py --cameras 0 2 4 6
-python3 scripts/python/calibration/set_world_frame.py   --cameras 0 2 4 6
+./rtcosmik calibrate cameras
+./rtcosmik calibrate world
 ```
 
-`calibrate_cameras.py` also records a `cameras.yaml` naming the USB port behind each camera id.
+`calibrate cameras` also records a `cameras.yaml` naming the USB port behind each camera id.
 Live runs match on it instead of trusting the v4l2 index, so a recabled rig is
 remapped rather than silently paired with the wrong calibration. See
 [Live capture](live.md#which-cameras-are-used).
