@@ -10,7 +10,7 @@ Z = X x Y (the person's right: radial on the right hand, ulnar on the left).
 A marker frame sits at each of the hand estimator's joints
 (:data:`~rtcosmik.hands.stream.HAND_MARKERS`).
 """
-import hppfcl
+import coal
 import numpy as np
 import pinocchio as pin
 
@@ -353,7 +353,7 @@ def _capsule(start, end, radius, sides=12, rings=3):
             a, b, c, d = at(circle, k), at(circle, k + 1), at(circle + 1, k), at(circle + 1, k + 1)
             triangles += [(a, b, d), (a, d, c)]
     triangles += [(last, at(len(circles) - 1, k), at(len(circles) - 1, k + 1)) for k in range(sides)]
-    mesh = hppfcl.BVHModelOBBRSS()
+    mesh = coal.BVHModelOBBRSS()
     mesh.beginModel(len(triangles), len(vertices))
     mesh.addVertices(np.array(vertices))
     mesh.addTriangles(np.array(triangles))

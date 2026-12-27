@@ -21,14 +21,14 @@ ADD https://github.com/meco-group/fatrop/archive/${FATROP_REV}.tar.gz /fatrop.ta
 ARG CASADI_VERSION=3.7.2
 ADD https://github.com/casadi/casadi/archive/refs/tags/${CASADI_VERSION}.tar.gz /casadi.tar.gz
 
-ARG PINOCCHIO_VERSION=3.9.0
-ADD --checksum=sha256:60553630d83de492bc0cf1126add2acc591c87f1bc8ea7f70693e7563fc103a3 \
+ARG PINOCCHIO_VERSION=4.2.0
+ADD --checksum=sha256:2c365a54e800238c8696fd95a7f9a336dd409f1fb418e16817add7842e0b7afe \
     https://github.com/stack-of-tasks/pinocchio/releases/download/v${PINOCCHIO_VERSION}/pinocchio-${PINOCCHIO_VERSION}.tar.gz /pinocchio.tar.gz
 
-# Includes the human model's trunk fix (PR #387), before loader changes that
-# require a newer Pinocchio. Keep its CMake submodule at the matching revision.
-ARG EXAMPLE_ROBOT_DATA_REV=9c202b1f38ba38b02e2c70e19364ea9e3f4407d5
-ADD https://github.com/Gepetto/example-robot-data/archive/${EXAMPLE_ROBOT_DATA_REV}.tar.gz /example-robot-data.tar.gz
+# The human model with hands and toes, on a fork until Gepetto's repository has
+# it. Its build would fetch the CMake modules itself: they are pinned here.
+ARG EXAMPLE_ROBOT_DATA_REV=0a054d1bc137925376f992f7f8f946e1ebad4eab
+ADD https://github.com/MaximeSabbah/example-robot-data/archive/${EXAMPLE_ROBOT_DATA_REV}.tar.gz /example-robot-data.tar.gz
 ARG EXAMPLE_ROBOT_DATA_CMAKE_REV=330567ca8c9b342952222a1311a54dbb7ed6608f
 ADD https://github.com/jrl-umi3218/jrl-cmakemodules/archive/${EXAMPLE_ROBOT_DATA_CMAKE_REV}.tar.gz /example-robot-data-cmake.tar.gz
 
@@ -74,8 +74,6 @@ RUN --mount=type=cache,sharing=locked,target=/var/cache/apt \
     && update-locale LANG=en_US.UTF-8 LC_ALL=en_US.UTF-8 \
     && add-apt-repository -y -n universe
 
-# Pinocchio 3.9 needs the hpp-fcl interface. ROS's coal binary does not enable
-# that compatibility layer, so use the packaged HPP-FCL instead.
 RUN --mount=type=cache,sharing=locked,target=/var/cache/apt \
     --mount=type=cache,sharing=locked,target=/var/lib/apt \
     --mount=type=bind,from=sources,source=/ros2-apt-source.deb,target=/tmp/ros2-apt-source.deb \
@@ -84,7 +82,7 @@ RUN --mount=type=cache,sharing=locked,target=/var/cache/apt \
     && DEBIAN_FRONTEND=noninteractive apt-get install -qqy --no-install-recommends \
         ros-${ROS_DISTRO}-ros-base ros-dev-tools \
         ros-${ROS_DISTRO}-rviz2 ros-${ROS_DISTRO}-robot-state-publisher \
-        ros-${ROS_DISTRO}-eigenpy ros-${ROS_DISTRO}-hpp-fcl \
+        ros-${ROS_DISTRO}-eigenpy ros-${ROS_DISTRO}-coal \
         python3-rosdep python3-colcon-common-extensions python3-vcstool \
     && printf '/opt/ros/%s/lib\n' "${ROS_DISTRO}" > /etc/ld.so.conf.d/ros.conf \
     && ldconfig \
@@ -224,15 +222,16 @@ RUN --mount=type=bind,from=sources,source=/pinocchio.tar.gz,target=/tmp/source.t
 RUN --mount=type=bind,from=sources,source=/example-robot-data.tar.gz,target=/tmp/source.tar.gz \
     --mount=type=bind,from=sources,source=/example-robot-data-cmake.tar.gz,target=/tmp/cmake.tar.gz \
     --mount=type=cache,id=rt-cosmik-ccache,target=/root/.cache/ccache \
-    mkdir -p /tmp/example-robot-data/cmake \
+    mkdir /tmp/example-robot-data /tmp/cmake \
     && tar -xzf /tmp/source.tar.gz -C /tmp/example-robot-data --strip-components=1 \
-    && tar -xzf /tmp/cmake.tar.gz -C /tmp/example-robot-data/cmake --strip-components=1 \
+    && tar -xzf /tmp/cmake.tar.gz -C /tmp/cmake --strip-components=1 \
     && cmake -S /tmp/example-robot-data -B /tmp/example-robot-data/build ${CMAKE_ARGS} \
+        -DFETCHCONTENT_SOURCE_DIR_JRL-CMAKEMODULES=/tmp/cmake \
         -DBUILD_TESTING=OFF -DPython_EXECUTABLE="${VIRTUAL_ENV}/bin/python3" \
     && cmake --build /tmp/example-robot-data/build --parallel "$(build_jobs)" \
     && cmake --install /tmp/example-robot-data/build \
     && ldconfig \
-    && rm -rf /tmp/example-robot-data
+    && rm -rf /tmp/example-robot-data /tmp/cmake
 
 # acados headers, libraries, templates and sources remain available for solver
 # generation. The other QP backends are disabled, so only HPIPM/BLASFEO are needed.
@@ -327,7 +326,7 @@ RUN --mount=type=bind,from=sources,source=/fah.tar.gz,target=/tmp/fah.tar.gz \
 # Native libraries use ldconfig; compilers and pkg-config already search
 # /usr/local. Preserve the CUDA image's own library environment unchanged.
 # Both the venv and ROS's system interpreter must load the compiled bindings.
-RUN python -c "import numpy, scipy.signal, casadi, eigenpy, hppfcl, pinocchio.casadi, acados_template, tensorrt, torch, torchaudio, onnxruntime, fah; assert numpy.__version__ == '1.26.4'" \
+RUN python -c "import numpy, scipy.signal, casadi, eigenpy, coal, pinocchio.casadi, acados_template, tensorrt, torch, torchaudio, onnxruntime, fah; assert numpy.__version__ == '1.26.4'" \
     && /usr/bin/python3 -c "import numpy, casadi, pinocchio.casadi, acados_template; assert numpy.__version__ == '1.26.4'"
 
 RUN --mount=type=bind,from=sources,target=/tmp/sources \

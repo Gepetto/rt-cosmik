@@ -75,18 +75,16 @@ the ROS overlay. TensorRT changes also require regenerating detector engines.
 | ROS 2 | Humble (ROS base, RViz and overlay build tools) |
 | CasADi | 3.7.2, with fatrop and IPOPT |
 | fatrop, blasfeo | commits `45ee388`, `9923ac8` |
-| eigenpy, HPP-FCL | ROS Humble binary packages (exact versions in `/opt/manifest/dpkg.txt`) |
-| Pinocchio | 3.9.0, with CasADi and collision support |
-| example-robot-data | commit `9c202b1` (provides the human model) |
+| eigenpy, coal | ROS Humble binary packages (exact versions in `/opt/manifest/dpkg.txt`) |
+| Pinocchio | 4.2.0, with CasADi and collision support |
+| example-robot-data | commit `0a054d1` of [a fork](https://github.com/MaximeSabbah/example-robot-data) (provides the human model, with hands and toes) |
 | acados | commit `8e1a6f8` (v0.5.4-20) |
 | FAH (`hand_estimator = "fah"`) | commit `4c0902a`, patched by `docker/patches/fah.patch`; its engine builder's environment `/opt/fah-build`: Python 3.12, PyTorch 2.11 (CPU), nvidia-modelopt 0.49, the image's TensorRT |
 
-Eigenpy and HPP-FCL come from the ROS Humble APT repository. Pinocchio 3.9
-requires the older HPP-FCL interface, which the ROS coal package does not
-expose. Pinocchio is compiled against those libraries with CasADi support,
-which the standard ROS package does not provide. The custom CasADi/fatrop and
-acados builds are kept for the solver backends, together with the pinned
-example-robot-data human model.
+Eigenpy and coal come from the ROS Humble APT repository. Pinocchio is compiled
+against those libraries with CasADi support, which the standard ROS package
+does not provide. The custom CasADi/fatrop and acados builds are kept for the
+solver backends, together with the pinned example-robot-data human model.
 
 Python dependencies are installed with a pinned `uv` in a virtual environment at `/usr/local`,
 alongside the source-built Python bindings. It can read the system packages
