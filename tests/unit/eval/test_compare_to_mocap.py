@@ -269,13 +269,13 @@ def test_a_run_with_hands_is_replayed_with_the_fingers_it_had_then():
     import example_robot_data as robex
     import pinocchio as pin
     from rtcosmik.hands.stream import HAND_MARKERS
-    from rtcosmik.human_model.hand_chain import HAND_JOINTS, hand_visuals, joint_indices, with_hands
+    from rtcosmik.human_model.hand_chain import HAND_JOINTS, joint_indices, with_hands
     from rtcosmik.viewer.live_view import HANDS_SIZE
     from rtcosmik.viewer.page import Page
 
     human = robex.human.HumanLoader(height=1.80, weight=75.0, gender="m").robot
-    model = with_hands(human.model, 1.80, "m")      # build_human_model's subject without run_info
-    visual_model = hand_visuals(model, human.visual_model)
+    # build_human_model's subject without run_info
+    model, visual_model = with_hands(human.model, 1.80, 75.0, "m")
     frames = 6
     q = np.tile(np.array(human.q0, dtype=float), (frames, 1))
     iq = joint_indices(model, HAND_JOINTS)[0]
@@ -293,7 +293,10 @@ def test_a_run_with_hands_is_replayed_with_the_fingers_it_had_then():
                                            [compare_to_mocap.modality_colour(0)])
         timeline.go(5)
         data, placements = model.createData(), pin.GeometryData(visual_model)
-        pin.forwardKinematics(model, data, np.concatenate([q[5], second[:20], first[20:]]))
+        full = pin.neutral(model)
+        full[joint_indices(model, list(human.model.names)[1:])[0]] = q[5]
+        full[iq] = np.concatenate([second[:20], first[20:]])
+        pin.forwardKinematics(model, data, full)
         pin.updateGeometryPlacements(model, data, visual_model, placements)
         meshes = page.server.scene._handle_from_node_name
         for index, geometry in enumerate(visual_model.geometryObjects):

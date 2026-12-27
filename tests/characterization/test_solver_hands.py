@@ -100,9 +100,9 @@ def test_the_fingers_follow_the_hands_and_the_body_stays_the_bodys(subject_and_f
     q = solver.solve(frame)
     assert np.array_equal(q, alone.solve(frame))
     assert len(q) == solver.model.nq and np.array_equal(solver.fingers, np.zeros(len(HAND_JOINTS)))
-    # Drawn with its fingers: each hand's mesh made the chain's 21 capsules.
+    # Drawn with its fingers: each hand's mesh made a palm and 14 or 15 bones.
     assert alone.hand_visual_model is None
-    assert solver.hand_visual_model.ngeoms == solver.visual_model.ngeoms - 2 + 42
+    assert solver.hand_visual_model.ngeoms == solver.visual_model.ngeoms - 2 + 2 * 16
     fingers = _fingers(solver, 0)
     seen = {**frame, **_hand_markers(solver, q, fingers)}
     for _ in range(FRAMES):
@@ -119,7 +119,7 @@ def test_a_thumb_close_to_the_palm_is_followed(subject_and_frame, request):
     solver = _solver(subject, hands=True)
     q = solver.solve(frame)
     fingers = _fingers(solver, 3)
-    fingers[[name.endswith("thumb_cmc_abduction") for name in HAND_JOINTS]] = np.radians(-25)
+    fingers[[name.endswith("thumb_cmc_X") for name in HAND_JOINTS]] = np.radians(-25)
     seen = {**frame, **_hand_markers(solver, q, fingers)}
     for _ in range(FRAMES):
         solver.solve(seen)

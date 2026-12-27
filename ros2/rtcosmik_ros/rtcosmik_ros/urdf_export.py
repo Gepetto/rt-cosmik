@@ -95,22 +95,7 @@ def _add_meshes(link_elem, tag, geometry_model, frame_id, material_name=None):
             ET.SubElement(element, "material", name=material_name)
 
 
-def _add_capsule(link_elem, start, end, radius, material_name):
-    """Draw on a link the capsule of ``radius`` around ``start``-``end``: a cylinder
-    and two spheres, URDF having no capsule."""
-    axis = end - start
-    rpy = pin.rpy.matrixToRpy(pin.Quaternion.FromTwoVectors(np.array([0.0, 0.0, 1.0]), axis).matrix())
-    for shape, xyz, size in (("cylinder", (start + end) / 2, {"length": f"{np.linalg.norm(axis):.6f}"}),
-                             ("sphere", start, {}), ("sphere", end, {})):
-        element = ET.SubElement(link_elem, "visual")
-        ET.SubElement(element, "origin", xyz=f"{xyz[0]:.6f} {xyz[1]:.6f} {xyz[2]:.6f}",
-                      rpy=f"{rpy[0]:.6f} {rpy[1]:.6f} {rpy[2]:.6f}")
-        ET.SubElement(ET.SubElement(element, "geometry"), shape, radius=f"{radius:.6f}", **size)
-        ET.SubElement(element, "material", name=material_name)
-
-
-def save_scaled_urdf(new_model_name, new_model_path, scaled_model, visual_model=None, collision_model=None,
-                     hand_links=()):
+def save_scaled_urdf(new_model_name, new_model_path, scaled_model, visual_model=None, collision_model=None):
     """
     Save a scaled Pinocchio model as a URDF file.
 
@@ -120,8 +105,6 @@ def save_scaled_urdf(new_model_name, new_model_path, scaled_model, visual_model=
         scaled_model (pin.Model): Scaled Pinocchio model.
         visual_model, collision_model (pin.GeometryModel, optional): their
             meshes are written as each link's visual and collision geometry.
-        hand_links: the links of the model's hands
-            (:func:`rtcosmik.human_model.hand_chain.hand_links`), drawn as capsules.
     """
     output_path = Path(new_model_path)
     urdf = ET.Element("robot", name=str(new_model_name))
@@ -149,11 +132,6 @@ def save_scaled_urdf(new_model_name, new_model_path, scaled_model, visual_model=
         non_virtual = [f for f in frames if "virtual" not in f.name]
         chosen = non_virtual[0] if non_virtual else frames[0]
         joint_id_to_link_name[joint_id] = chosen.name
-    # The fingers' joints have no BODY frame: each carries a link named after it.
-    for joint_id in range(1, scaled_model.njoints):
-        if joint_id not in joint_id_to_link_name:
-            joint_id_to_link_name[joint_id] = f"{scaled_model.names[joint_id]}_link"
-            ET.SubElement(urdf, "link", name=joint_id_to_link_name[joint_id])
 
     for frame in body_frames:
         link_name = frame.name
@@ -197,11 +175,6 @@ def save_scaled_urdf(new_model_name, new_model_path, scaled_model, visual_model=
             _add_meshes(link_elem, "visual", visual_model, frame_id, material_name)
         if collision_model is not None:
             _add_meshes(link_elem, "collision", collision_model, frame_id)
-
-    links = {link.get("name"): link for link in urdf.findall("link")}
-    for name, joint_id, start, end, radius in hand_links:
-        _add_capsule(links[joint_id_to_link_name[joint_id]], start, end, radius,
-                     "body_color_L" if name.startswith("L") else "body_color_R")
 
     # Detect free-flyer to skip it in URDF tree joints.
     has_freeflyer = False
@@ -303,7 +276,7 @@ def save_scaled_urdf(new_model_name, new_model_path, scaled_model, visual_model=
         placement = frame.placement
 
         marker_link_elem = ET.SubElement(urdf, "link", name=marker_name)
-        if marker_name not in HAND_MARKERS:       # those are the ends of the hands' capsules
+        if marker_name not in HAND_MARKERS:       # those are inside the fingers
             visual_elem = ET.SubElement(marker_link_elem, "visual")
             ET.SubElement(visual_elem, "origin", xyz="0 0 0", rpy="0 0 0")
             geometry_elem = ET.SubElement(visual_elem, "geometry")

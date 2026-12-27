@@ -68,9 +68,9 @@ publishes the hands too; without it, nothing below exists and the other topics
 are unchanged.
 
 - **The fingers** are in the URDF and in `/rtcosmik/joint_states`, whose 40
-  finger joints (`right_index_pip_flexion`, ...) follow the body's 36. TF then
-  has every phalanx (`right_index_pip_flexion_link`, the segment that joint
-  moves) and every hand joint by its name in `markers.csv`: `RINDEX4` is the
+  finger joints (`right_index_pip_Z`, ...: Z flexes, X abducts) follow the
+  body's 36. TF then has every bone (`right_index_middle`, ...) and every hand
+  joint by its name in `markers.csv`: `RINDEX4` is the
   right index's tip. A hand no camera sees keeps its last finger angles.
 - **The measured joints**, 21 a hand, are on `/rtcosmik/hand_markers` (namespace
   `rtcosmik_hand_markers`, `text` the joint's name, ids 0 to 20 the right hand,

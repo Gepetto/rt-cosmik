@@ -217,7 +217,7 @@ def build_human_model(info, hands=False):
     recorded are applied on top, so the body shown is the one the IK used rather
     than a nominal one built from height and weight alone. With ``hands``, the
     body with its hands' chains, sized as the IK sizes them, and drawn with
-    them (:func:`~rtcosmik.human_model.hand_chain.hand_visuals`).
+    them (:func:`~rtcosmik.human_model.hand_chain.with_hands`).
     """
     import example_robot_data as robex
 
@@ -238,9 +238,10 @@ def build_human_model(info, hands=False):
                     translation, dtype=float)
 
     if hands:
-        from rtcosmik.human_model.hand_chain import hand_visuals, with_hands
-        model = with_hands(model, subject.get("height", 1.80), subject.get("gender", "m"))
-        return model, robot.collision_model, hand_visuals(model, robot.visual_model)
+        from rtcosmik.human_model.hand_chain import with_hands
+        model, visual_model = with_hands(model, subject.get("height", 1.80), subject.get("weight", 75.0),
+                                         subject.get("gender", "m"))
+        return model, robot.collision_model, visual_model
     return model, robot.collision_model, robot.visual_model
 
 

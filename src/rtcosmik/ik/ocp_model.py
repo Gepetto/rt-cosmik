@@ -379,5 +379,5 @@ def build_structural_model(settings, gender=None, height=None, weight=None, hand
     model = register_marker_frames(model)
     if hands:
         from rtcosmik.human_model.hand_chain import with_hands
-        model = with_hands(model, height, gender)
+        model, _ = with_hands(model, height, weight, gender)
     return model

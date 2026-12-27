@@ -9,7 +9,7 @@ import pytest
 
 from rtcosmik.calibration import Calibration
 from rtcosmik.config_loader import settings
-from rtcosmik.human_model.hand_chain import HAND_JOINTS, hand_visuals, joint_indices, with_hands
+from rtcosmik.human_model.hand_chain import HAND_JOINTS, joint_indices, with_hands
 from rtcosmik.pipeline.frame_pipeline import CalibratedModel, FrameResult, FrameStatus
 from rtcosmik.viewer.page import Page, wxyz
 from rtcosmik.viewer.run_view import RunView
@@ -86,22 +86,24 @@ def calibrated_with_hands():
     """A person at rest, calibrated with their hands, and finger angles: two
     random postures within the chains' limits."""
     person = human()
-    model = with_hands(person.model, 1.70, "f")
+    model, visual_model = with_hands(person.model, 1.70, 60, "f")
     iq = joint_indices(model, HAND_JOINTS)[0]
     rng = np.random.default_rng(0)
     postures = rng.uniform(model.lowerPositionLimit[iq], model.upperPositionLimit[iq], (2, len(iq)))
     return np.array(person.q0, dtype=float), CalibratedModel(
         person.model, person.model.createData(), person.visual_model, person.collision_model,
-        model, hand_visuals(model, person.visual_model)), postures
+        model, visual_model), postures
 
 
 def drawn_with(person, calibrated, q, fingers):
     """Whether every one of the person's meshes is where the model with hands
-    puts it, the body at ``q`` (the hands' joints come after its), the fingers
-    at ``fingers``."""
+    puts it, the body at ``q``, the fingers at ``fingers``."""
     model, visual_model = calibrated.hand_model, calibrated.hand_visual_model
     data, placements = model.createData(), pin.GeometryData(visual_model)
-    pin.forwardKinematics(model, data, np.concatenate([q, fingers]))
+    full = pin.neutral(model)
+    full[joint_indices(model, list(calibrated.model.names)[1:])[0]] = q
+    full[joint_indices(model, HAND_JOINTS)[0]] = fingers
+    pin.forwardKinematics(model, data, full)
     pin.updateGeometryPlacements(model, data, visual_model, placements)
     assert len(person.meshes) == visual_model.ngeoms
     return all(handle.visible and np.allclose(handle.position, placements.oMg[i].translation, atol=1e-6)

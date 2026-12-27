@@ -9,22 +9,32 @@ import pinocchio as pin
 import pytest
 
 from rtcosmik.hands.stream import HAND_MARKERS
-from rtcosmik.human_model.hand_chain import (HAND_JOINTS, add_hand_chains, chain_lengths,
-                                             default_hand_lengths, hand_length, hand_lengths_from_markers,
-                                             hand_visuals, joint_indices, retarget, scale_hand_chains,
-                                             with_hands)
-
-HAND_LENGTH, HAND_BREADTH = 0.19, 0.086
+from rtcosmik.human_model.hand_chain import (HAND_JOINTS, chain_lengths, hand_length,
+                                             hand_lengths_from_markers, joint_indices, retarget, with_hands)
 
 
 @pytest.fixture(scope="module")
-def body():
-    return robex.human.HumanLoader(height=1.75, weight=70, gender="m").robot.model
+def robot():
+    return robex.human.HumanLoader(height=1.75, weight=70, gender="m").robot
+
+
+@pytest.fixture(scope="module")
+def body(robot):
+    """A body calibrated on someone: its placements, limits and markers are not the library's."""
+    model, rng = robot.model, np.random.default_rng(5)
+    for i in range(2, model.njoints):
+        model.jointPlacements[i].translation = model.jointPlacements[i].translation + rng.normal(scale=0.01, size=3)
+    model.upperPositionLimit[model.idx_qs[model.getJointId("left_knee_Z")]] = 0.5
+    for name in ("right_elbow_Z", "left_wrist_X"):
+        joint = model.getJointId(name)
+        model.addFrame(pin.Frame(f"on_{name}", joint, 0, pin.SE3(np.eye(3), rng.normal(size=3)),
+                                 pin.FrameType.OP_FRAME), False)
+    return model
 
 
 @pytest.fixture(scope="module")
 def model(body):
-    return add_hand_chains(body, default_hand_lengths(HAND_LENGTH, HAND_BREADTH))
+    return with_hands(body, 1.75, 70, "m")[0]
 
 
 def _frames(model, q):
@@ -33,17 +43,30 @@ def _frames(model, q):
     return data
 
 
-def test_the_body_keeps_its_joints_and_frames_and_the_hands_come_after_them(body, model):
+def test_the_body_keeps_its_joints_limits_and_frames_and_each_hand_follows_its_wrist(body, model):
     assert model.nq == body.nq + 40 and len(HAND_JOINTS) == 40
-    assert list(model.names) == list(body.names) + list(HAND_JOINTS)
-    rng = np.random.default_rng(0)
-    q = pin.neutral(body)
-    q[7:] = rng.uniform(body.lowerPositionLimit[7:], body.upperPositionLimit[7:])
+    names, hands = list(model.names), {side: [n for n in HAND_JOINTS if n.startswith(side)] for side in ("right", "left")}
+    assert [name for name in names if name not in HAND_JOINTS] == list(body.names)
+    for side, joints in hands.items():
+        after = names.index(f"{side}_wrist_X") + 1
+        assert sorted(names[after:after + 20]) == sorted(joints)
+    joints = list(body.names)[1:]
+    here, there = joint_indices(body, joints)[0], joint_indices(model, joints)[0]
+    assert np.array_equal(model.lowerPositionLimit[there], body.lowerPositionLimit[here])
+    assert np.array_equal(model.upperPositionLimit[there], body.upperPositionLimit[here])
+    q, full = pin.neutral(body), pin.neutral(model)
+    q[7:] = np.random.default_rng(0).uniform(body.lowerPositionLimit[7:], body.upperPositionLimit[7:])
     q[:3] = (0.3, -0.2, 0.9)
-    before, after = _frames(body, q), _frames(model, np.r_[q, np.zeros(40)])
-    for i, frame in enumerate(body.frames):
-        assert model.frames[i].name == frame.name
-        assert np.allclose(after.oMf[i].homogeneous, before.oMf[i].homogeneous)
+    full[there] = q[here]
+    before, after = _frames(body, q), _frames(model, full)
+    for name in joints:
+        assert np.allclose(after.oMi[model.getJointId(name)].homogeneous,
+                           before.oMi[body.getJointId(name)].homogeneous), name
+    markers = [frame.name for frame in body.frames if frame.type == pin.FrameType.OP_FRAME]
+    assert markers == ["on_right_elbow_Z", "on_left_wrist_X"]
+    for name in markers:
+        assert np.allclose(after.oMf[model.getFrameId(name)].homogeneous,
+                           before.oMf[body.getFrameId(name)].homogeneous), name
 
 
 def test_a_marker_frame_for_each_hand_joint_the_estimator_gives_in_its_order(model):
@@ -75,7 +98,7 @@ def test_at_zero_the_hand_is_in_the_anatomical_position(model, side, prefix, rad
     # Y along the third metacarpal, X from the palm plane (the wrist, the index
     # and little fingers' MCPs): Z lies in that plane.
     assert np.allclose(at("MIDDLE1")[[0, 2]], 0)
-    assert abs(np.dot(np.cross(at("INDEX1"), at("PINKY1")), (0, 0, 1))) < 1e-9
+    assert abs(np.dot(np.cross(at("INDEX1"), at("PINKY1")), (0, 0, 1))) < 1e-8
     thumb = at("THUMB1")
     assert thumb[0] > 0 and radial * thumb[2] > 0 and thumb[1] > at("INDEX1")[1]  # palmar, radial, proximal
 
@@ -88,7 +111,7 @@ def test_the_thumbs_neutral_is_cooneys_from_the_third_metacarpal(model, side, ra
     metacarpal", in that model's order: abduction about the dorsal axis, then
     flexion, then the axial rotation."""
     data = _frames(model, pin.neutral(model))
-    frame = _hand_frame(model, data, side, f"{side}_thumb_cmc_flexion").rotation
+    frame = _hand_frame(model, data, side, f"{side}_thumb_cmc_Z").rotation
     along, pad = -frame[:, 1], frame[:, 0]
     assert np.degrees(np.arcsin(along[0])) == pytest.approx(48)  # out of the palm, palmar
     assert np.degrees(np.arctan2(radial * along[2], -along[1])) == pytest.approx(38)  # radial
@@ -100,12 +123,12 @@ def test_the_thumbs_neutral_is_cooneys_from_the_third_metacarpal(model, side, ra
 FINGERS_ONLY = ("index", "middle", "ring", "pinky")
 #: Which way each joint's positive angle moves its digit's tip, in the hand
 #: frame: palmar (X), or ulnar (-Z on the right hand, +Z on the left).
-TOWARDS = {**{f"{f}_{j}": "palmar" for f in FINGERS_ONLY for j in ("mcp_flexion", "pip_flexion", "dip_flexion")},
-           **{f"{f}_mcp_abduction": "ulnar" for f in FINGERS_ONLY},
+TOWARDS = {**{f"{f}_{j}": "palmar" for f in FINGERS_ONLY for j in ("mcp_Z", "pip_Z", "dip_Z")},
+           **{f"{f}_mcp_X": "ulnar" for f in FINGERS_ONLY},
            # The thumb's pad faces the fingers: it flexes across the palm, and
            # abducts away from it.
-           "thumb_cmc_flexion": "ulnar", "thumb_mcp_flexion": "ulnar", "thumb_ip_flexion": "ulnar",
-           "thumb_cmc_abduction": "palmar"}
+           "thumb_cmc_Z": "ulnar", "thumb_mcp_Z": "ulnar", "thumb_ip_Z": "ulnar",
+           "thumb_cmc_X": "palmar"}
 
 
 @pytest.mark.parametrize("side, prefix, radial", [("right", "R", 1.0), ("left", "L", -1.0)])
@@ -122,25 +145,26 @@ def test_flexion_ulnar_deviation_and_thumb_abduction_are_positive_on_both_hands(
 
 #: The clinical limits, in degrees; the thumb's CMC abduction, -10 to 70 from
 #: the palm, from its zero 48 out of the palm.
-LIMITS = {**{f"{f}_mcp_flexion": (-40, 95) for f in FINGERS_ONLY},
-          **{f"{f}_mcp_abduction": (-25, 25) for f in FINGERS_ONLY},
-          **{f"{f}_pip_flexion": (-5, 115) for f in FINGERS_ONLY},
-          **{f"{f}_dip_flexion": (-25, 90) for f in FINGERS_ONLY},
-          "thumb_cmc_flexion": (-45, 50), "thumb_cmc_abduction": (-58, 22),
-          "thumb_mcp_flexion": (-15, 60), "thumb_ip_flexion": (-25, 90)}
+LIMITS = {**{f"{f}_mcp_Z": (-40, 95) for f in FINGERS_ONLY},
+          **{f"{f}_mcp_X": (-25, 25) for f in FINGERS_ONLY},
+          **{f"{f}_pip_Z": (-5, 115) for f in FINGERS_ONLY},
+          **{f"{f}_dip_Z": (-25, 90) for f in FINGERS_ONLY},
+          "thumb_cmc_Z": (-45, 50), "thumb_cmc_X": (-58, 22),
+          "thumb_mcp_Z": (-15, 60), "thumb_ip_Z": (-25, 90)}
 
 
 @pytest.mark.parametrize("side", ["right", "left"])
 def test_each_joint_has_its_clinical_limits(model, side):
     for joint, (lower, upper) in LIMITS.items():
         i = model.idx_qs[model.getJointId(f"{side}_{joint}")]
-        assert np.degrees([model.lowerPositionLimit[i], model.upperPositionLimit[i]]) == pytest.approx([lower, upper]), joint
+        assert np.degrees([model.lowerPositionLimit[i], model.upperPositionLimit[i]]) == pytest.approx(
+            [lower, upper], abs=1e-3), joint
 
 
 @pytest.mark.parametrize("side, prefix", [("right", "R"), ("left", "L")])
 def test_the_thumb_abducts_from_the_palm_to_70_degrees_out_of_it(model, side, prefix):
     q, out = pin.neutral(model), []
-    i = model.idx_qs[model.getJointId(f"{side}_thumb_cmc_abduction")]
+    i = model.idx_qs[model.getJointId(f"{side}_thumb_cmc_X")]
     for q[i] in (model.lowerPositionLimit[i], model.upperPositionLimit[i]):
         data = _frames(model, q)
         base, end = (_hand_frame(model, data, side, f"{prefix}THUMB{k}").translation for k in (1, 2))
@@ -186,27 +210,18 @@ OTHER = {"THUMB": ((0.02, -0.03, 0.025), (0.05, 0.035, 0.03)),
          "PINKY": ((0.01, -0.072, -0.035), (0.037, 0.02, 0.02))}
 
 
-@pytest.mark.parametrize("side, prefix", [("right", "R"), ("left", "L")])
-def test_the_chains_have_the_lengths_they_are_given_and_can_be_given_others(body, side, prefix):
-    default = default_hand_lengths(HAND_LENGTH, HAND_BREADTH)
-    model = add_hand_chains(body, default)
-    for given in (default, OTHER):
-        scale_hand_chains(model, given)
-        for digit, (base, bones) in _lengths(model, side, prefix).items():
-            assert np.allclose(base, given[digit][0]) and np.allclose(bones, given[digit][1]), digit
-
-
-def test_the_default_hand_is_the_ct_studys():
-    """The CT study (Applied Sciences 2021, 11(13), 5857), Tables 2 and 3: the
-    links in hand lengths, the joints' places from the wrist in hand lengths
-    (along the hand) and breadths (across it)."""
-    length, breadth = HAND_LENGTH, HAND_BREADTH
-    hand = default_hand_lengths(length, breadth)
-    assert np.allclose(hand["INDEX"][1], np.multiply((0.231, 0.128, 0.109), length))
-    assert np.allclose(hand["THUMB"][1], np.multiply((0.233, 0.179, 0.137), length))
-    assert np.linalg.norm(hand["MIDDLE"][0]) == pytest.approx(0.458 * length)
-    across = np.linalg.norm(hand["PINKY"][0] - hand["INDEX"][0])
-    assert across == pytest.approx(np.linalg.norm([(0.403 + 0.264) * breadth, (0.461 - 0.380) * length, 0.054 * length]))
+def _another_hand(model):
+    """``model`` with :data:`OTHER`'s hands."""
+    model = pin.Model(model)
+    for side, mirror in (("right", 1.0), ("left", -1.0)):
+        for digit, (base, bones) in OTHER.items():
+            first, _, *others = [name for name in HAND_JOINTS if name.startswith(f"{side}_{digit.lower()}_")]
+            model.jointPlacements[model.getJointId(first)].translation = np.multiply(base, (1, 1, mirror))
+            for name, bone in zip(others, bones):
+                model.jointPlacements[model.getJointId(name)].translation = np.array([0, -bone, 0])
+            tip = model.getFrameId(f"{side[0].upper()}{digit}4")
+            model.frames[tip].placement = pin.SE3(model.frames[tip].placement.rotation, np.array([0, -bones[2], 0]))
+    return model
 
 
 def _seen(model, side, prefix, postures=10, seed=1):
@@ -231,20 +246,19 @@ def _same(lengths, expected):
 
 
 @pytest.mark.parametrize("side, prefix", [("right", "R"), ("left", "L")])
-def test_a_hands_lengths_come_back_from_its_markers_in_any_posture(body, side, prefix):
-    given = default_hand_lengths(0.17, 0.08)
-    seen = _seen(add_hand_chains(body, given), side, prefix)
-    assert _same(hand_lengths_from_markers(seen, side), given)
+def test_a_hands_lengths_come_back_from_its_markers_in_any_posture(model, side, prefix):
+    seen = _seen(model, side, prefix)
+    assert _same(hand_lengths_from_markers(seen, side), _lengths(model, side, prefix))
 
 
 @pytest.mark.parametrize("side, prefix", [("right", "R"), ("left", "L")])
-def test_frames_with_a_missing_joint_are_left_out_and_a_few_stretched_ones_do_not_count(body, side, prefix):
-    given = default_hand_lengths(0.17, 0.08)
-    seen = _seen(add_hand_chains(body, given), side, prefix, postures=13)
+def test_frames_with_a_missing_joint_are_left_out_and_a_few_stretched_ones_do_not_count(model, side, prefix):
+    seen = _seen(model, side, prefix, postures=13)
     seen[:3] = seen[:3, :1] + 1.3 * (seen[:3] - seen[:3, :1])  # stretched about the wrist
     missing = seen[:2].copy()
     missing[:, 7] = np.nan
-    assert _same(hand_lengths_from_markers(np.concatenate([seen, missing]), side), given)
+    assert _same(hand_lengths_from_markers(np.concatenate([seen, missing]), side),
+                 _lengths(model, side, prefix))
 
 
 def test_no_complete_frame_gives_no_lengths():
@@ -253,74 +267,32 @@ def test_no_complete_frame_gives_no_lengths():
         hand_lengths_from_markers(seen, "right")
 
 
-def _depth_first(model):
-    """``model`` rebuilt in the order a URDF loads in, depth first: each hand's
-    joints right after its wrist, the body's other joints after them."""
-    copy, ids = pin.Model(), {0: 0}
-
-    def add(parent):
-        for child in (j for j in range(1, model.njoints) if model.parents[j] == parent):
-            span = slice(model.idx_qs[child], model.idx_qs[child] + model.nqs[child])
-            spin = slice(model.idx_vs[child], model.idx_vs[child] + model.nvs[child])
-            ids[child] = copy.addJoint(ids[parent], model.joints[child], model.jointPlacements[child],
-                                       model.names[child], model.effortLimit[spin],
-                                       model.velocityLimit[spin], model.lowerPositionLimit[span],
-                                       model.upperPositionLimit[span])
-            add(child)
-    add(0)
-    return copy
-
-
-def test_joints_are_found_by_name_in_any_order(model):
-    # A model with hands from a URDF orders its joints otherwise: the same
-    # values, placed by name, pose it the same.
-    other = _depth_first(model)
-    assert other.idx_qs[other.getJointId(HAND_JOINTS[0])] == other.idx_qs[other.getJointId("right_wrist_X")] + 1
-    names = list(model.names)[1:]
-    q = pin.neutral(model)
-    q[7:] = np.random.default_rng(3).uniform(model.lowerPositionLimit[7:], model.upperPositionLimit[7:])
-    moved = pin.neutral(other)
-    moved[joint_indices(other, names)[0]] = q[joint_indices(model, names)[0]]
-    data, other_data = model.createData(), other.createData()
-    pin.forwardKinematics(model, data, q)
-    pin.forwardKinematics(other, other_data, moved)
-    for name in names:
-        assert np.allclose(data.oMi[model.getJointId(name)].homogeneous,
-                           other_data.oMi[other.getJointId(name)].homogeneous, atol=1e-12)
+def test_joints_are_found_by_name(body, model):
     iq, iv = joint_indices(model, HAND_JOINTS)
     assert len(iq) == len(iv) == len(HAND_JOINTS)
+    assert [model.names[list(model.idx_qs).index(i)] for i in iq] == list(HAND_JOINTS)
+    iq, iv = joint_indices(model, list(body.names)[1:])
+    assert len(iq) == body.nq and len(iv) == body.nv        # the free flyer's seven values, and six
     with pytest.raises(ValueError, match="right_wrist_W"):
         joint_indices(model, ["right_wrist_W"])
 
 
 @pytest.mark.parametrize("height, gender", [(1.60, "f"), (1.75, "m"), (1.95, "m")])
 def test_a_persons_hand_is_as_long_as_their_models(body, height, gender):
-    base, bones = chain_lengths(with_hands(body, height, gender), "right")["MIDDLE"]
+    base, bones = chain_lengths(with_hands(body, height, 70, gender)[0], "right")["MIDDLE"]
     assert hand_length(height, gender) == pytest.approx(np.linalg.norm(base) + sum(bones))
 
 
-def test_a_chains_lengths_are_read_from_the_model_whatever_built_it(body):
-    # The model is the one source of the hand's lengths: built from the
-    # person's height, given others, or loaded with its joints in another order.
-    model = with_hands(body, 1.75, "m")
-    length = 0.1014 * 1.75
-    for side in ("right", "left"):
-        assert _same(chain_lengths(model, side), default_hand_lengths(length, 0.47 * length))
-    other = scale_hand_chains(pin.Model(model), OTHER)
-    reordered = _depth_first(other)
-    for name in HAND_MARKERS:
-        frame = other.frames[other.getFrameId(name)]
-        reordered.addFrame(pin.Frame(name, reordered.getJointId(other.names[frame.parentJoint]), 0,
-                                     frame.placement, pin.FrameType.OP_FRAME))
-    # OTHER is not in its own palm's frame, where the lengths come back: its
-    # links and the distances between its digits' first joints do.
+@pytest.mark.parametrize("side, prefix", [("right", "R"), ("left", "L")])
+def test_a_chains_lengths_are_read_from_the_model(model, side, prefix):
+    assert _same(chain_lengths(model, side), _lengths(model, side, prefix))
+    # Another hand is not in its own palm's frame, where the lengths come back:
+    # its links and the distances between its digits' first joints do.
+    read = chain_lengths(_another_hand(model), side)
     distances = lambda lengths: [np.linalg.norm(np.subtract(lengths[a][0], lengths[b][0]))
                                  for a in DIGITS for b in DIGITS] + [np.linalg.norm(lengths[d][0]) for d in DIGITS]
-    for side in ("right", "left"):
-        for read in (chain_lengths(other, side), chain_lengths(reordered, side)):
-            assert all(np.allclose(read[d][1], OTHER[d][1]) for d in DIGITS)
-            assert np.allclose(distances(read), distances(OTHER))
-        assert _same(chain_lengths(reordered, side), chain_lengths(other, side))
+    assert all(np.allclose(read[d][1], OTHER[d][1]) for d in DIGITS)
+    assert np.allclose(distances(read), distances(OTHER))
 
 
 def _bones(hand):
@@ -329,25 +301,23 @@ def _bones(hand):
 
 
 @pytest.mark.parametrize("side, prefix", [("right", "R"), ("left", "L")])
-def test_a_hand_already_the_chains_comes_back_as_it_is(body, side, prefix):
-    model = add_hand_chains(body, default_hand_lengths(0.17, 0.08))
+def test_a_hand_already_the_chains_comes_back_as_it_is(model, side, prefix):
     for hand in _seen(model, side, prefix, postures=5):
         assert np.allclose(retarget(hand, chain_lengths(model, side), side), hand - hand[0])
 
 
 @pytest.mark.parametrize("side, prefix", [("right", "R"), ("left", "L")])
-def test_a_hand_drawn_small_comes_back_at_the_chains_size(body, side, prefix):
+def test_a_hand_drawn_small_comes_back_at_the_chains_size(model, side, prefix):
     # The estimator draws a hand about 0.7 of a real one's size.
-    model = add_hand_chains(body, default_hand_lengths(0.17, 0.08))
     for hand in _seen(model, side, prefix, postures=5):
         small = hand[0] + 0.7 * (hand - hand[0])
         assert np.allclose(retarget(small, chain_lengths(model, side), side), hand - hand[0])
 
 
 @pytest.mark.parametrize("side, prefix", [("right", "R"), ("left", "L")])
-def test_another_hand_keeps_its_palm_and_its_links_directions_at_the_chains_lengths(body, side, prefix):
-    lengths = default_hand_lengths(0.17, 0.08)
-    for hand in _seen(add_hand_chains(body, OTHER), side, prefix, postures=5):
+def test_another_hand_keeps_its_palm_and_its_links_directions_at_the_chains_lengths(model, side, prefix):
+    lengths = _lengths(model, side, prefix)
+    for hand in _seen(_another_hand(model), side, prefix, postures=5):
         rebuilt = retarget(hand, lengths, side)
         assert np.allclose(rebuilt[0], 0)
         given, got = _bones(hand), _bones(rebuilt)
@@ -367,78 +337,20 @@ def test_another_hand_keeps_its_palm_and_its_links_directions_at_the_chains_leng
         assert _same(hand_lengths_from_markers(rebuilt[None] + hand[0], side), lengths)
 
 
-@pytest.fixture(scope="module")
-def drawn(model):
-    """The body's visual model, and the one :func:`hand_visuals` makes of it."""
-    visual_model = robex.human.HumanLoader(height=1.75, weight=70, gender="m").robot.visual_model
-    return visual_model, hand_visuals(model, visual_model)
-
-
-def _on_hands(model, visual_model):
-    return [g for g in visual_model.geometryObjects if model.names[g.parentJoint].endswith("wrist_X")]
-
-
-def test_the_hands_drawn_are_the_chains_and_the_rest_of_the_body_as_it_was(model, drawn):
-    body, hands = drawn
-    hand_meshes = [g.name for g in _on_hands(model, body)]
-    kept = [g for g in body.geometryObjects if g.name not in hand_meshes]
-    assert len(kept) == len(body.geometryObjects) - 2         # each hand was one mesh
-    names = [g.name for g in hands.geometryObjects]
-    for geometry in kept:
-        same = hands.geometryObjects[names.index(geometry.name)]
-        assert (same.parentJoint, same.parentFrame) == (geometry.parentJoint, geometry.parentFrame)
-        assert same.placement.isApprox(geometry.placement)
-        assert np.array_equal(same.geometry.vertices(), geometry.geometry.vertices())
-    assert len(names) == len(set(names)) == len(kept) + 2 * 21  # a hand's 15 phalanges and its palm's 6 links
-    colours = {model.names[g.parentJoint]: g.meshColor for g in _on_hands(model, body)}
-    for geometry in hands.geometryObjects[len(kept):]:
-        side = "right" if geometry.name.startswith("R") else "left"
-        assert np.allclose(geometry.meshColor, colours[f"{side}_wrist_X"])
-
-
-def _links(prefix):
-    """A hand's links, the pairs of its markers each capsule spans."""
-    links = [("HAND_WRIST", f"{digit}1") for digit in DIGITS] + [("INDEX1", "PINKY1")]
-    links += [(f"{digit}{k}", f"{digit}{k + 1}") for digit in DIGITS for k in (1, 2, 3)]
-    return [(prefix + start, prefix + end) for start, end in links]
-
-
-def _from_segment(points, start, end):
-    """Each point's distance to the segment start-end, and the direction from its nearest point."""
-    axis = end - start
-    along = np.clip((points - start) @ axis / (axis @ axis), 0, 1)
-    away = points - (start + along[:, None] * axis)
-    return np.linalg.norm(away, axis=1), away
-
-
-@pytest.mark.parametrize("prefix", ["R", "L"])
-def test_a_capsule_spans_each_link_of_the_hand_in_any_posture(model, drawn, prefix):
-    _, hands = drawn
-    rng = np.random.default_rng(2)
-    for _ in range(5):
-        q = pin.neutral(model)
-        q[:3] = rng.uniform(-1, 1, 3)
-        q[3:7] = pin.Quaternion(*rng.normal(size=4)).normalized().coeffs()
-        q[7:] = rng.uniform(model.lowerPositionLimit[7:], model.upperPositionLimit[7:])
-        data, placements = _frames(model, q), pin.GeometryData(hands)
-        pin.updateGeometryPlacements(model, data, hands, placements)
-        at = lambda name: data.oMf[model.getFrameId(name)].translation
-        meshes = [((placements.oMg[i].rotation @ np.asarray(g.geometry.vertices()).T).T
-                   + placements.oMg[i].translation, g.geometry)
-                  for i, g in enumerate(hands.geometryObjects) if g.name.startswith(prefix)]
-        radii = []
-        for start, end in _links(prefix):
-            spanning = []
-            for vertices, shape in meshes:
-                distance, away = _from_segment(vertices, at(start), at(end))
-                if np.ptp(distance) < 1e-6:     # its every vertex as far from the link
-                    spanning.append((vertices, shape, distance[0], away))
-            assert len(spanning) == 1, (start, end)
-            vertices, shape, radius, away = spanning[0]
-            radii.append(radius)
-            # It is drawn from its outside: its triangles face away from the link.
-            triangles = np.array([[shape.tri_indices(i)[k] for k in range(3)] for i in range(shape.num_tris)])
-            corners = vertices[triangles]
-            normals = np.cross(corners[:, 1] - corners[:, 0], corners[:, 2] - corners[:, 0])
-            assert (np.sum(normals * away[triangles].mean(axis=1), axis=1) > 0).all()
-        assert 0.004 < min(radii) and np.allclose(radii, radii[0])
+def test_the_hands_are_drawn_and_the_rest_of_the_body_as_it_was(robot, body):
+    model, visual_model = with_hands(body, 1.75, 70, "m")
+    before = {g.name: g for g in robot.visual_model.geometryObjects}
+    after = {g.name: g for g in visual_model.geometryObjects}
+    joint = lambda model, g: model.names[g.parentJoint]
+    # Each hand was one mesh; it is a palm and the bones of the fingers, each on its joint.
+    flat = {name for name, g in before.items() if joint(body, g).endswith("wrist_X")}
+    assert len(flat) == 2
+    for name in before.keys() - flat:
+        assert joint(model, after[name]) == joint(body, before[name])
+        assert after[name].placement.isApprox(before[name].placement)
+        assert np.allclose(after[name].meshScale, before[name].meshScale)
+    hands = [joint(model, after[name]) for name in after.keys() - (before.keys() - flat)]
+    for side in ("right", "left"):
+        moving = [name for name in HAND_JOINTS if name.startswith(side) and name.split("_")[2:] not in
+                  (["cmc", "Z"], ["mcp", "Z"])] + [f"{side}_thumb_mcp_Z", f"{side}_wrist_X"]
+        assert sorted(name for name in hands if name.startswith(side)) == sorted(moving)

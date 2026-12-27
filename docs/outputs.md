@@ -251,12 +251,16 @@ print(data.oMf[model.getFrameId("right_hand")].translation)   # right hand in th
 ```
 
 A run with hands (`"hands": true` under `"ik"`) used the model with the fingers'
-chains, sized from the person's height, and its configuration is the body's
-followed by the finger angles:
+chains, sized from the person's height, each hand's joints right after its
+wrist: the angles are placed by the joints' names.
 
 ```python
-from rtcosmik.human_model.hand_chain import FINGER_ANGLES, with_hands
+from rtcosmik.human_model.hand_chain import FINGER_ANGLES, HAND_JOINTS, joint_indices, with_hands
 
-model = with_hands(model, info["subject"]["height"], info["subject"]["gender"])
-q = pd.read_csv(f"{run}/joint_angles.csv")[info["joint_angles_names"] + list(FINGER_ANGLES)].to_numpy()
+body = list(model.names)[1:]
+model, visual_model = with_hands(model, **info["subject"])
+angles = pd.read_csv(f"{run}/joint_angles.csv")
+q = np.zeros((len(angles), model.nq))
+q[:, joint_indices(model, body)[0]] = angles[info["joint_angles_names"]]
+q[:, joint_indices(model, HAND_JOINTS)[0]] = angles[list(FINGER_ANGLES)]
 ```

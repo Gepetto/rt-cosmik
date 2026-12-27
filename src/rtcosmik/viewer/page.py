@@ -88,7 +88,7 @@ class Body:
 
     def pose(self, q, fingers=None):
         """Place the body at the configuration ``q``; None hides it. On a model
-        with hands (:func:`~rtcosmik.human_model.hand_chain.add_hand_chains`),
+        with hands (:func:`~rtcosmik.human_model.hand_chain.with_hands`),
         with ``fingers``, the finger angles (``HAND_JOINTS``' order): ``q`` is
         then the body's, without the hands."""
         if q is not None and fingers is not None:

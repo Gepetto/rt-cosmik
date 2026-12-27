@@ -35,7 +35,7 @@ from ament_index_python.packages import get_package_share_directory
 from rtcosmik.config_loader import settings
 from rtcosmik.hands.stream import HAND_MARKERS
 from rtcosmik.human_model.collision_body import LAYOUT
-from rtcosmik.human_model.hand_chain import hand_links
+from rtcosmik.human_model.hand_chain import HAND_JOINTS
 from rtcosmik.pipeline.frame_pipeline import FrameStatus
 from rtcosmik.pipeline.live_session import LiveSession
 from rtcosmik.saver.csv_saver import status_values
@@ -283,7 +283,6 @@ class RTCosmikMarkerBridge(Node):
         urdf_output_path: Path,
         human_visual_model=None,
         human_collision_model=None,
-        human_hand_links=(),
     ):
         """Serialize calibrated Pinocchio model to URDF used by robot_state_publisher."""
         urdf_output_path.parent.mkdir(parents=True, exist_ok=True)
@@ -293,7 +292,6 @@ class RTCosmikMarkerBridge(Node):
             scaled_model=human_model,
             visual_model=human_visual_model,
             collision_model=human_collision_model,
-            hand_links=human_hand_links,
         )
         self.get_logger().info(f'Scaled URDF generated at {output_path}')
 
@@ -309,7 +307,9 @@ class RTCosmikMarkerBridge(Node):
 
         loaded_joint_names = self._load_joint_names_from_urdf(self.scaled_urdf_output_path)
         if loaded_joint_names:
-            self.joint_names = loaded_joint_names
+            # The hands' last, as in the configuration published with the fingers.
+            hands = HAND_JOINTS if self._hands else ()
+            self.joint_names = [name for name in loaded_joint_names if name not in hands] + list(hands)
         self.base_frame_id = self._load_root_link_from_urdf(self.scaled_urdf_output_path)
 
         self._init_done_announced = True
@@ -480,7 +480,6 @@ class RTCosmikMarkerBridge(Node):
             human_visual_model=(calibrated.hand_visual_model if self._hands
                                 else calibrated.visual_model),
             human_collision_model=calibrated.collision_model,
-            human_hand_links=hand_links(calibrated.hand_model) if self._hands else (),
         )
         if self._init_done_announced:
             self._update_robot_description()
@@ -625,7 +624,7 @@ class RTCosmikMarkerBridge(Node):
         """
         Map full configuration to articulated joint values expected by JointState.
         If a free-flyer is present, RT-COSMIK q layout is [x y z qx qy qz qw joints...].
-        The hands' joints follow the body's in both (hand_chain.with_hands).
+        The hands' joints follow the body's in both (joint_names).
         """
         if not self.joint_names:
             return []
