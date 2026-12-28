@@ -17,37 +17,20 @@ import pinocchio as pin
 import example_robot_data as robex
 
 from rtcosmik.hands.stream import HAND_MARKERS
-from rtcosmik.human_model.hand_chain import (HAND_JOINTS, SIDES, chain_lengths, joint_indices,
-                                             retarget, with_hands)
+from rtcosmik.human_model.hand_chain import HAND_JOINTS
 from rtcosmik.human_model.model_utils import (
     scale_human_model, mks_registration, recalibrate_marker_frames_in_joint_space,
     apply_joint_locks, unobserved_joints)
 from rtcosmik.ik.ik import RT_IK, RT_SWIKA_FATROP, RT_SWIKA_ACADOS
 from rtcosmik.ik import ocp_model
 from rtcosmik.ik.shoulder_branch import BranchReseed, HOLD_SECONDS
+from rtcosmik.pipeline.hand_fit import HandFit
 
 LOGGER = logging.getLogger(__name__)
 
 #: Solves of a trial's first frame, each anchored on the last: the anchor's pull
 #: on the weakly observed DoF halves at each.
 START_PASSES = 5
-
-#: How long a hand seen again takes to weigh fully in the IK (s): its markers
-#: weigh k / round(HAND_RAMP_SECONDS * fs) in the k-th frame seen since a frame
-#: that did not see it, so a hand back from a dropout eases the fingers to where
-#: the hand estimator now puts them. A hand seen at calibration weighs 1. A hand
-#: lost keeps its last shape and loses its weight by the same steps, for one in
-#: plain view is often lost for a few frames: dropped at once, it left the palm to
-#: the body's landmarks, 25 deg away (median, a lab recording), and came back.
-HAND_RAMP_SECONDS = 0.4
-
-#: What the body's three hand landmarks (THU, MID, PIN) weigh in the IK while the
-#: hand's own 21 joints weigh fully. They sit on the fingers, on a hand the model
-#: keeps flat, and bend it 24 deg from the motion capture's; without them the
-#: wrist's deviation and the elbow's flexion are worse. A compromise: 0.25 is
-#: 0.2 deg better on COMFI (the 36 joints' mean), whose hands are small, and
-#: 5 deg worse on the palm's orientation where they are close (OakInk2).
-BODY_HAND_WEIGHT = 0.1
 
 
 class HumanSolver:
@@ -73,23 +56,14 @@ class HumanSolver:
         weight: subject weight in kg, defaulting to ``settings.human_weight``
             when that exists.
         logger: optional logger.
-        hands: fit the hands' joints too, whatever the IK: each frame's markers
-            may then hold the hand markers
+        hands: fit the hands' joints too, whatever the IK, in the same problem as
+            the body's: each frame's markers may then hold the hand markers
             (:data:`~rtcosmik.hands.stream.HAND_MARKERS`), NaN or absent for a
-            hand not seen; a hand's markers count in the frames that had all 21
-            of its joints (the MHE: at those nodes of its horizon), weighed in
-            over :data:`HAND_RAMP_SECONDS` once seen again and out once lost, each hand
-            rebuilt at the model's lengths, with its own palm and links'
-            directions, at the model's wrist where the body's wrist landmarks
-            put it (:meth:`_hand_frame`). Those landmarks then only place the
-            wrist: they weigh in the fit what the hand does not, since the
-            forearm, which the wrist cannot turn about its axis, rolls with the
-            hand. The body's three hand landmarks weigh down to
-            :data:`BODY_HAND_WEIGHT`. The IK then
-            runs on the body model with the hands' chains (:attr:`hand_model`);
-            the configuration returned stays the body's (:attr:`model`), the
-            fingers' angles go to :attr:`fingers`. The body is calibrated as
-            without hands.
+            hand not seen; :class:`~rtcosmik.pipeline.hand_fit.HandFit` says how
+            they count. The IK then runs on the body model with the hands' chains
+            (:attr:`hand_model`); the configuration returned stays the body's
+            (:attr:`model`), the fingers' angles go to :attr:`fingers`. The body is
+            calibrated as without hands.
     """
 
     def __init__(self, settings, gender=None, height=None, weight=None, logger=None,
@@ -109,12 +83,7 @@ class HumanSolver:
         self.collision_model = None
         self.calibrated = False
         self.hands = hands
-        # With hands, once calibrated: the model the IK runs on, its meshes
-        # and the latest finger angles (HAND_JOINTS' order; a
-        # hand not seen keeps its last).
-        self.hand_model = None
-        self.hand_visual_model = None
-        self.fingers = None
+        self._hand_fit = None                     # with hands, once the body is calibrated
 
         self._ik = None
         self._reseed = None
@@ -135,6 +104,23 @@ class HumanSolver:
     def joint_names(self):
         """Model joint names, or an empty list before calibration."""
         return list(self.model.names) if self.model is not None else []
+
+    @property
+    def hand_model(self):
+        """With hands, once calibrated: the model the IK runs on, the body's with
+        the hands' chains; None otherwise."""
+        return None if self._hand_fit is None else self._hand_fit.model
+
+    @property
+    def hand_visual_model(self):
+        """The meshes of :attr:`hand_model`, or None."""
+        return None if self._hand_fit is None else self._hand_fit.visual_model
+
+    @property
+    def fingers(self):
+        """With hands, once calibrated: the latest finger angles (``HAND_JOINTS``'
+        order; a hand not seen keeps its last); None otherwise."""
+        return None if self._hand_fit is None else self._hand_fit.fingers
 
     # -- public API -------------------------------------------------------
 
@@ -161,7 +147,7 @@ class HumanSolver:
             raise ValueError(
                 "Invalid ik type, should be sbs (sample by sample) or mhe "
                 "(moving horizon estimation)")
-        self.hand_model = self.hand_visual_model = None     # the body is calibrated without hands
+        self._hand_fit = None                     # the body is calibrated without hands
         human = robex.human.HumanLoader(
             height=self.height, weight=self.weight, gender=self.gender).robot
         self.model = human.model
@@ -190,8 +176,10 @@ class HumanSolver:
 
         q = self._fit_first_frame(mks_dict)
         if self.hands:
-            self._add_hands()
-            self._enter_hands(mks_dict, np.zeros(len(HAND_JOINTS)))
+            self._hand_fit = HandFit(self.model, self.height, self.weight, self.gender,
+                                     self.settings.N, self.settings.fs)
+            self._x, self._u, self._window = self._hand_fit.enter(
+                self._x, self._u, mks_dict, np.zeros(len(HAND_JOINTS)))
         if ik_type == "sbs":
             self._init_sbs(q, mks_dict)
         else:
@@ -238,8 +226,9 @@ class HumanSolver:
             x, u = self._seed_ik.solve(self._x, self._u, measurements, self._x[:, -1],
                                        settings.cost_weights, settings.dt)
             self._x, self._u = self._solved(x, u)
-        if self.hand_model is not None:           # the fingers as the gap left them
-            self._enter_hands(mks_dict, self.fingers)
+        if self._hand_fit is not None:            # the fingers as the gap left them
+            self._x, self._u, self._window = self._hand_fit.enter(
+                self._x, self._u, mks_dict, self.fingers)
         # A shoulder held before the gap is not held after it.
         self._reseed = self._branch_reseed()
         if self._reseed is not None:
@@ -270,17 +259,9 @@ class HumanSolver:
         if not self.calibrated:
             raise RuntimeError("HumanSolver.step called before calibrate")
         if self.settings.ik_type == "sbs":
-            if self.hand_model is not None:       # a hand counts in the frames that saw it
-                weights = self._ramp_hands(mks_dict)
-                mks_dict = self._hand_frame(mks_dict, self._ik._q0)
-                mks_dict = self._eased(mks_dict, self._ik._q0, weights)
-                # No weights here: a hand's wrist landmarks count until it weighs fully.
-                left_out = {name for pair, weight in zip(self._wrist_pairs, weights)
-                            if weight == 1 for name in pair}
-                self._ik._keys_to_track_list = [
-                    name for name in self.settings.keys_to_track_list if name not in left_out] + [
-                    name for names, seen in zip(self._hand_sides, self._seen_hands(mks_dict))
-                    if seen for name in names]
+            if self._hand_fit is not None:
+                mks_dict, self._ik._keys_to_track_list = self._hand_fit.sample(
+                    mks_dict, self._ik._q0, self.settings.keys_to_track_list)
             self._ik._dict_m = mks_dict
             q = self._ik.solve_ik_sample_quadprog()
             if self._reseed is not None:
@@ -321,173 +302,18 @@ class HumanSolver:
     @property
     def _state_model(self):
         """The model of the horizon's state: with the hands' chains once they are fitted."""
-        return self.model if self.hand_model is None else self.hand_model
-
-    def _add_hands(self):
-        """Give the calibrated body its hands (:attr:`hand_model`, drawn by
-        :attr:`hand_visual_model`), and find both models' joints and the hands'
-        markers in it, by name."""
-        self.hand_model, self.hand_visual_model = with_hands(
-            self.model, self.height, self.weight, self.gender)
-        self._body_iq, self._body_iv = joint_indices(self.hand_model, list(self.model.names)[1:])
-        self._finger_iq, self._finger_iv = joint_indices(self.hand_model, HAND_JOINTS)
-        self._hand_sides = [[name for name in HAND_MARKERS if name[0] == side] for side in "RL"]
-        self._wrist_pairs = [(f"{prefix}WRI", f"{prefix}MWRI") for _, prefix in SIDES]
-        self._body_hands = [(f"{prefix}THU", f"{prefix}MID", f"{prefix}PIN") for _, prefix in SIDES]
-        self._hand_lengths = [chain_lengths(self.hand_model, side) for side, _ in SIDES]
-        self._hand_data = self.hand_model.createData()
-        self._ramp_frames = max(1, round(HAND_RAMP_SECONDS * self.settings.fs))
-        # The steps each hand's weight is at, and its last shape (_hand_frame).
-        self._hand_since = np.full(2, np.inf)
-        self._hand_shapes = [None, None]
-
-    def _ramp_hands(self, frame):
-        """Count ``frame`` as given to the solver: a step up for a hand it saw,
-        one down for a hand it did not; returns the hands' weights then
-        (:meth:`_hand_weights`)."""
-        seen = self._seen_hands(self._with_hand_markers(frame))
-        for side, shape in enumerate(self._hand_shapes):
-            if seen[side]:
-                self._hand_since[side] += 1
-            elif shape is None:                   # none to let go of
-                self._hand_since[side] = 0
-            else:
-                self._hand_since[side] = max(min(self._hand_since[side], self._ramp_frames) - 1, 0)
-        return self._hand_weights()
-
-    def _hand_weights(self):
-        """Each hand's weight, the right hand's then the left's: its steps
-        (:meth:`_ramp_hands`) over round(:data:`HAND_RAMP_SECONDS` x fs), up to 1."""
-        return np.minimum(1.0, self._hand_since / self._ramp_frames)
-
-    def _seen_hands(self, frame):
-        """Whether ``frame`` had all of each hand's joints, the right hand's then the left's."""
-        return [all(np.isfinite(frame[name]).all() for name in names) for names in self._hand_sides]
+        return self.model if self._hand_fit is None else self._hand_fit.model
 
     def _split(self, state):
         """The body's configuration in ``state``, a configuration of the IK's
         model; with hands, the fingers' angles go to :attr:`fingers`."""
-        if self.hand_model is None:
-            return state
-        self.fingers = state[self._finger_iq]
-        return state[self._body_iq]
-
-    def _full(self, q):
-        """The body's configuration ``q`` with the fingers at :attr:`fingers`, in :attr:`hand_model`."""
-        full = pin.neutral(self.hand_model)
-        full[self._body_iq] = q
-        full[self._finger_iq] = self.fingers
-        return full
-
-    def _enter_hands(self, frame, fingers):
-        """Move the horizon onto :attr:`hand_model`: the body's state at the body's
-        joints, the fingers at ``fingers`` and still, every node's markers ``frame``'s."""
-        model, nodes = self.hand_model, self.settings.N
-        # The first-frame fit leaves CasADi matrices.
-        body_x, body_u = np.array(self._x, dtype=float), np.array(self._u, dtype=float)
-        self._x = np.zeros((model.nq + model.nv, nodes))
-        self._x[self._body_iq] = body_x[:self.model.nq]
-        self._x[model.nq + self._body_iv] = body_x[self.model.nq:]
-        self._x[self._finger_iq] = np.asarray(fingers, dtype=float)[:, None]
-        self._u = np.zeros((model.nv, nodes))
-        self._u[self._body_iv] = body_u
-        self._hand_shapes = [None, None]          # a hand of before a gap is not let go of after it
-        self._window = deque([self._hand_frame(frame, self._x[:model.nq, -1])] * nodes, maxlen=nodes)
-        self._hand_since[~np.array(self._seen_hands(self._window[-1]))] = 0
-        self._ramps = deque([self._hand_weights()] * nodes, maxlen=nodes)
-        self._node_weights = None
-        self.fingers = np.array(fingers, dtype=float)
-
-    @staticmethod
-    def _with_hand_markers(frame):
-        """``frame`` with every hand marker, NaN for those it lacks."""
-        return {**frame, **{name: np.asarray(frame.get(name, np.full(3, np.nan)), dtype=float)
-                            for name in HAND_MARKERS}}
-
-    def _hand_frame(self, frame, posture):
-        """``frame`` with every hand marker, NaN for those it lacks, and each hand
-        it saw rebuilt at the chain's lengths (:func:`retarget`), or one lost that
-        still weighs something as it was last seen, its wrist at the
-        model's: the frame's two wrist landmarks' midpoint plus the model's
-        offset from them to its hand's wrist marker in ``posture``, a
-        configuration of :attr:`hand_model` (the previous one)."""
-        frame = self._with_hand_markers(frame)
-        model, data = self.hand_model, self._hand_data
-        pin.framesForwardKinematics(model, data, np.asarray(posture, dtype=float).flatten())
-        at = lambda name: data.oMf[model.getFrameId(name)].translation
-        weights = self._hand_weights()
-        for i, ((side, _), names, landmarks, lengths) in enumerate(zip(
-                SIDES, self._hand_sides, self._wrist_pairs, self._hand_lengths)):
-            joints = np.array([frame[name] for name in names])
-            if np.isfinite(joints).all():
-                self._hand_shapes[i] = retarget(joints, lengths, side)
-            elif self._hand_shapes[i] is None or weights[i] == 0:
-                continue
-            wrist = (np.mean([frame[name] for name in landmarks], axis=0)
-                     + at(names[0]) - np.mean([at(name) for name in landmarks], axis=0))
-            frame.update(zip(names, wrist + self._hand_shapes[i]))
-        return frame
-
-    def _eased(self, frame, posture, weights):
-        """``frame`` with each hand's markers its weight (``weights``) of the way
-        from where :attr:`hand_model` in ``posture`` has them to where ``frame``
-        has them: the sample-by-sample IK fits a frame all the way, and only a
-        hand's markers move its fingers, so a weight in its cost would not slow
-        them. The body's landmarks of that hand likewise, for their weight
-        (:meth:`_body_hand_weight`), which this IK has no other place for."""
-        model, data = self.hand_model, self._hand_data
-        pin.framesForwardKinematics(model, data, np.asarray(posture, dtype=float).flatten())
-        frame = dict(frame)
-        for joints, landmarks, weight in zip(self._hand_sides, self._body_hands, weights):
-            for names, share in ((joints, weight), (landmarks, self._body_hand_weight(weight))):
-                if 0 < share < 1:
-                    for name in names:
-                        at = data.oMf[model.getFrameId(name)].translation
-                        frame[name] = at + share * (frame[name] - at)
-        return frame
-
-    @staticmethod
-    def _body_hand_weight(weight):
-        """What the body's three hand landmarks weigh next to a hand weighing
-        ``weight``: from 1 down to :data:`BODY_HAND_WEIGHT`."""
-        return 1 - (1 - BODY_HAND_WEIGHT) * weight
-
-    def _weigh_hands(self):
-        """Weigh each hand's markers at each node as its frame did
-        (:meth:`_ramp_hands`): 0 where it saw none and none was being let go of; the
-        body's two wrist landmarks of its side weigh the rest, up to 1, and its
-        three hand landmarks :meth:`_body_hand_weight`. Returns which hands each
-        node has, (N, 2)."""
-        seen = np.array([self._seen_hands(frame) for frame in self._window])
-        ramps = np.array(self._ramps)
-        weights = np.ones((len(self._window), len(self._ik.markers)))
-        for side, (columns, wrist, landmarks) in enumerate(zip(self._hand_columns, self._wrist_columns,
-                                                               self._body_hand_columns)):
-            ramp = ramps[:, side:side + 1]
-            weights[:, columns] = ramp
-            weights[:, wrist] = 1 - ramp
-            weights[:, landmarks] = self._body_hand_weight(ramp)
-        if self._node_weights is None or not np.array_equal(weights, self._node_weights):
-            self._ik.set_node_marker_weights(weights)
-            self._node_weights = weights
-        return seen
-
-    def _hold_unseen(self, seen):
-        """Keep, still, the fingers of a hand that no node of the horizon has
-        (``seen``: (N, 2)) where they were: nothing measures them, and fatrop's
-        barrier would draw them towards the middle of their range."""
-        per_hand = len(HAND_JOINTS) // 2
-        for side in np.flatnonzero(~seen.any(axis=0)):
-            hand = slice(side * per_hand, (side + 1) * per_hand)
-            self._x[self._finger_iq[hand]] = self.fingers[hand, None]
-            self._x[self.hand_model.nq + self._finger_iv[hand]] = 0.0
-            self._u[self._finger_iv[hand]] = 0.0
+        return state if self._hand_fit is None else self._hand_fit.split(state)
 
     def _init_sbs(self, q, mks_dict):
         keys = list(self.settings.keys_to_track_list)
-        if self.hand_model is not None:
-            q, keys = self._full(q), keys + list(HAND_MARKERS)
-            mks_dict = self._hand_frame(mks_dict, q)
+        if self._hand_fit is not None:
+            keys += HAND_MARKERS
+            q, mks_dict = self._hand_fit.start(q, mks_dict)
         self._ik = RT_IK(self._state_model, mks_dict, q, keys, self.settings.dt)
         self._ik._q0 = q
 
@@ -517,11 +343,7 @@ class HumanSolver:
         solver.set_tracked_markers(list(settings.keys_to_track_list)
                                    + (list(HAND_MARKERS) if self.hands else []))
         if self.hands:
-            self._hand_columns, self._wrist_columns, self._body_hand_columns = (
-                [[solver.markers.index(name) for name in names] for names in sides]
-                for sides in (self._hand_sides, self._wrist_pairs, self._body_hands))
-            self._hand_rows = np.concatenate([3 * solver.markers.index(name) + np.arange(3)
-                                              for name in HAND_MARKERS])
+            self._hand_fit.bind(solver.markers)
         self._log_mhe_configuration(solver, source)
         return solver
 
@@ -640,21 +462,20 @@ class HumanSolver:
 
     def _solve_mhe(self, mks_dict, append=True):
         settings = self.settings
-        hands = self.hand_model is not None
+        hands = self._hand_fit
         if append:
-            if hands:
-                self._ramps.append(self._ramp_hands(mks_dict))
-                mks_dict = self._hand_frame(mks_dict, self._x[:self.hand_model.nq, -1])
+            if hands is not None:
+                mks_dict = hands.append(mks_dict, self._x[:hands.model.nq, -1])
             self._window.append(mks_dict)
-        if hands:
-            seen = self._weigh_hands()
+        if hands is not None:
+            seen = hands.weigh(self._ik, self._window)
         # The markers of the OCP in use: the tracked ones for the first-frame
         # fit, every estimated one for the steady solver, which weights them.
         measurements = np.array([
             np.hstack([frame[marker] for marker in self._ik.markers])
             for frame in self._window]).T
-        if hands:                                 # weighed 0 where missing, but numbers
-            measurements[self._hand_rows] = np.nan_to_num(measurements[self._hand_rows])
+        if hands is not None:                     # weighed 0 where missing, but numbers
+            measurements[hands.rows] = np.nan_to_num(measurements[hands.rows])
 
         self._x, self._u = self._ik.solve(
             self._x, self._u, measurements, self._x[:, -1],
@@ -662,8 +483,8 @@ class HumanSolver:
         self._x, self._u = self._solved(self._x, self._u)
         if self._reseed is not None:
             self._reseed(self._x, self._u)        # rewrites the window in place
-        if hands:
-            self._hold_unseen(seen)
+        if hands is not None:
+            hands.hold_unseen(self._x, self._u, seen)
 
         q = pin.neutral(self.model)
         q[:] = self._newest()

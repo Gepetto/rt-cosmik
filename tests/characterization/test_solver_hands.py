@@ -20,7 +20,7 @@ from replay import fixture_dir
 from rtcosmik.hands.stream import HAND_MARKERS
 from rtcosmik.human_model.hand_chain import HAND_JOINTS, joint_indices
 from rtcosmik.ik import ocp_model
-from rtcosmik.pipeline import solver as solver_module
+from rtcosmik.pipeline import hand_fit, solver as solver_module
 from rtcosmik.pipeline.solver import HumanSolver
 
 #: Frames to settle on (2 s at 40 fps): the distal joints, each placed by one
@@ -181,7 +181,7 @@ def test_a_hand_seen_again_is_weighed_in_and_one_seen_throughout_is_not(subject_
     eased, at_once = _solver(subject, hands=True), _solver(subject, hands=True)
     eased.solve(before)
     with monkeypatch.context() as patched:
-        patched.setattr(solver_module, "HAND_RAMP_SECONDS", 0.0)
+        patched.setattr(hand_fit, "HAND_RAMP_SECONDS", 0.0)
         at_once.solve(before)
     for _ in range(FRAMES):
         eased.solve(before), at_once.solve(before)
