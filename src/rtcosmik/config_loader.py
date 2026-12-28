@@ -384,6 +384,12 @@ def _is_whole(value, least):
     return isinstance(value, int) and not isinstance(value, bool) and value >= least
 
 
+def number_problem(name, value):
+    """What is wrong with the value of one of ``NUMBERS``, None when a run can use it."""
+    usable, expected = NUMBERS[name]
+    return None if _is_number(value) and usable(value) else f"must be {expected}; got {value!r}"
+
+
 def _problems(loaded):
     """Every problem with loaded settings, one sentence each; empty when they are valid.
 
@@ -406,9 +412,10 @@ def _problems(loaded):
         if name in values and values[name] not in allowed:
             problems.append(f"{name} is {values[name]!r}; expected one of {allowed}")
 
-    for name, (usable, expected_value) in NUMBERS.items():
-        if name in values and not (_is_number(values[name]) and usable(values[name])):
-            problems.append(f"{name} must be {expected_value}; got {values[name]!r}")
+    for name in NUMBERS:
+        problem = number_problem(name, values[name]) if name in values else None
+        if problem:
+            problems.append(f"{name} {problem}")
     for name, least in WHOLE_NUMBERS.items():
         if name in values and not _is_whole(values[name], least):
             problems.append(f"{name} must be a whole number, at least {least}; got {values[name]!r}")

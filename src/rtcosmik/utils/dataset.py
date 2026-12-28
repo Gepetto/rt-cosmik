@@ -15,7 +15,7 @@ from typing import NamedTuple, Optional
 
 from rtcosmik.calibration import Calibration
 from rtcosmik.camera.cam_utils import recorded_videos
-from rtcosmik.config_loader import DefaultSettings, settings
+from rtcosmik.config_loader import DefaultSettings, number_problem, settings
 from rtcosmik.utils.read_write_utils import read_subject_yaml
 
 LOGGER = logging.getLogger(__name__)
@@ -143,6 +143,10 @@ def load_subject(subject_path):
         return settings.human_height, settings.human_weight, settings.human_gender
 
     _, height, weight, gender = read_subject_yaml(subject_path)
+    for key, value in (("height", height), ("weight", weight)):
+        problem = number_problem(f"human_{key}", value)
+        if problem:
+            raise ValueError(f"{subject_path}: {key} {problem}")
 
     # The model's anthropometric regressions test `gender == 'm'`, so a spelled
     # out "male" would silently select the female scaling for every subject.
