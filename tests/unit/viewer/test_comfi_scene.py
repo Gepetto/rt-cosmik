@@ -14,7 +14,7 @@ import pytest
 sys.path.insert(0, os.path.abspath(
     os.path.join(os.path.dirname(__file__), "..", "..", "..", "src")))
 
-from rtcosmik.viewer.comfi_scene import Room, TrialAssets      # noqa: E402
+from rtcosmik.viewer.comfi_scene import Room, TrialAssets, robot_joints_by_frame      # noqa: E402
 from rtcosmik.viewer.page import Page      # noqa: E402
 
 COMFI = Path(os.environ.get("COMFI_ROOT", ""))
@@ -139,3 +139,18 @@ def test_a_trials_robot_moves_with_its_recorded_states(page):
         room.show(frame)
         positions.append(np.array([handle.position for _, handle in room.robot.meshes]))
     assert not np.allclose(*positions)
+
+
+def test_a_robot_row_goes_with_the_frame_of_its_own_time(tmp_path):
+    """Not to one 0.2 s away: the times are compared in ns, whatever unit pandas reads them in."""
+    robot, video = tmp_path / "robot" / "aligned" / "1", tmp_path / "videos" / "1" / "T"
+    robot.mkdir(parents=True)
+    video.mkdir(parents=True)
+    (video / "camera_0_timestamps.csv").write_text(
+        "frame_index,timestamp\n0,2024-05-01T10:00:00.000000Z\n1,2024-05-01T10:00:00.500000Z\n")
+    (robot / "1_T.csv").write_text(
+        "_cam_time," + ",".join(f"panda_joint{i}_position[rad]" for i in range(1, 8)) + "\n"
+        "2024-05-01T10:00:00.000000Z" + ",0.1" * 7 + "\n"
+        "2024-05-01T10:00:00.300000Z" + ",0.2" * 7 + "\n")
+    joints = robot_joints_by_frame(tmp_path, "1", "T")
+    assert {frame: q.tolist() for frame, q in joints.items()} == {0: [0.1] * 7}

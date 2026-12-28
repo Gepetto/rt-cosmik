@@ -91,8 +91,8 @@ def robot_joints_by_frame(dataset, participant, task):
     if robot.empty:
         return {}
     video = pd.read_csv(stamps)
-    video_ns = pd.to_datetime(video["timestamp"], utc=True).astype("int64").to_numpy()
-    robot_ns = pd.to_datetime(robot["_cam_time"], utc=True).astype("int64").to_numpy()
+    video_ns = pd.to_datetime(video["timestamp"], utc=True).dt.as_unit("ns").astype("int64").to_numpy()
+    robot_ns = pd.to_datetime(robot["_cam_time"], utc=True).dt.as_unit("ns").astype("int64").to_numpy()
     index = np.clip(np.searchsorted(video_ns, robot_ns), 0, len(video_ns) - 1)
     exact = np.abs(video_ns[index] - robot_ns) < 1_000_000
     joints = robot[[f"panda_joint{i}_position[rad]" for i in range(1, 8)]].to_numpy(float)

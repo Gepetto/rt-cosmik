@@ -2,15 +2,15 @@
 # or a claim that newer releases are incompatible. Validate upgrades with
 # docker/check.sh. The CUDA PyTorch wheels are installed separately.
 numpy==2.5.5
-quadprog==0.1.13
-opencv-python==4.11.0.86
+quadprog==0.1.14
+opencv-python==5.1.0.95
 viser==1.1.1
-pandas==2.3.3
+pandas==3.1.2
 ultralytics==8.4.263
 ultralytics-thop==2.2.7
-polars==1.38.1
+polars==2.2.0
 onnxruntime-gpu==1.32.0
-onnx==1.20.1
+onnx==1.24.0
 looseversion==1.3.0
 
 # FAH (hand_estimator = "fah"), installed --no-deps by the Dockerfile: its
