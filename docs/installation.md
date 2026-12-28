@@ -80,7 +80,7 @@ the ROS overlay. After a change of TensorRT, CasADi, fatrop or acados,
 | fatrop, blasfeo | 1.2.0, 0.1.4.3 |
 | eigenpy, coal | 3.13.0, 3.0.3 |
 | Pinocchio | 4.2.0, with CasADi and collision support |
-| example-robot-data | commit `0a054d1` of [a fork](https://github.com/MaximeSabbah/example-robot-data) (provides the human model, with hands and toes) |
+| example-robot-data | commit `d40d936` of [its `devel` branch](https://github.com/Gepetto/example-robot-data) (provides the human model, with hands and toes) |
 | acados | commit `94e3cd8` (v0.6.2-58), for CasADi 3.8.2 |
 | FAH (`hand_estimator = "fah"`) | commit `4c0902a`, patched by `docker/patches/fah.patch`; its engine builder's environment `/opt/fah-build`: Python 3.12, PyTorch 2.11 (CPU), nvidia-modelopt 0.49, the image's TensorRT |
 

@@ -33,10 +33,10 @@ ARG PINOCCHIO_VERSION=4.2.0
 ADD --checksum=sha256:2c365a54e800238c8696fd95a7f9a336dd409f1fb418e16817add7842e0b7afe \
     https://github.com/stack-of-tasks/pinocchio/releases/download/v${PINOCCHIO_VERSION}/pinocchio-${PINOCCHIO_VERSION}.tar.gz /pinocchio.tar.gz
 
-# The human model with hands and toes, on a fork until Gepetto's repository has
-# it. Its build would fetch the CMake modules itself: they are pinned here.
-ARG EXAMPLE_ROBOT_DATA_REV=0a054d1bc137925376f992f7f8f946e1ebad4eab
-ADD https://github.com/MaximeSabbah/example-robot-data/archive/${EXAMPLE_ROBOT_DATA_REV}.tar.gz /example-robot-data.tar.gz
+# The human model with hands and toes, after example-robot-data 4.4.0. Its build
+# would fetch the CMake modules itself: they are pinned here.
+ARG EXAMPLE_ROBOT_DATA_REV=d40d936be95e6563912b20202dfd7e0173536513
+ADD https://github.com/Gepetto/example-robot-data/archive/${EXAMPLE_ROBOT_DATA_REV}.tar.gz /example-robot-data.tar.gz
 ARG EXAMPLE_ROBOT_DATA_CMAKE_REV=330567ca8c9b342952222a1311a54dbb7ed6608f
 ADD https://github.com/jrl-umi3218/jrl-cmakemodules/archive/${EXAMPLE_ROBOT_DATA_CMAKE_REV}.tar.gz /example-robot-data-cmake.tar.gz
 
