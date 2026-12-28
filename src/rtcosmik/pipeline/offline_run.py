@@ -169,6 +169,7 @@ class OfflineRun:
             "detection_mode": detection,
             "yolo_tiled_imgsz": list(settings.yolo_tiled_imgsz) if detection == "tiled" else None,
             "detection_trigger": settings.detection_trigger if front_end is None else None,
+            "hand_boxes": settings.hand_boxes if settings.hand_estimator is not None else None,
             "ik": {
                 "type": settings.ik_type,
                 "mhe_backend": settings.mhe_backend if mhe else None,

@@ -135,7 +135,7 @@ class StubSolver:
     def __init__(self, *args, hands=False, **kwargs):
         self.calls = []
         # With hands, the markers it was given, and finger angles to give back.
-        self.hands, self.frames = hands, []
+        self.hands, self.frames, self.advances = hands, [], []
         self.fingers = np.arange(40.0) if hands else None
         StubSolver.instances.append(self)
 
@@ -144,9 +144,10 @@ class StubSolver:
         self.frames.append(mks)
         return _q(0.0)
 
-    def step(self, mks):
+    def step(self, mks, advance=1):
         self.calls.append("step")
         self.frames.append(mks)
+        self.advances.append(advance)
         return _q(float(len(self.calls)))
 
     def fit_residual(self, q, mks):
@@ -1011,6 +1012,20 @@ def test_the_body_is_moved_onto_the_hands_before_anything_reads_it(stub_solver):
         np.testing.assert_allclose(result.hands.points[:21], reference.hands.points[:21] + hands.SHIFT,
                                    rtol=0, atol=1e-6)
     assert hands.advances == [1, 2, 1]
+    assert stub_solver[0].advances == [2, 1]             # after the calibration
+
+
+def test_the_hands_are_told_how_long_nobody_was_seen(stub_solver):
+    # What they remember fades with time (the body's shift, a hand's shape): the
+    # frames nobody was seen in, or no camera gave an image for, count too.
+    from rtcosmik.config_loader import settings
+    hands = HandsBesideTheBody(settings.marker_names)
+    pipeline = FramePipeline(settings, _calibration(), hands=hands, front_end=RecordedFrontEnd(
+        [_seen(), _unseen(), _unseen(), _seen(), _seen()]))
+
+    for frames, advance in ((None, 1), (None, 1), (None, 3), ([None] * C, 2), (None, 1), (None, 1)):
+        pipeline.process(frames, advance)
+    assert hands.advances == [1, 7, 1]
 
 
 def test_the_surface_sampled_moves_with_the_body(stub_solver, monkeypatch):

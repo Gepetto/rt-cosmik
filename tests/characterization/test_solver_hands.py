@@ -286,6 +286,16 @@ def test_a_hand_lost_for_good_is_let_go_step_by_step(subject_and_frame):
     assert np.abs(angles[-1] - np.degrees(flat)).max() < 3.0
 
 
+def test_a_hand_is_let_go_in_the_same_time_when_the_run_skips_frames(subject_and_frame):
+    # One camera frame in four processed: a quarter of the steps, for the same 0.4 s.
+    subject, frame = subject_and_frame
+    solver = _solver(subject, hands=True)
+    flat, _, wrists, _ = _bent_hands(solver, frame)
+    for _ in range(LOST // 4 + solver.settings.N + 3):
+        q = solver.step(frame, advance=4)
+    assert np.degrees(np.abs(q[wrists] - flat)).max() < 3.0
+
+
 def test_a_hand_seen_before_a_gap_does_not_come_back_after_it(subject_and_frame):
     subject, frame = subject_and_frame
     solver = _solver(subject, hands=True)

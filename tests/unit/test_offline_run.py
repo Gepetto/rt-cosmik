@@ -28,9 +28,9 @@ def calibrated_model():
 @pytest.fixture
 def make_run(monkeypatch, tmp_path):
     """A run over one frame per status; ``got``: whether its videos were closed."""
-    def make(statuses, during=None, **given):
+    def make(statuses, during=None, hands=None, **given):
         settings = load_settings()
-        settings.hand_estimator = None
+        settings.hand_estimator = hands
         got = SimpleNamespace(released=0, out=tmp_path / "out")
         markers = np.ones((len(settings.marker_names), 3))
 
@@ -106,6 +106,14 @@ def test_run_info_describes_the_run(make_run):
     assert info["subject"] == {"height": 1.8, "weight": 70.0, "gender": "m"}
     assert (info["frames_read"], info["frames_written"], info["interrupted"]) == (3, 3, False)
     assert info["joint_names"] == ["universe", "root_joint"]
+
+
+@pytest.mark.parametrize("hands, boxes", [(None, None), ("fah", "detector")])
+def test_run_info_says_where_the_hands_were_looked_for(make_run, hands, boxes):
+    run, got = make_run([CALIBRATING, TRACKING], hands=hands)
+    run.run(nothing)
+    info = json.loads((got.out / "run_info.json").read_text())
+    assert (info["hand_boxes"], info["ik"]["hands"]) == (boxes, hands is not None)
 
 
 def test_without_an_output_folder_nothing_is_written(make_run):

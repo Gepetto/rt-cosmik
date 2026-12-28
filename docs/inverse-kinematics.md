@@ -201,8 +201,8 @@ angles are written after the body's ([Outputs](outputs.md#joint_anglescsv)).
 - **Weighed where seen.** In the moving-horizon problem, a hand's markers weigh
   nothing at the frames of the horizon that did not see the hand. Once no frame
   of the horizon saw it, its fingers keep their last angles.
-- **Weighed in, and out.** A hand seen again weighs `k / 16` (0.4 s at 40 fps) in the
-  `k`-th frame since, so the fingers ease to where FAH now puts them instead of
+- **Weighed in, and out.** A hand seen again weighs `k / 16` (0.4 s at 40 fps) at the
+  `k`-th camera frame since, processed or not, so the fingers ease to where FAH now puts them instead of
   jumping there. On a lab recording, over 82 returns of a hand, the largest
   change of its finger angles from the last frame it was seen to the first frame
   back fell from 72° to 46° (90th percentile 40° to 22°).

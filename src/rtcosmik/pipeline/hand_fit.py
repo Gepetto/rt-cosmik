@@ -15,7 +15,7 @@ from rtcosmik.human_model.hand_chain import (HAND_JOINTS, SIDES, chain_lengths, 
                                              retarget, with_hands)
 
 #: How long a hand seen again takes to weigh fully in the IK (s): its markers
-#: weigh k / round(HAND_RAMP_SECONDS * fs) in the k-th frame seen since a frame
+#: weigh k / round(HAND_RAMP_SECONDS * fs) at the k-th camera frame since a frame
 #: that did not see it, so a hand back from a dropout eases the fingers to where
 #: the hand estimator now puts them. A hand seen at calibration weighs 1. A hand
 #: lost keeps its last shape and loses its weight by the same steps, for one in
@@ -122,11 +122,12 @@ class HandFit:
         full[self._finger_iq] = self.fingers
         return full, self._rebuilt(frame, full)
 
-    def sample(self, frame, posture, tracked):
+    def sample(self, frame, posture, tracked, advance=1):
         """The next ``frame`` with its hands, and the markers to fit in it: the
         body's ``tracked`` ones and those of the hands it saw. ``posture``: the
-        previous configuration of :attr:`model`."""
-        weights = self._ramp(frame)
+        previous configuration of :attr:`model`; ``advance``: the camera frames since
+        the previous call."""
+        weights = self._ramp(frame, advance)
         frame = self._rebuilt(frame, posture)
         frame = self._eased(frame, posture, weights)
         # No weights here: a hand's wrist landmarks count until it weighs fully.
@@ -145,10 +146,11 @@ class HandFit:
             for sides in (self._sides, self._wrist_pairs, self._body_hands))
         self.rows = np.concatenate([3 * markers.index(name) + np.arange(3) for name in HAND_MARKERS])
 
-    def append(self, frame, posture):
+    def append(self, frame, posture, advance=1):
         """The next ``frame`` with its hands, for the horizon's newest node.
-        ``posture``: the previous configuration of :attr:`model`."""
-        self._ramps.append(self._ramp(frame))
+        ``posture``: the previous configuration of :attr:`model`; ``advance``: the
+        camera frames since the previous call."""
+        self._ramps.append(self._ramp(frame, advance))
         return self._rebuilt(frame, posture)
 
     def weigh(self, ik, window):
@@ -185,18 +187,19 @@ class HandFit:
 
     # -- a frame's hands ---------------------------------------------------
 
-    def _ramp(self, frame):
-        """Count ``frame`` as given to the solver: a step up for a hand it saw,
-        one down for a hand it did not; returns the hands' weights then
+    def _ramp(self, frame, advance):
+        """Count ``frame`` as given to the solver, ``advance`` camera frames after
+        the previous one: as many steps up for a hand it saw, down for a hand it
+        did not; returns the hands' weights then
         (:meth:`_weights`)."""
         seen = self._seen(self._with_markers(frame))
         for side, shape in enumerate(self._shapes):
             if seen[side]:
-                self._since[side] += 1
+                self._since[side] += advance
             elif shape is None:                   # none to let go of
                 self._since[side] = 0
             else:
-                self._since[side] = max(min(self._since[side], self._ramp_frames) - 1, 0)
+                self._since[side] = max(min(self._since[side], self._ramp_frames) - advance, 0)
         return self._weights()
 
     def _weights(self):

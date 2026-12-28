@@ -69,6 +69,7 @@ live_ros() {
       --cameras)
         cameras=()
         while [[ "${2:-}" =~ ^[0-9]+$ ]]; do cameras+=("$2"); shift; done
+        [[ ${#cameras[@]} -gt 0 ]] || wrong_use "--cameras needs the cameras' ids, such as 0 2"
         launch+=("cameras:=${cameras[*]}") ;;
       --subject | --replay | --cam-params)
         [[ $# -ge 2 ]] || wrong_use "$1 needs a path"

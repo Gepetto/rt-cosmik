@@ -142,6 +142,12 @@ def test_with_ros_an_option_it_does_not_have_is_refused(run):
     assert calls == []
 
 
+def test_with_ros_cameras_without_their_ids_are_refused(run):
+    done, calls = run("live", "--ros", "--cameras", "--replay", "videos")
+    assert done.returncode == 2 and "--cameras" in done.stderr
+    assert calls == []
+
+
 def test_a_package_that_does_not_build_is_not_launched(run):
     done, calls = run("live", "--ros", BUILD_FAILS="1")
     assert done.returncode != 0 and "no such base" in done.stderr

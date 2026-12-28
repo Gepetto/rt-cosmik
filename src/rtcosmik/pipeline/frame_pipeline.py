@@ -282,6 +282,7 @@ class FramePipeline:
         self.collision_body = None
         self._surface_samples = []
         self._calibrated_frame = None
+        self._since_hands = 0       # camera frames since they were last estimated
         # The IK fits the hands the pipeline estimates.
         self.solver = HumanSolver(settings, gender=gender, height=height, weight=weight,
                                   logger=logger, hands=hands is not None)
@@ -401,6 +402,7 @@ class FramePipeline:
         tracked frames), again every ``CHANGE_REPEAT`` seconds while it does.
         """
         self._frame += 1
+        self._since_hands += advance
         offline = tuple(i for i, frame in enumerate(frames or ()) if frame is None)
         if frames is not None and len(offline) == len(frames):
             self._lost += 1
@@ -432,7 +434,8 @@ class FramePipeline:
             # someone else's hands, or none, or a black image.
             hands = self._hands(frames, views, fused.points, offline=tuple(
                 c for c in range(self.calibration.num_cameras) if c not in fused_views),
-                advance=advance, worn=worn, locate=locate)
+                advance=self._since_hands, worn=worn, locate=locate)
+            self._since_hands = 0
             if hands.shift is not None:
                 fused = fused._replace(points=fused.points + hands.shift)
             timings["hands"] = (time.perf_counter() - t_hands) * 1e3
@@ -480,7 +483,7 @@ class FramePipeline:
                                                self.solver.hand_visual_model)
             self._person_changed = None   # the model is the person's now
         else:
-            q = self.solver.step(mks_dict)
+            q = self.solver.step(mks_dict, advance)
             if gap:
                 q, restarted = self._recover(q, mks_dict, gap)
             if gap >= round(CHANGE_AFTER_LOST * self.settings.fs):

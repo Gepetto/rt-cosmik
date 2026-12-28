@@ -254,21 +254,22 @@ class HumanSolver:
         measured = np.array([mks_dict[marker] for marker in self.settings.keys_to_track_list])
         return float(np.sqrt(np.mean(np.sum((model - measured) ** 2, axis=1))))
 
-    def step(self, mks_dict):
-        """Solve one frame against the calibrated model."""
+    def step(self, mks_dict, advance=1):
+        """Solve one frame against the calibrated model. ``advance``: the camera
+        frames since the previous one, for the hands' weights."""
         if not self.calibrated:
             raise RuntimeError("HumanSolver.step called before calibrate")
         if self.settings.ik_type == "sbs":
             if self._hand_fit is not None:
                 mks_dict, self._ik._keys_to_track_list = self._hand_fit.sample(
-                    mks_dict, self._ik._q0, self.settings.keys_to_track_list)
+                    mks_dict, self._ik._q0, self.settings.keys_to_track_list, advance)
             self._ik._dict_m = mks_dict
             q = self._ik.solve_ik_sample_quadprog()
             if self._reseed is not None:
                 q = self._reseed.posture(q)
             self._ik._q0 = q
             return self._split(q)
-        return self._solve_mhe(mks_dict)
+        return self._solve_mhe(mks_dict, advance=advance)
 
     # -- calibration internals -------------------------------------------
 
@@ -460,12 +461,12 @@ class HumanSolver:
         for line in lines:
             self.logger.info(f"[IK] {line}")
 
-    def _solve_mhe(self, mks_dict, append=True):
+    def _solve_mhe(self, mks_dict, append=True, advance=1):
         settings = self.settings
         hands = self._hand_fit
         if append:
             if hands is not None:
-                mks_dict = hands.append(mks_dict, self._x[:hands.model.nq, -1])
+                mks_dict = hands.append(mks_dict, self._x[:hands.model.nq, -1], advance)
             self._window.append(mks_dict)
         if hands is not None:
             seen = hands.weigh(self._ik, self._window)
