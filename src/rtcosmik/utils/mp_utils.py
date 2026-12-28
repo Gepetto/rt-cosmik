@@ -161,9 +161,18 @@ def wait_for_stop(processes, stop_event, logger=None):
     interrupting it would leave the processes running.
     """
     logger = logger or LOGGER
-    _stop_on_signals()
+    asked = []
+
+    # Only a flag, as in StopRequest: raised inside stop_event.is_set(), an
+    # exception could leave the event's lock held, and the stop waiting for it.
+    def ask(signum, frame):
+        _answer_signals()
+        asked.append(signum)
+
     try:
-        while not stop_event.is_set():
+        for signum in (signal.SIGINT, signal.SIGTERM):
+            signal.signal(signum, ask)
+        while not (asked or stop_event.is_set()):
             ended = [process for process in processes if not process.is_alive()]
             for process in ended:
                 (logger.info if process.exitcode == 0 else logger.error)(
@@ -178,8 +187,8 @@ def wait_for_stop(processes, stop_event, logger=None):
                 logger.info("[STOP] every recording has ended; stopping the session")
                 break
             time.sleep(0.1)
-    except KeyboardInterrupt:
-        logger.info("[STOP] stopping the session")
+        if asked:
+            logger.info("[STOP] stopping the session")
     finally:
         _answer_signals()
 
