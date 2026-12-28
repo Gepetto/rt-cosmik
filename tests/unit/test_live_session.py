@@ -21,8 +21,8 @@ def make_session(monkeypatch):
     def make(frame_sets, worn_camera=None, results=None, given=None, **settings):
         got = SimpleNamespace(process=[], watched=[], recorded=[], enabled=[], recalibrated=[],
                               released=0, closed=[])
-        settings = SimpleNamespace(fs=40, height=48, width=64, worn_camera=worn_camera,
-                                   SAVE_VID=False, SAVE_DIR="output/test", **settings)
+        settings = SimpleNamespace(**{**dict(fs=40, height=48, width=64, worn_camera=worn_camera,
+                                             SAVE_VID=False, SAVE_DIR="output/test"), **settings})
 
         class Rig:
             frame_shape = (48, 64, 3)
@@ -169,6 +169,11 @@ def test_the_collision_body_is_fitted_when_asked_for(make_session):
 def test_a_camera_is_not_both_worn_and_fixed(make_session):
     with pytest.raises(ValueError, match="camera 2 is both worn"):
         make_session([], worn_camera=2)
+
+
+def test_a_worn_camera_calibrated_at_another_image_size_is_refused(make_session):
+    with pytest.raises(RuntimeError, match="worn camera 4.*calibrat"):
+        make_session([], worn_camera=4, width=128, height=96)
 
 
 def test_recalibrating_and_recording_are_asked_while_it_runs(make_session):

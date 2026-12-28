@@ -60,7 +60,7 @@ such as `cam_calib_path = "/data/rig/calibration"`.
 | `cameras` | `(0, 2, 4, 6)` | Calibrated cameras to use, by calibration id, in order; the first with a world pose is the reference. `--cameras` overrides it. |
 | `worn_camera` | `None` | A camera the person wears on the head, by its calibration id, beside `cameras`: one more view of the hands, in live runs ([A worn camera](live.md#a-worn-camera)). Needs `hand_estimator`. |
 | `fs` | `40` | Camera frame rate (Hz). The acados solver bakes its time step from it: regenerate it after a change. |
-| `width`, `height` | `1280`, `720` | Image size the cameras stream. |
+| `width`, `height` | `1280`, `720` | Image size the cameras stream. The cameras are calibrated at this size: a run refuses a calibration made at another one. |
 | `fourcc` | `"MJPG"` | Camera stream format: `"MJPG"`, or raw `"YUYV"`. |
 | `cam_calib_path` | *computed*: `config/cam_params` | Calibration of live runs. `--cam-params` overrides it. |
 

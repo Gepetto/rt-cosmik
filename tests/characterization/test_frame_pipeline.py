@@ -528,9 +528,12 @@ def test_default_front_end_uses_the_given_image_size(monkeypatch):
     monkeypatch.setattr(nlf, "NLFEstimator", lambda **kwargs: built.update(kwargs))
     monkeypatch.setattr("rtcosmik.model_weights.detector_engine", lambda settings, cameras: "detector.engine")
 
-    EstimatorFrontEnd(settings, [np.eye(3)] * C, image_size=(640, 480))
+    def intrinsics(width, height):
+        return [np.array([[width, 0, width / 2], [0, width, height / 2], [0, 0, 1]])] * C
+
+    EstimatorFrontEnd(settings, intrinsics(640, 480), image_size=(640, 480))
     assert built["image_size"] == (640, 480)
-    EstimatorFrontEnd(settings, [np.eye(3)] * C)
+    EstimatorFrontEnd(settings, intrinsics(settings.width, settings.height))
     assert built["image_size"] == (settings.width, settings.height)
 
 
@@ -553,7 +556,8 @@ def test_the_default_front_end_passes_the_held_views_on(monkeypatch):
     monkeypatch.setattr("rtcosmik.model_weights.detector_engine", lambda settings, cameras: "detector.engine")
     monkeypatch.setattr(front_end, "extract_views",
                         lambda out, cameras, held=(): passed.update(held=held))
-    front_end.EstimatorFrontEnd(settings, [np.eye(3)] * C)(None)
+    matrix = np.array([[900, 0, settings.width / 2], [0, 900, settings.height / 2], [0, 0, 1]])
+    front_end.EstimatorFrontEnd(settings, [matrix] * C)(None)
     assert passed["held"] == (1,)
 
 

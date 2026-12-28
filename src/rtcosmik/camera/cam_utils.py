@@ -344,6 +344,32 @@ def load_cam_params(path):
     return camera_matrix, dist_matrix
 
 
+#: How far a camera's optical centre may be from its images' centre, in image widths and
+#: heights: at most 0.07 over 78 calibrations; at least 0.125 with images of another usual size.
+OFF_CENTRE = 0.10
+
+
+def check_image_size(camera_matrix, image_size, camera):
+    """Refuse a calibration made on images of another size than ``image_size``,
+    ``(width, height)`` in pixels: everything would be placed wrongly, with no error.
+    The files do not keep the size; the optical centre, near the images' centre, tells it.
+
+    Args:
+        camera: what the message calls the camera.
+
+    Raises:
+        RuntimeError: the optical centre is too far from the centre of such images.
+    """
+    centre = np.asarray(camera_matrix, dtype=float)[:2, 2]
+    if np.any(np.abs(centre / image_size - 0.5) > OFF_CENTRE):
+        raise RuntimeError(
+            f"{camera} was calibrated on images of another size: this run's are "
+            f"{image_size[0]}x{image_size[1]} (settings.width, settings.height), but its "
+            f"calibration's optical centre, {centre[0]:.0f}, {centre[1]:.0f}, is that of images of "
+            f"about {2 * centre[0]:.0f}x{2 * centre[1]:.0f}. Set width and height as when it was "
+            "calibrated, or calibrate the cameras again")
+
+
 def load_cam_pose(filename):
     """
     Load a camera pose from a cam-to-world YAML file.
