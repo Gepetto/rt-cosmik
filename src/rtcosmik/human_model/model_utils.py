@@ -146,81 +146,35 @@ def get_foot_pose(mks_positions, side):
     return pose
 
 
-#get_virtual_pelvis_pose, used to get thigh pose
-def get_virtual_pelvis_pose(mks_positions):
-    """
-    Calculate the pelvis pose matrix from  marker positions.
-    The function computes the pelvis pose based on the positions of specific markers.
-    It first determines the center points of the PSIS and ASIS markers, then calculates
-    the X, Y, and Z axes of the pelvis coordinate system. Finally, it constructs the 
-    pose matrix and ensures it is orthogonal.
-    Parameters:
-    mks_positions (dict): A dictionary containing the positions of the  markers.
-                                The keys include 'RPSI', 'LPSI', 'RASI', 
-                                'LASI'.
-    Returns:
-    numpy.ndarray: A 4x4 pose matrix representing the pelvis pose.
-    """
-
-    pose = np.eye(4,4)
-    X, Y, Z = [], [], []
-    center_PSIS = []
-    center_ASIS = []
-
-    center_PSIS = (mks_positions['RPSI'] + mks_positions['LPSI']).reshape(3,1)/2.0
-    center_ASIS = (mks_positions['RASI'] + mks_positions['LASI']).reshape(3,1)/2.0
-
-    X = center_ASIS - center_PSIS
+def _pelvis_axes(mks_positions, to_right):
+    """3x3 axes of the pelvis: X from the mid-PSIS to the mid-ASIS, Z towards the
+    person's right (``to_right``, (3,)), Y up."""
+    X = ((mks_positions['RASI'] + mks_positions['LASI'])/2.0
+         - (mks_positions['RPSI'] + mks_positions['LPSI'])/2.0)
     X = X/np.linalg.norm(X)
-    Z = mks_positions['RASI'] - mks_positions['LASI']
-    Z = Z/np.linalg.norm(Z)
-    Y = np.cross(Z, X, axis=0)
-    Z = np.cross(X, Y, axis=0)
+    Y = np.cross(to_right/np.linalg.norm(to_right), X)
+    return orthogonalize_matrix(np.column_stack([X, Y, np.cross(X, Y)]))
 
-    pose[:3,0] = X.reshape(3,)
-    pose[:3,1] = Y.reshape(3,)
-    pose[:3,2] = Z.reshape(3,)
-    pose[:3,3] = center_ASIS.reshape(3,)
-    pose[:3,:3] = orthogonalize_matrix(pose[:3,:3])
+
+def get_virtual_pelvis_pose(mks_positions):
+    """4x4 pose of the pelvis the thighs' hip centres are placed in: at the
+    mid-ASIS, its right given by the ASIS alone."""
+    pose = np.eye(4)
+    pose[:3, :3] = _pelvis_axes(mks_positions, mks_positions['RASI'] - mks_positions['LASI'])
+    pose[:3, 3] = (mks_positions['RASI'] + mks_positions['LASI'])/2.0
     return pose
 
 
 def get_pelvis_pose(mks_positions):
-    """
-    Calculate the pelvis pose matrix from  marker positions.
-    The function computes the pelvis pose based on the positions of specific markers.
-    It first determines the center points of the PSIS and ASIS markers, then calculates
-    the X, Y, and Z axes of the pelvis coordinate system. Finally, it constructs the 
-    pose matrix and ensures it is orthogonal.
-    Parameters:
-    mks_positions (dict): A dictionary containing the positions of the  markers.
-                                The keys include 'RPSI', 'LPSI', 'RASI', 
-                                'LASI'.
-    Returns:
-    numpy.ndarray: A 4x4 pose matrix representing the pelvis pose.
-    """
-    pose = np.eye(4,4)
-    center_PSIS = (mks_positions['RPSI'] + mks_positions['LPSI']).reshape(3,1)/2.0
-    center_ASIS = (mks_positions['RASI'] + mks_positions['LASI']).reshape(3,1)/2.0
-    
-    center_right_ASIS_PSIS = (mks_positions['RPSI'] + mks_positions['RASI']).reshape(3,1)/2.0
-    center_left_ASIS_PSIS = (mks_positions['LPSI'] + mks_positions['LASI']).reshape(3,1)/2.0
-
-    X = center_ASIS - center_PSIS
-    X = X/np.linalg.norm(X)
-    Z = center_right_ASIS_PSIS - center_left_ASIS_PSIS
-    Z = Z/np.linalg.norm(Z)
-    Y = np.cross(Z, X, axis=0)
-    Z = np.cross(X, Y, axis=0)
-
-
-    pose[:3,0] = X.reshape(3,)
-    pose[:3,1] = Y.reshape(3,)
-    pose[:3,2] = Z.reshape(3,)
-    pose[:3,3] = ((center_right_ASIS_PSIS + center_left_ASIS_PSIS)/2.0).reshape(3,)
-    pose[:3,:3] = orthogonalize_matrix(pose[:3,:3])
-
+    """4x4 pose of the pelvis, at the middle of its four landmarks, its right
+    given by the middles of the ASIS and PSIS of each side."""
+    right = (mks_positions['RPSI'] + mks_positions['RASI'])/2.0
+    left = (mks_positions['LPSI'] + mks_positions['LASI'])/2.0
+    pose = np.eye(4)
+    pose[:3, :3] = _pelvis_axes(mks_positions, right - left)
+    pose[:3, 3] = (right + left)/2.0
     return pose
+
 
 def get_thorax_pose(mks_positions, gender='m', subject_height= 1.80):
     """
@@ -244,32 +198,11 @@ def get_thorax_pose(mks_positions, gender='m', subject_height= 1.80):
     else :
         abdomen_ratio = 0.0776
 
-    pelvis = get_pelvis_pose(mks_positions)[:3,3].reshape(3,1)
-    torso = get_torso_pose(mks_positions)[:3,3].reshape(3,1)
-    direction = torso - pelvis
+    pose = get_pelvis_pose(mks_positions)
+    pelvis = pose[:3, 3]
+    direction = get_torso_pose(mks_positions)[:3, 3] - pelvis
     direction = direction / np.linalg.norm(direction)
-
-    pose = np.eye(4,4)
-
-    center_PSIS = (mks_positions['RPSI'] + mks_positions['LPSI']).reshape(3,1)/2.0
-    center_ASIS = (mks_positions['RASI'] + mks_positions['LASI']).reshape(3,1)/2.0
-
-    center_right_ASIS_PSIS = (mks_positions['RPSI'] + mks_positions['RASI']).reshape(3,1)/2.0
-    center_left_ASIS_PSIS = (mks_positions['LPSI'] + mks_positions['LASI']).reshape(3,1)/2.0
-    
-    X = center_ASIS - center_PSIS
-    X = X/np.linalg.norm(X)
-    Z = center_right_ASIS_PSIS - center_left_ASIS_PSIS
-    Z = Z/np.linalg.norm(Z)
-    Y = np.cross(Z, X, axis=0)
-    Z = np.cross(X, Y, axis=0)
-
-    pose[:3,0] = X.reshape(3,)
-    pose[:3,1] = Y.reshape(3,)
-    pose[:3,2] = Z.reshape(3,)
-    pose[:3,3] = (pelvis + direction * subject_height * abdomen_ratio).reshape(3,)
-    pose[:3,:3] = orthogonalize_matrix(pose[:3,:3])
-
+    pose[:3, 3] = pelvis + direction * subject_height * abdomen_ratio
     return pose
 
 
