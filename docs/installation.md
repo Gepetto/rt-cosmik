@@ -64,8 +64,8 @@ they are not minimum requirements or a claim that newer versions are
 incompatible. Source versions are build arguments in `docker/Dockerfile`, and
 Python package pins are in `docker/requirements.txt`. When upgrading, run
 `docker/check.sh` to check imports, solver generation, the sample pipeline and
-the ROS overlay. After a TensorRT change, `./rtcosmik setup` builds the engines
-again.
+the ROS overlay. After a change of TensorRT, CasADi, fatrop or acados,
+`./rtcosmik setup` builds the engines or the solvers again.
 
 | Component | Version |
 |---|---|
@@ -76,12 +76,12 @@ again.
 | ONNX Runtime | 1.32.0 |
 | ultralytics (person detector) | 8.4.263 |
 | ROS 2 | Jazzy (ROS base, RViz and overlay build tools) |
-| CasADi | 3.7.2, with fatrop and IPOPT |
-| fatrop, blasfeo | commits `45ee388`, `9923ac8` |
+| CasADi | 3.8.2, with fatrop and IPOPT |
+| fatrop, blasfeo | 1.2.0, 0.1.4.3 |
 | eigenpy, coal | 3.13.0, 3.0.3 |
 | Pinocchio | 4.2.0, with CasADi and collision support |
 | example-robot-data | commit `0a054d1` of [a fork](https://github.com/MaximeSabbah/example-robot-data) (provides the human model, with hands and toes) |
-| acados | commit `8e1a6f8` (v0.5.4-20) |
+| acados | commit `94e3cd8` (v0.6.2-58), for CasADi 3.8.2 |
 | FAH (`hand_estimator = "fah"`) | commit `4c0902a`, patched by `docker/patches/fah.patch`; its engine builder's environment `/opt/fah-build`: Python 3.12, PyTorch 2.11 (CPU), nvidia-modelopt 0.49, the image's TensorRT |
 
 Eigenpy and coal are compiled too: ROS's packages are built for numpy 1 and

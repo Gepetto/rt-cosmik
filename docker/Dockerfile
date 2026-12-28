@@ -14,11 +14,11 @@ ARG ROS_APT_SOURCE_VERSION=1.3.0
 ADD --checksum=sha256:f31d84adf5054c7d60ded0e82c0f776a77ea33af53d08f40b9ad7c94cca55296 \
     https://github.com/ros-infrastructure/ros-apt-source/releases/download/${ROS_APT_SOURCE_VERSION}/ros2-apt-source_${ROS_APT_SOURCE_VERSION}.noble_all.deb /ros2-apt-source.deb
 
-ARG BLASFEO_REV=9923ac8a63d710d894a3d2987d885002df69db74
+ARG BLASFEO_REV=5cb0a065895479e7dc54c1771fec48548aec0746
 ADD https://github.com/giaf/blasfeo/archive/${BLASFEO_REV}.tar.gz /blasfeo.tar.gz
-ARG FATROP_REV=45ee388750ba2b4cf7ba603203d4c12431e485fe
+ARG FATROP_REV=86929bad166f49109133a1bf7a5ae6ecb343b2a3
 ADD https://github.com/meco-group/fatrop/archive/${FATROP_REV}.tar.gz /fatrop.tar.gz
-ARG CASADI_VERSION=3.7.2
+ARG CASADI_VERSION=3.8.2
 ADD https://github.com/casadi/casadi/archive/refs/tags/${CASADI_VERSION}.tar.gz /casadi.tar.gz
 
 # ROS's own eigenpy and coal are built for NumPy 1 and crash with NumPy 2.
@@ -42,13 +42,13 @@ ADD https://github.com/jrl-umi3218/jrl-cmakemodules/archive/${EXAMPLE_ROBOT_DATA
 
 # acados uses its own BLASFEO/HPIPM revisions; these are the gitlinks from the
 # pinned acados commit, rather than the standalone BLASFEO used by fatrop.
-ARG ACADOS_REV=8e1a6f856e063c423de583e03c691e3b2b7fc0a0
+ARG ACADOS_REV=94e3cd8457e4a83c3346897e712ed4f5df52407b
 ADD https://github.com/acados/acados/archive/${ACADOS_REV}.tar.gz /acados.tar.gz
-ARG ACADOS_BLASFEO_REV=d6251233923c9b475fe894fb729fb63ab693e301
+ARG ACADOS_BLASFEO_REV=1fe2654d7a1c645b8c0bca4c20c4cc32267c2212
 ADD https://github.com/giaf/blasfeo/archive/${ACADOS_BLASFEO_REV}.tar.gz /acados-blasfeo.tar.gz
-ARG ACADOS_HPIPM_REV=e3a56c1caddd7f12d125d84f337b9a9e5c186271
+ARG ACADOS_HPIPM_REV=cbc807efbd85a2d36bbb63b5c2aa544b214ce183
 ADD https://github.com/giaf/hpipm/archive/${ACADOS_HPIPM_REV}.tar.gz /acados-hpipm.tar.gz
-ARG TERA_VERSION=0.2.0
+ARG TERA_VERSION=0.2.1
 ADD https://github.com/acados/tera_renderer/releases/download/v${TERA_VERSION}/t_renderer-v${TERA_VERSION}-linux-amd64 /t_renderer
 
 # FAH, the hand estimator of hand_estimator = "fah", patched by docker/patches/fah.patch.

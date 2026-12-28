@@ -21,6 +21,7 @@ still loads, still solves, and quietly computes another skeleton. Nothing raises
 :func:`fingerprint` exists so that becomes a checked error instead.
 """
 
+import ctypes.util
 import hashlib
 import json
 import logging
@@ -261,11 +262,26 @@ def backend_dir(backend, settings=None, profile=None, horizon=None, hands=False)
                         profile or "realtime", f"N{int(horizon)}")
 
 
+def built_with(backend):
+    """The libraries a generated solver depends on: it does not load, or fails
+    later, with others. acados has no version number: its library's hash."""
+    if backend == "fatrop":
+        library = ctypes.util.find_library("fatrop")
+    else:
+        library = None
+        path = os.path.join(os.getenv("ACADOS_SOURCE_DIR", ""), "lib", "libacados.so")
+        if os.path.isfile(path):
+            with open(path, "rb") as handle:
+                library = hashlib.sha256(handle.read()).hexdigest()[:12]
+    return {"casadi": casadi.__version__, backend: library}
+
+
 def write_manifest(directory, description, backend, extra=None):
     """Record what a generated artefact was built from."""
     os.makedirs(directory, exist_ok=True)
     payload = {"backend": backend,
                "fingerprint": fingerprint(description),
+               "built_with": built_with(backend),
                "description": description}
     if extra:
         payload.update(extra)
@@ -316,9 +332,11 @@ def check_manifest(directory, description, backend):
             f"verified against the current configuration.\n"
             f"  Regenerate with: python3 scripts/python/core/run_ocp_codegen.py "
             f"--backend {backend}")
-    if manifest.get("fingerprint") == fingerprint(description):
+    libraries, found = built_with(backend), manifest.get("built_with", {})
+    if manifest.get("fingerprint") == fingerprint(description) and found == libraries:
         return manifest
-    changes = _diff(description, manifest.get("description", {}))
+    changes = (_diff(description, manifest.get("description", {}))
+               + _diff(libraries, found))
     detail = "\n".join(f"    - {c}" for c in changes) or "    - (unknown)"
     raise RuntimeError(
         f"The generated {backend} OCP in {directory} does not match the current "

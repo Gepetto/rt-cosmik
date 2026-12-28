@@ -819,7 +819,7 @@ class RT_SWIKA_ACADOS:
             setattr(ocp.solver_options, name, value)
 
         ocp.parameter_values = self._p_value
-        ocp.code_export_directory = self._export_dir
+        ocp.code_gen_options.code_export_directory = self._export_dir
         # acados' own reuse check is bypassed when loading: in this version
         # compare_ocp_formulations() crashes on a None field (the JSON round-trip
         # drops `tol`, `qp_tol`, `qp_solver_tol_*`), the crash is swallowed by a
