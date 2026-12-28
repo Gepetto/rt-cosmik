@@ -154,7 +154,7 @@ class Settings(DefaultSettings):
 
     ### INVERSE KINEMATICS #####################################################
     ### "mhe": moving horizon estimation; "sbs": a QP frame by frame.
-    ### ik_type = "mhe"                   # "mhe" or "sbs"
+    # ik_type = "mhe"                   # "mhe" or "sbs"
     ### The moving horizon's solver, "acados" or "fatrop" (the reference acados
     ### is compared with), and its profile: "realtime" bounds the cost of a frame,
     ### "accurate" converges fully. Each is generated apart, for N frames: run
