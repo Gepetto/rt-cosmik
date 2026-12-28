@@ -38,8 +38,9 @@ defaults. Only when there is no settings file at all, as when the package is
 used outside a checkout, does RT-COSMIK log a warning and use the defaults.
 
 The settings are also checked as they load: an unknown setting (a misspelled
-name), a value outside those listed below, a `dt` that is not `1 / fs`, or
-landmark lists that disagree (`nlf_indices`, `marker_names` and
+name), a value outside those listed below or that no run can use (a height in
+centimetres, a camera listed twice, a negative rate), a `dt` that is not
+`1 / fs`, or landmark lists that disagree (`nlf_indices`, `marker_names` and
 `keys_to_track_list`) stop RT-COSMIK at startup, listing every problem.
 
 Settings marked *computed* (`None` in `settings.py`) are derived from the others

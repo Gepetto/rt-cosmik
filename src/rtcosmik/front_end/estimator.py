@@ -152,7 +152,7 @@ class PoseEstimator:
     Raises:
         ValueError: an unknown detection or trigger; tiled detection of another
             camera count, or in an image that is not a multiple of 32.
-        RuntimeError: no CUDA.
+        RuntimeError: no CUDA, or no such device.
     """
 
     def __init__(
@@ -186,6 +186,8 @@ class PoseEstimator:
         self._check_model(len(cam_Ks))
         if not torch.cuda.is_available():
             raise RuntimeError("CUDA not available")
+        if (torch.device(device).index or 0) >= torch.cuda.device_count():
+            raise RuntimeError(f"no such GPU: {device} (settings.device), of {torch.cuda.device_count()}")
         # Before anything runs on the GPU, warm-up included.
         set_inference_precision()
 

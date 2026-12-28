@@ -63,8 +63,8 @@ class Settings(DefaultSettings):
     # What live runs save: each camera's video, and the CSV files of the
     # landmarks, the joint angles and the posture REBA (offline runs always save
     # their CSV files, unless --no-save).
-    # SAVE_VID = True
-    # SAVE_CSV = True
+    # SAVE_VID = True                   # True or False
+    # SAVE_CSV = True                   # True or False
     # Live runs write the CSV files from the start; with record_on_start =
     # False, "s" starts and "q" stops them. The videos cover the whole session
     # either way. With ROS, the service /rtcosmik/record does it.
@@ -78,7 +78,7 @@ class Settings(DefaultSettings):
     # cameras, and for COMFI's robot tasks the table and the robot. Whatever the
     # dataset does not provide is left out; live runs show the cameras and the
     # body, without the room.
-    # viewer_scene = True
+    # viewer_scene = True               # True or False
 
     ### CALIBRATION ############################################################
     # The checkerboard and the wand of scripts/python/calibration.

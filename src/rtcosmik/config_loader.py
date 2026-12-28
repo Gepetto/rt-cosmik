@@ -58,7 +58,26 @@ CHOICES = {
     "instanthmr_model": ("medium-commercial", "medium"),
     "hand_estimator": (None, "fah"),
     "hand_boxes": ("detector", "body"),
+    "SAVE_VID": (False, True),
+    "SAVE_CSV": (False, True),
+    "record_on_start": (False, True),
+    "viewer_scene": (False, True),
 }
+
+#: The settings that are a number: which ones a run can use, and what the message
+#: says they must be. Most others would run to the end, wrong, or fail far from here.
+NUMBERS = {
+    "human_height": (lambda v: 0.5 <= v <= 2.5, "a height in metres, from 0.5 to 2.5 (1.80 for 180 cm)"),
+    "human_weight": (lambda v: v > 0, "a positive number of kilograms"),
+    "fs": (lambda v: v > 0, "a positive number of images per second"),
+    "cutoff_freq": (lambda v: v > 0, "a positive frequency in hertz"),
+    "one_euro_min_cutoff": (lambda v: v > 0, "a positive frequency in hertz"),
+    "one_euro_beta": (lambda v: v >= 0, "zero or a positive number"),
+    "yolo_conf": (lambda v: 0 <= v <= 1, "a confidence from 0 to 1"),
+}
+
+#: The settings that are a whole number, and the least a run can use.
+WHOLE_NUMBERS = {"width": 1, "height": 1, "order": 1, "N": 2}
 
 #: The model's articulated joints, the names ``locked_joints`` may use, in the
 #: model's order. They come from example-robot-data's human model;
@@ -333,11 +352,12 @@ class DefaultSettings:
             self.cosmik_path = str(_guess_project_root())
         if self.device is None:
             self.device = _default_device()
-        root = Path(self.cosmik_path)
+        # str(): a value of another type is refused by the checks, by its name.
+        root = Path(str(self.cosmik_path))
         if self.output_dir is None:
             self.output_dir = str(root / "output")
         if self.SAVE_DIR is None:
-            self.SAVE_DIR = str(Path(self.output_dir) / self.no_trial)
+            self.SAVE_DIR = str(Path(str(self.output_dir)) / str(self.no_trial))
         if self.cam_calib_path is None:
             self.cam_calib_path = str(root / "config" / "cam_params")
         if self.cano_path is None:
@@ -345,19 +365,23 @@ class DefaultSettings:
         if self.nlf_path is None:
             self.nlf_path = str(root / "weights" / "nlf" / "nlf_s_multi_0.2.2.torchscript")
         if self.nlf_engine_path is None:
-            self.nlf_engine_path = str(Path(self.nlf_path).with_suffix(".engine"))
+            self.nlf_engine_path = str(Path(str(self.nlf_path)).with_suffix(".engine"))
         if self.instanthmr_dir is None:
             self.instanthmr_dir = str(root / "weights" / "instanthmr")
         if self.fah_dir is None:
             self.fah_dir = str(root / "weights" / "fah")
         if self.yolo_path is None:
             self.yolo_path = str(root / "weights" / "yolo" / f"{self.yolo_model}.engine")
-        if self.dt is None:
+        if self.dt is None and _is_number(self.fs) and self.fs > 0:
             self.dt = 1 / self.fs
 
 
 def _is_number(value):
     return isinstance(value, (int, float)) and not isinstance(value, bool)
+
+
+def _is_whole(value, least):
+    return isinstance(value, int) and not isinstance(value, bool) and value >= least
 
 
 def _problems(loaded):
@@ -382,10 +406,48 @@ def _problems(loaded):
         if name in values and values[name] not in allowed:
             problems.append(f"{name} is {values[name]!r}; expected one of {allowed}")
 
+    for name, (usable, expected_value) in NUMBERS.items():
+        if name in values and not (_is_number(values[name]) and usable(values[name])):
+            problems.append(f"{name} must be {expected_value}; got {values[name]!r}")
+    for name, least in WHOLE_NUMBERS.items():
+        if name in values and not _is_whole(values[name], least):
+            problems.append(f"{name} must be a whole number, at least {least}; got {values[name]!r}")
+    for name, value in values.items():
+        if name.lower().endswith(("_dir", "_path")) and not (
+                value is None or isinstance(value, (str, os.PathLike))):
+            problems.append(f"{name} must be a path; got {value!r}")
+
+    # Empty, the files would go to output/ itself, over another recording's.
+    name = values.get("no_trial")
+    if "no_trial" in values and not (isinstance(name, str) and name.strip()):
+        problems.append(f"no_trial must be the name of a folder; got {name!r}")
+
+    # A camera listed twice would count as two that agree.
+    cameras = values.get("cameras")
+    if "cameras" in values and not (
+            isinstance(cameras, (list, tuple)) and cameras
+            and all(_is_whole(camera, 0) for camera in cameras) and len(set(cameras)) == len(cameras)):
+        problems.append("cameras must list the calibration ids of the cameras, each once, such as "
+                        f"(0, 2); got {cameras!r}")
+
+    weights = values.get("cost_weights")
+    if "cost_weights" in values and not (
+            isinstance(weights, (list, tuple)) and len(weights) == 3
+            and all(_is_number(w) and w >= 0 for w in weights) and weights[0] > 0):
+        problems.append("cost_weights must be 3 numbers, landmarks, state and acceleration, the first "
+                        f"positive and none negative; got {weights!r}")
+
     # The time step follows the frame rate; the solver is generated with it.
     dt, fs = values.get("dt"), values.get("fs")
     if _is_number(dt) and _is_number(fs) and fs > 0 and not math.isclose(dt * fs, 1.0):
         problems.append(f"dt is {dt!r} but fs is {fs!r}: dt is 1/fs, set fs instead")
+
+    # A digital filter's limit; the one-euro filter does not read cutoff_freq.
+    cutoff = values.get("cutoff_freq")
+    if (values.get("filter_type") == "lowpass" and _is_number(cutoff) and _is_number(fs)
+            and fs > 0 and cutoff >= fs / 2):
+        problems.append(f"cutoff_freq is {cutoff!r} Hz: the low-pass filter takes less than half of "
+                        f"fs, {fs / 2:g} Hz")
 
     # apply_joint_locks refuses an unknown joint too, but only on the first frame.
     locked = values.get("locked_joints", [])

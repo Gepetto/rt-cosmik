@@ -96,3 +96,10 @@ def test_a_lens_off_its_images_centre_is_not_another_size(front_end):
     matrix = camera_matrix(1280, 720)
     matrix[:2, 2] += (-0.04 * 1280, 0.07 * 720)
     EstimatorFrontEnd(settings, [matrix], image_size=(1280, 720))
+
+
+def test_a_gpu_the_computer_does_not_have_is_refused_by_its_name(monkeypatch):
+    monkeypatch.setattr(torch.cuda, "is_available", lambda: True)
+    monkeypatch.setattr(torch.cuda, "device_count", lambda: 1)
+    with pytest.raises(RuntimeError, match="cuda:7.*settings.device"):
+        PoseEstimator("detector.engine", (80, 60), [K], [0], device="cuda:7")

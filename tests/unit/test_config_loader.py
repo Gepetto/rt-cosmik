@@ -232,6 +232,10 @@ ALLOWED = {
     "instanthmr_model": ("medium-commercial", "medium"),
     "hand_estimator": (None, "fah"),
     "hand_boxes": ("detector", "body"),
+    "SAVE_VID": (False, True),
+    "SAVE_CSV": (False, True),
+    "record_on_start": (False, True),
+    "viewer_scene": (False, True),
 }
 
 #: A realistic mistake for each of them.
@@ -253,6 +257,10 @@ MISTAKES = {
     "instanthmr_model": "medium_commercial",
     "hand_estimator": "FAH",
     "hand_boxes": "forearms",
+    "SAVE_VID": "no",            # a text is true: the videos were saved
+    "SAVE_CSV": "False",
+    "record_on_start": "off",
+    "viewer_scene": None,
 }
 
 
@@ -529,6 +537,69 @@ def test_gap_recovery_settings_load(monkeypatch, tmp_path, statement):
 def test_bad_gap_recovery_settings_are_an_error(monkeypatch, tmp_path, statement, problem):
     message, _ = _load_error(monkeypatch, tmp_path, statement)
     assert problem in message
+
+
+@pytest.mark.parametrize("line, problem", [
+    ("human_height = 180", "human_height must be a height in metres, from 0.5 to 2.5 (1.80 for 180 cm); got 180"),
+    ("human_height = '1.80'", "human_height must be a height in metres, from 0.5 to 2.5 (1.80 for 180 cm); got '1.80'"),
+    ("human_height = 0", "human_height must be"),
+    ("human_weight = 0", "human_weight must be a positive number of kilograms; got 0"),
+    ("fs = 0", "fs must be a positive number of images per second; got 0"),
+    ("fs = -40", "fs must be"),
+    ("fs = '40'", "fs must be"),
+    ("fs = True", "fs must be"),
+    ("width = 0", "width must be a whole number, at least 1; got 0"),
+    ("width = '1280'", "width must be"),
+    ("height = 720.0", "height must be"),
+    ("order = 0", "order must be a whole number, at least 1; got 0"),
+    ("N = 1", "N must be a whole number, at least 2; got 1"),
+    ("N = '10'", "N must be"),
+    ("N = 10.0", "N must be"),
+    ("yolo_conf = 20", "yolo_conf must be a confidence from 0 to 1; got 20"),
+    ("yolo_conf = -1", "yolo_conf must be"),
+    ("cutoff_freq = 0", "cutoff_freq must be a positive frequency in hertz; got 0"),
+    ("one_euro_min_cutoff = 0", "one_euro_min_cutoff must be a positive frequency in hertz; got 0"),
+    ("one_euro_beta = -1", "one_euro_beta must be zero or a positive number; got -1"),
+    ("one_euro_beta = float('nan')", "one_euro_beta must be"),
+    ("cameras = 0", "cameras must list the calibration ids of the cameras, each once, such as (0, 2); got 0"),
+    ("cameras = ()", "cameras must list"),
+    ("cameras = (0, 0)", "cameras must list"),
+    ("cameras = ('0', '2')", "cameras must list"),
+    ("cameras = (0, -2)", "cameras must list"),
+    ("cost_weights = [1, 1e-3]", "cost_weights must be 3 numbers, landmarks, state and acceleration, the first "
+                                 "positive and none negative; got [1, 0.001]"),
+    ("cost_weights = [1, -1, 1e-5]", "cost_weights must be"),
+    ("cost_weights = [0, 1, 1]", "cost_weights must be"),
+    ("cost_weights = 1", "cost_weights must be"),
+    ("no_trial = ''", "no_trial must be the name of a folder; got ''"),
+    ("no_trial = 3", "no_trial must be"),
+    ("output_dir = 3", "output_dir must be a path; got 3"),
+    ("nlf_path = 3", "nlf_path must be a path; got 3"),
+])
+def test_a_value_no_run_can_use_is_an_error_that_names_the_setting(monkeypatch, tmp_path, line, problem):
+    """Most of them ran to the end, wrong, or failed far from the setting."""
+    path = _use_settings_file(monkeypatch, tmp_path, "mine.py", _changes_text(line))
+    with pytest.raises(ValueError) as error:
+        load_settings()
+    assert str(path) in str(error.value) and problem in str(error.value)
+
+
+@pytest.mark.parametrize("line, value", [
+    ("cameras = [0, 2]", [0, 2]), ("cameras = (3,)", (3,)), ("fs = 39.5", 39.5), ("human_height = 2", 2),
+    ("no_trial = 'day 2/walk'", "day 2/walk"), ("cost_weights = (1, 0, 0)", (1, 0, 0)), ("N = 2", 2),
+    ("output_dir = Path('/data')", Path("/data")), ("yolo_conf = 0", 0),
+])
+def test_an_unusual_value_a_run_can_use_loads(monkeypatch, tmp_path, line, value):
+    _use_settings_file(monkeypatch, tmp_path, "mine.py", "from pathlib import Path\n" + _changes_text(line))
+    assert getattr(load_settings(), line.split(" =")[0]) == value
+
+
+def test_the_low_pass_filter_needs_its_cutoff_under_half_the_frame_rate(monkeypatch, tmp_path):
+    _use_settings_file(monkeypatch, tmp_path, "mine.py", _changes_text("fs = 20"))
+    assert load_settings().cutoff_freq == 10, "the one-euro filter does not read it"
+    _use_settings_file(monkeypatch, tmp_path, "low.py", _changes_text("fs = 20", 'filter_type = "lowpass"'))
+    with pytest.raises(ValueError, match="cutoff_freq is 10 Hz: the low-pass filter takes less than half of fs, 10 Hz"):
+        load_settings()
 
 
 def test_a_tiled_detector_image_of_another_size_loads(monkeypatch, tmp_path):
