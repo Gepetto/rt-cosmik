@@ -7,6 +7,7 @@ page in the browser, or topics. It holds the cameras
 wears, the recording and the log of its speed.
 """
 import logging
+import os
 import threading
 import time
 from typing import NamedTuple, Optional
@@ -23,10 +24,6 @@ from rtcosmik.pipeline.worn_process import WornProcess
 from rtcosmik.saver.recorder import Recorder
 
 LOGGER = logging.getLogger(__name__)
-
-#: Seconds between two looks for new images: without it, the wait would keep Python from
-#: the page's thread, whose drawing then slowed the next frame by 3 ms.
-PAUSE = 0.0005
 
 
 class LiveFrame(NamedTuple):
@@ -142,7 +139,11 @@ class LiveSession:
                 times = [time.perf_counter()]
                 frame_set = self._rig.read()
                 if frame_set is None:
-                    time.sleep(PAUSE)
+                    # Python is handed to the page's thread, whose drawing would
+                    # otherwise slow the next frame by 3 ms. Never a sleep, not even
+                    # of 0 s: the processor lowers its clock meanwhile, and every
+                    # step is then slower.
+                    os.sched_yield()
                     continue
                 times.append(time.perf_counter())
                 if self._recalibrate.is_set():

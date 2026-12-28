@@ -1,4 +1,5 @@
 """A live session: what its pipeline, its recorder and its caller get of the cameras' frames."""
+import resource
 from types import SimpleNamespace
 
 import numpy as np
@@ -110,6 +111,16 @@ def frame_set(first=1, advance=1, cameras=2):
                     [first + i for i in range(cameras)], advance)
 
 
+def test_the_wait_for_the_images_never_sleeps(make_session):
+    # Asleep between two frames, the processor lowers its clock, and every step
+    # of the next one is slower: 80 turns/s instead of 125 with the budget preset.
+    session, got = make_session([None] * 300 + [frame_set()])
+    before = resource.getrusage(resource.RUSAGE_THREAD).ru_nvcsw    # times it gave up the processor
+    session.run(lambda frame: None)
+    assert len(got.process) == 1
+    assert resource.getrusage(resource.RUSAGE_THREAD).ru_nvcsw - before < 50
+
+
 def test_every_frame_is_processed_recorded_and_shown(make_session):
     results = [FrameResult(FrameStatus.CALIBRATING, markers=MARKERS), FrameResult(FrameStatus.LOST),
                FrameResult(FrameStatus.TRACKING, markers=MARKERS, timings_ms=dict(
@@ -138,12 +149,12 @@ def test_every_frame_is_processed_recorded_and_shown(make_session):
     assert got.closed == ["recorder"]
 
 
-def test_waiting_for_an_image_leaves_the_processor_to_the_page(make_session, monkeypatch):
+def test_waiting_for_an_image_leaves_python_to_the_page(make_session, monkeypatch):
     session, got = make_session([None, None, frame_set(1)])
-    naps = []
-    monkeypatch.setattr(live.time, "sleep", naps.append)
+    handed = []
+    monkeypatch.setattr(live.os, "sched_yield", lambda: handed.append(len(got.process)))
     session.run(lambda frame: None)
-    assert len(naps) == 2 and 0 < max(naps) <= 1e-3 and len(got.process) == 1
+    assert handed == [0, 0] and len(got.process) == 1
 
 
 def test_the_worn_camera_comes_last_and_the_rest_see_the_fixed_ones_only(make_session):
