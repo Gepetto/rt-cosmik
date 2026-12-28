@@ -183,8 +183,8 @@ lost when the frames are skipped, whichever filter runs.
 | `acados_source_dir` | `None` | acados installation; `None` reads `ACADOS_SOURCE_DIR`. |
 
 The solver must be regenerated after a change to what it is built from: `fs`,
-`N`, the profile, the estimated landmarks (`marker_names`), or `hand_estimator`,
-whose hands have a solver of their own.
+`N` or the `preset` that sets it, the profile, the estimated landmarks
+(`marker_names`), or `hand_estimator`, whose hands have a solver of their own.
 `./rtcosmik setup` does it when needed, and the pipeline refuses a stale one.
 
 ## Landmarks and outputs

@@ -12,8 +12,8 @@ one generated artefact serves everybody and this script produces it once:
     python3 scripts/python/core/run_ocp_codegen.py --check        # verify the configured one
 
 It generates the solver of every preset (``settings.preset``: their horizons
-differ), from the settings with each preset in turn, so switching presets needs
-nothing more; ``--preset`` limits it to one. Artefacts land under
+differ), from the settings with each preset in turn; ``--preset`` limits it to
+one, as ``./rtcosmik setup`` does with the settings'. Artefacts land under
 ``<repo>/ocp/<backend>/<profile>/N<N>/`` (override the root with
 RTCOSMIK_OCP_DIR), each beside an ``ocp_manifest.json`` recording exactly what
 it was generated from. When the settings estimate hands (``hand_estimator``),
@@ -27,9 +27,9 @@ Run this after changing anything the OCP bakes in: the estimated markers
 (``marker_names``), N, the URDF, or the marker-to-joint mapping -- plus dt for
 acados, which bakes it into the discrete dynamics (fatrop takes dt as a runtime
 input, so its artefact survives a framerate change). ``--check`` tells you
-whether you need to, and is what CI should call: without --backend or
---profile it checks the solver the settings run (``mhe_backend``,
-``mhe_profile``), for every preset. The tracked subset
+whether you need to, and is what CI should call: without --backend, --profile
+or --preset it checks the solver the settings run (``mhe_backend``,
+``mhe_profile``, ``preset``). The tracked subset
 (``keys_to_track_list``) is not baked in: the OCP is generated for every
 estimated marker and weights the untracked ones out at runtime.
 """
@@ -165,21 +165,23 @@ def main():
                         help="which speed/accuracy profile to generate (default both; "
                              "each is a separate artefact) or to check (default the "
                              "configured one, settings.mhe_profile)")
-    parser.add_argument("--preset", choices=[*PRESETS, "all"], default="all",
-                        help="whose horizon to generate (default all: every preset's)")
+    parser.add_argument("--preset", choices=[*PRESETS, "all"], default=None,
+                        help="whose horizon to generate (default all: every preset's) or to "
+                             "check (default the configured one, settings.preset)")
     parser.add_argument("--check", action="store_true",
                         help="only report whether the artefacts are up to date; "
                              "exits non-zero if any is stale")
     args = parser.parse_args()
     # Generating builds everything by default; checking, what the settings run,
-    # so the documented install (one backend, one profile) checks clean.
+    # so what ./rtcosmik setup generates checks clean.
     backend = args.backend or (configured.mhe_backend if args.check else "both")
     profile = args.profile or (configured.mhe_profile if args.check else "both")
+    preset = args.preset or (configured.preset if args.check else "all")
 
     backends = ["fatrop", "acados"] if backend == "both" else [backend]
     profiles = ["realtime", "accurate"] if profile == "both" else [profile]
 
-    presets = list(PRESETS) if args.preset == "all" else [args.preset]
+    presets = list(PRESETS) if preset == "all" else [preset]
     variants = [load_settings(preset=preset) for preset in presets]
     todo = artefacts(variants, backends, profiles)
     hand_todo = (artefacts(variants, backends, profiles, hands=True)

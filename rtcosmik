@@ -40,14 +40,14 @@ wrong_use() {
 
 # What settings.py selects, prepared.
 setup() {
-  local selected pose hands ik backend profile
+  local selected pose hands ik backend profile preset
   selected="$(PYTHONPATH="${ROOT}/src" python3 -c '
 from rtcosmik.config_loader import settings as s
-print(s.pose_estimator, s.hand_estimator, s.ik_type, s.mhe_backend, s.mhe_profile)')" || {
+print(s.pose_estimator, s.hand_estimator, s.ik_type, s.mhe_backend, s.mhe_profile, s.preset)')" || {
     echo "[ERR] cannot read settings.py (above): fix it, then run setup again" >&2
     exit 1
   }
-  read -r pose hands ik backend profile <<< "${selected}"
+  read -r pose hands ik backend profile preset <<< "${selected}"
 
   if [[ "${pose}" == instanthmr ]]; then "${FETCH}/fetch_models.sh" --instanthmr; else "${FETCH}/fetch_models.sh"; fi
   if [[ "${hands}" == fah ]]; then
@@ -55,7 +55,7 @@ print(s.pose_estimator, s.hand_estimator, s.ik_type, s.mhe_backend, s.mhe_profil
     "${FETCH}/fetch_fah.sh"
   fi
   if [[ "${ik}" == mhe ]]; then
-    local solver=(python3 "${CORE}/run_ocp_codegen.py" --backend "${backend}" --profile "${profile}")
+    local solver=(python3 "${CORE}/run_ocp_codegen.py" --backend "${backend}" --profile "${profile}" --preset "${preset}")
     "${solver[@]}" --check || "${solver[@]}"
   fi
   echo "[OK] ready for settings.py; run setup again after changing it"

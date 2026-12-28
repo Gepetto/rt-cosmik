@@ -270,9 +270,9 @@ python3 scripts/python/core/run_ocp_codegen.py --backend acados --profile realti
 
 `./rtcosmik setup` runs it for the solver and the profile of `settings.py`, when
 the present one no longer matches. Only needed for the default moving-horizon
-inverse kinematics. It generates the
-solver of every preset (their horizons differ), so switching presets needs
-nothing more. One generated solver serves every person; regenerate it after
+inverse kinematics. By itself the script generates the
+solver of every preset (their horizons differ); setup, with `--preset`, the one
+of `settings.py`. One generated solver serves every person; regenerate it after
 changing what it is built from.
 See [Inverse kinematics](inverse-kinematics.md).
 

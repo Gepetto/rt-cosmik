@@ -66,8 +66,8 @@ figures, from a later run of the defaults, are on the [Accuracy](accuracy.md)
 page. With `"budget"`, no trial's joint angles were worse by
 more than 0.22 deg. Its inverse kinematics fits 2 frames at a time instead of
 10: 0.8 ms per frame instead of 6, with 15 to 25 % more jitter from one frame
-to the next in the joint angles (6 trials). `scripts/python/core/run_ocp_codegen.py`
-generates the solver of both presets, so switching needs nothing more.
+to the next in the joint angles (6 trials). Run `./rtcosmik setup` after switching:
+it generates the chosen preset's solver.
 
 With hands (`hand_estimator = "fah"`), `"budget"` also sets `hand_boxes = "body"`:
 FAH looks for each hand at the end of its forearm instead of running its hand

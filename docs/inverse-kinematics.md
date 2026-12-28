@@ -260,7 +260,7 @@ Output goes to `ocp/<backend>/<profile>/N<N>/`, one per horizon: by default the
 script generates both presets' (N = 10 and N = 2; `--preset` picks one). With
 `hand_estimator` set, it also generates the model with the hands' chains, under
 `ocp/hands/<backend>/<profile>/N<N>/`: about 40 s for an acados artefact, 90 s
-for a fatrop one at N = 2. Expect
+for a fatrop one at N = 2, but 27 min and 15 GB of memory at N = 10. Expect
 ~55 s per acados artefact and ~4 min per fatrop one, which compiles a 26 MB C
 file.
 

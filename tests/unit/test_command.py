@@ -83,24 +83,25 @@ def test_setup_prepares_the_default_settings(run):
     done, calls = run("setup", SOLVER_STALE="1")
     assert done.returncode == 0, done.stderr
     assert calls == ["fetch_models.sh ",
-                     "run_ocp_codegen.py --backend acados --profile realtime --check",
-                     "run_ocp_codegen.py --backend acados --profile realtime"]
+                     "run_ocp_codegen.py --backend acados --profile realtime --preset standard --check",
+                     "run_ocp_codegen.py --backend acados --profile realtime --preset standard"]
 
 
 def test_setup_keeps_a_solver_that_is_up_to_date(run):
     _, calls = run("setup")
-    assert calls[-1] == "run_ocp_codegen.py --backend acados --profile realtime --check"
+    assert calls[-1] == "run_ocp_codegen.py --backend acados --profile realtime --preset standard --check"
 
 
 def test_setup_prepares_what_the_settings_select(run):
     done, calls = run("setup", SOLVER_STALE="1", settings=(
         '    hand_estimator = "fah"\n    pose_estimator = "instanthmr"\n'
-        '    mhe_backend = "fatrop"\n    mhe_profile = "accurate"\n'))
+        '    mhe_backend = "fatrop"\n    mhe_profile = "accurate"\n    preset = "budget"\n'))
     assert done.returncode == 0, done.stderr
-    # FAH's engines are calibrated on the sample's images.
+    # FAH's engines are calibrated on the sample's images. The other preset's solver is
+    # not built: with the hands, fatrop's at 10 nodes takes 27 minutes and 15 GB.
     assert calls == ["fetch_models.sh --instanthmr", "fetch_sample.sh ", "fetch_fah.sh ",
-                     "run_ocp_codegen.py --backend fatrop --profile accurate --check",
-                     "run_ocp_codegen.py --backend fatrop --profile accurate"]
+                     "run_ocp_codegen.py --backend fatrop --profile accurate --preset budget --check",
+                     "run_ocp_codegen.py --backend fatrop --profile accurate --preset budget"]
 
 
 def test_setup_generates_no_solver_for_the_frame_by_frame_ik(run):

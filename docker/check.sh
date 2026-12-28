@@ -185,9 +185,9 @@ PY_ENV
 }
 
 solver() {
-  if python3 scripts/python/core/run_ocp_codegen.py --backend both --profile realtime --check; then return; fi
+  if python3 scripts/python/core/run_ocp_codegen.py --backend both --profile realtime --preset all --check; then return; fi
   python3 scripts/python/core/run_ocp_codegen.py --backend both --profile realtime \
-    && python3 scripts/python/core/run_ocp_codegen.py --backend both --profile realtime --check
+    && python3 scripts/python/core/run_ocp_codegen.py --backend both --profile realtime --preset all --check
 }
 
 ENV_READY=0
