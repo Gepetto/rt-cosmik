@@ -48,7 +48,7 @@ class Settings(DefaultSettings):
     ### A camera the person wears on the head, by its calibration id too, not one
     ### of the above: one more view of the hands, in live runs (docs/live.md, "A
     ### worn camera"). Needs hand_estimator, and the wand's marker lying in the scene.
-    ### worn_camera = None
+    # worn_camera = None
     ### The frame rate. The moving-horizon solver is generated for it: run
     ### ./rtcosmik setup after changing it.
     # fs = 40                           # Hz
