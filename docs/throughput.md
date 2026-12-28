@@ -101,14 +101,14 @@ of NLF, after the same detection ([Installation](installation.md#instanthmr)).
 
 | Pose estimator | Preset | Turns/s | Pose ms | Joint angles | Pelvis | Markers |
 |---|---|---|---|---|---|---|
-| NLF (the default) | `"standard"` | 58 | 9.2 | 10.86 deg | 26.7 mm | 56.0 mm |
-| InstantHMR | `"standard"` | 48 | 12.8 | 11.12 deg | 22.0 mm | 58.5 mm |
+| NLF (the default) | `"standard"` | 58 | 9.2 | 10.73 deg | 26.2 mm | 56.3 mm |
+| InstantHMR | `"standard"` | 48 | 12.8 | 11.11 deg | 23.0 mm | 58.5 mm |
 
 Turns/s and pose: the sample replayed live as above, measured the same day;
 both keep up with the cameras. Joint angles, pelvis and markers: mean
-error against COMFI's motion capture over 21 trials (4 participants, 6 tasks),
-NLF's over the same trials. InstantHMR was better than NLF on 12 of the 21
-trials, but worse by more than 1 deg on 4, three of them squats, by up to
+error against COMFI's motion capture over 36 trials (6 participants, 6 tasks),
+both run the same day. InstantHMR was better than NLF on 13 of the 36
+trials, but worse by more than 1 deg on 7, all six squats among them, by up to
 5.7 deg (both arms' flexion, on one).
 
 InstantHMR's fit network takes one person per call: each view runs on its own
