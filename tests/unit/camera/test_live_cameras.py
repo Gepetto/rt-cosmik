@@ -8,8 +8,9 @@ from types import SimpleNamespace
 import pytest
 import yaml
 
+from rtcosmik.calibration.files import anchor_first
 from rtcosmik.camera import cam_utils
-from rtcosmik.camera.cam_utils import anchor_first, select_live_cameras
+from rtcosmik.camera.cam_utils import select_live_cameras
 
 
 def attach(monkeypatch, devices):

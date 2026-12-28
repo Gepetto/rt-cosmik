@@ -16,7 +16,7 @@ import numpy as np
 import torch
 from ultralytics import YOLO
 
-from rtcosmik.camera.cam_utils import check_image_size
+from rtcosmik.calibration.files import check_image_size
 from rtcosmik.front_end import tiling
 from rtcosmik.front_end.views import extract_views
 from rtcosmik.human_model.collision_body import surface_points
@@ -716,7 +716,7 @@ class EstimatorFrontEnd:
 
     Raises:
         RuntimeError: a camera was calibrated on images of another size
-            (:func:`~rtcosmik.camera.cam_utils.check_image_size`).
+            (:func:`~rtcosmik.calibration.files.check_image_size`).
     """
 
     def __init__(self, settings, intrinsics, image_size=None, surface=False, pose_estimator=None):

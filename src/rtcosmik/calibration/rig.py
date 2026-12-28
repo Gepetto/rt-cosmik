@@ -2,16 +2,15 @@
 
 :class:`Calibration` holds each camera's intrinsics and distortion, its pose
 relative to the reference camera, and the reference camera's pose in the
-world; :meth:`Calibration.load` reads them from a calibration folder in the
-layout :mod:`rtcosmik.camera.cam_utils` reads and
-:mod:`rtcosmik.calibration.files` writes.
+world; :meth:`Calibration.load` reads them from a calibration folder
+(:mod:`rtcosmik.calibration.files`).
 """
 from dataclasses import dataclass
 from typing import Optional
 
 import numpy as np
 
-from rtcosmik.camera.cam_utils import anchor_first, load_camera_parameters, load_world_transformation
+from rtcosmik.calibration.files import anchor_first, load_camera_parameters, load_world_transformation
 
 
 @dataclass(frozen=True)
@@ -62,7 +61,7 @@ class Calibration:
         The reference camera, the one every pose is relative to, is the first
         of ``cameras`` with a pose in the world: only its pose is read, a wand
         anchors a single camera, and one further down the list is moved to the
-        front (:func:`~rtcosmik.camera.cam_utils.anchor_first`); ``cameras``
+        front (:func:`~rtcosmik.calibration.files.anchor_first`); ``cameras``
         then says the order used. Without a world pose for it, its own frame is
         the world, as the log warns: joint angles hold, positions are in that
         camera's frame.

@@ -159,7 +159,7 @@ def _sample(frames):
     """The sample's first ``frames`` frame sets (BGR), the intrinsics, the
     fixture's calibration and subject."""
     import cv2
-    from rtcosmik.camera.cam_utils import load_camera_parameters
+    from rtcosmik.calibration.files import load_camera_parameters
     missing = [str(p) for p in (FIXTURE, SAMPLE, settings.nlf_path, settings.cano_path)
                if not Path(p).exists()]
     if missing:

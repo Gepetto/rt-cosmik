@@ -15,7 +15,7 @@ import numpy as np
 
 from rtcosmik.calibration import Calibration
 from rtcosmik.calibration.worn_camera import WornView, worn_calibration
-from rtcosmik.camera.cam_utils import check_image_size
+from rtcosmik.calibration.files import check_image_size
 from rtcosmik.camera.rig import CameraRig
 from rtcosmik.pipeline.frame_pipeline import FramePipeline, FrameResult, FrameStatus
 from rtcosmik.pipeline.speed_report import SpeedReport
@@ -70,7 +70,7 @@ class LiveSession:
     Raises:
         ValueError: the worn camera is also one of ``cameras``.
         RuntimeError: a camera was calibrated on images of another size
-            (:func:`~rtcosmik.camera.cam_utils.check_image_size`).
+            (:func:`~rtcosmik.calibration.files.check_image_size`).
     """
 
     def __init__(self, settings, cam_params, cameras, subject=None, replay=None,

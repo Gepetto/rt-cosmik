@@ -23,14 +23,14 @@ T_02 = np.array([[0.5], [0.0], [0.1]])
 def test_intrinsics_read_back(tmp_path):
     path = files.save_intrinsics(K0, D0, 0.21, 0, str(tmp_path))
     assert path == str(tmp_path / "intrinsics" / "camera_0_intrinsics.yaml")
-    mtx, dist = cam_utils.load_cam_params(path)
+    mtx, dist = files.load_cam_params(path)
     assert np.allclose(mtx, K0) and np.allclose(dist, D0)
 
 
 def test_stereo_pose_reads_back_uninverted(tmp_path):
     path = files.save_stereo_pose(K0, D0, K2, D2, R_02, T_02, 0.6, 0, 2, str(tmp_path))
     assert path == str(tmp_path / "extrinsics" / "cam_to_cam" / "camera_0_to_camera_2.yaml")
-    R, T = cam_utils.load_cam_to_cam(path)
+    R, T = files.load_cam_to_cam(path)
     assert np.allclose(R, R_02) and np.allclose(T, [0.5, 0.0, 0.1])
 
 
@@ -38,9 +38,9 @@ def test_world_pose_reads_back_as_the_camera_in_the_world(tmp_path):
     path = files.save_world_pose(R_02, [1.0, 2.0, 1.5], 0, str(tmp_path))
     assert path == str(tmp_path / "extrinsics" / "cam_to_world" / "camera_0"
                        / "camera_0_extrinsics.yaml")
-    R, T = cam_utils.load_world_transformation(str(tmp_path), ref_camera=0, required=True)
+    R, T = files.load_world_transformation(str(tmp_path), ref_camera=0, required=True)
     assert np.allclose(R, R_02) and np.allclose(T, [1.0, 2.0, 1.5])
-    placed = cam_utils.describe_camera_placement(str(tmp_path), camera_ids=[0, 2])
+    placed = files.describe_camera_placement(str(tmp_path), camera_ids=[0, 2])
     assert list(placed) == [0] and np.allclose(placed[0], [1.0, 2.0, 1.5])
 
 
@@ -51,7 +51,7 @@ def test_written_rig_loads_as_stereo_pairs_plus_one_world_pose(tmp_path):
     files.save_stereo_pose(K0, D0, K2, D2, R_02, T_02, 0.6, 0, 2, root)
     files.save_world_pose(np.eye(3), [0.0, 0.0, 1.0], 0, root)
 
-    mtxs, dists, projections, _, _ = cam_utils.load_camera_parameters(root, camera_ids=[0, 2])
+    mtxs, dists, projections, _, _ = files.load_camera_parameters(root, camera_ids=[0, 2])
 
     assert np.allclose(mtxs[1], K2) and np.allclose(dists[0], D0)
     assert np.allclose(projections[0], np.hstack([np.eye(3), np.zeros((3, 1))]))
@@ -60,11 +60,10 @@ def test_written_rig_loads_as_stereo_pairs_plus_one_world_pose(tmp_path):
 
 def test_manifest_records_the_port_and_label_of_each_camera(tmp_path, monkeypatch):
     ports = {0: "usb-0000:00:14.0-7.1", 2: "usb-0000:00:14.0-8.1"}
-    monkeypatch.setattr(files, "camera_bus_info", lambda index: ports.get(index))
     monkeypatch.setattr(cam_utils, "camera_bus_info", lambda index: ports.get(index))
 
-    path = files.save_camera_manifest(str(tmp_path), [0, 2], labels={2: "front_right"},
-                                      devices={0: 0, 2: 2})
+    path = cam_utils.save_camera_manifest(str(tmp_path), [0, 2], labels={2: "front_right"},
+                                          devices={0: 0, 2: 2})
 
     assert path == str(tmp_path / "cameras.yaml")
     manifest = cam_utils.load_camera_manifest(str(tmp_path))
@@ -76,12 +75,12 @@ def test_manifest_records_the_port_and_label_of_each_camera(tmp_path, monkeypatc
 def test_the_manifest_is_updated_for_the_cameras_of_a_run(tmp_path, monkeypatch):
     """Calibrating camera 2 again, captured from /dev/video5, keeps the other
     entries and camera 2's label."""
-    monkeypatch.setattr(files, "camera_hardware_info",
+    monkeypatch.setattr(cam_utils, "camera_hardware_info",
                         lambda index: {"model": "Cam", "bus_info": f"port-{index}"})
     root = str(tmp_path)
-    files.save_camera_manifest(root, [0, 2, 4], labels={2: "right"}, devices={0: 0, 2: 2, 4: 4})
+    cam_utils.save_camera_manifest(root, [0, 2, 4], labels={2: "right"}, devices={0: 0, 2: 2, 4: 4})
 
-    files.save_camera_manifest(root, [2], devices={2: 5})
+    cam_utils.save_camera_manifest(root, [2], devices={2: 5})
 
     assert cam_utils.load_camera_manifest(root) == {
         0: {"id": 0, "model": "Cam", "bus_info": "port-0"},
@@ -92,25 +91,25 @@ def test_the_manifest_is_updated_for_the_cameras_of_a_run(tmp_path, monkeypatch)
 def test_cameras_calibrated_from_images_record_no_hardware(tmp_path, monkeypatch):
     """The images say nothing of the devices attached now: a camera keeps the
     hardware recorded, and a new one gets its id and label only."""
-    monkeypatch.setattr(files, "camera_hardware_info", lambda index: {"bus_info": f"port-{index}"})
+    monkeypatch.setattr(cam_utils, "camera_hardware_info", lambda index: {"bus_info": f"port-{index}"})
     root = str(tmp_path)
-    files.save_camera_manifest(root, [0], devices={0: 3})
+    cam_utils.save_camera_manifest(root, [0], devices={0: 3})
 
-    files.save_camera_manifest(root, [0, 8], labels={8: "side"})
+    cam_utils.save_camera_manifest(root, [0, 8], labels={8: "side"})
 
     assert cam_utils.load_camera_manifest(root) == {
         0: {"id": 0, "bus_info": "port-3"}, 8: {"id": 8, "label": "side"}}
 
 
 def test_hardware_info_leaves_out_what_cannot_be_read(monkeypatch):
-    monkeypatch.setattr(files, "camera_bus_info", lambda index: None)
-    assert files.camera_hardware_info(987654) == {}
+    monkeypatch.setattr(cam_utils, "camera_bus_info", lambda index: None)
+    assert cam_utils.camera_hardware_info(987654) == {}
 
 
 def test_relative_poses_are_read_back_and_replace_stale_world_poses(tmp_path):
     from rtcosmik.calibration.files import (save_intrinsics, save_relative_poses,
                                             save_world_pose)
-    from rtcosmik.camera.cam_utils import load_camera_parameters
+    from rtcosmik.calibration.files import load_camera_parameters
     cameras, root = [0, 2, 4], str(tmp_path)
     K, D = np.array([[700.0, 0, 640], [0, 700.0, 360], [0, 0, 1]]), np.zeros((1, 5))
     turn = cv2.Rodrigues(np.array([0.1, -0.4, 0.2]))[0]
@@ -136,7 +135,7 @@ def _poses(turn):
 def test_a_new_chain_replaces_the_pairs_between_its_cameras(tmp_path):
     # A walk places the cameras again, another camera first: the old pairs
     # between them, in either direction, must not be read beside the new ones.
-    from rtcosmik.camera.cam_utils import load_camera_parameters
+    from rtcosmik.calibration.files import load_camera_parameters
     root, K, D = str(tmp_path), K0, D0
     for camera in (0, 2, 4, 6):
         files.save_intrinsics(K, D, 0.0, camera, root)
@@ -194,5 +193,5 @@ def test_the_toolboxs_own_world_poses_are_replaced(tmp_path):
     files.save_world_pose(np.eye(3), [0.0, 0.0, 1.0], 0, root)
     assert files.foreign_world_poses(root, [0]) == []
     files.save_world_pose(R_02, [0.0, 0.0, 2.0], 0, root)
-    R, T = cam_utils.load_world_transformation(root, ref_camera=0, required=True)
+    R, T = files.load_world_transformation(root, ref_camera=0, required=True)
     assert np.allclose(R, R_02) and np.allclose(T, [0.0, 0.0, 2.0])

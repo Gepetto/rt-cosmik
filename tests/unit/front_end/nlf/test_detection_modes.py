@@ -180,7 +180,7 @@ def test_the_boxes_found_in_the_tiled_image_reach_each_view_in_its_pixels():
 def test_tiled_and_per_view_detection_find_the_same_person_on_the_sample(gpu):
     import cv2
     from ultralytics import YOLO
-    from rtcosmik.camera.cam_utils import load_camera_parameters
+    from rtcosmik.calibration.files import load_camera_parameters
     from rtcosmik.config_loader import settings
     sample = Path(__file__).resolve().parents[4] / "data" / "comfi_sample"
     chosen = copy.copy(settings)

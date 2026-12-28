@@ -48,7 +48,7 @@ def hmr():
 @pytest.fixture(scope="module")
 def view():
     """Camera 0's frame FRAME (BGR), its intrinsics, and a box around NLF's keypoints there."""
-    from rtcosmik.camera.cam_utils import load_camera_parameters
+    from rtcosmik.calibration.files import load_camera_parameters
     capture = cv2.VideoCapture(str(SAMPLE / "videos" / "2112" / "RobotWelding" / "camera_0.mp4"))
     capture.set(cv2.CAP_PROP_POS_FRAMES, FRAME)
     image = capture.read()[1]
@@ -185,7 +185,7 @@ def test_the_sessions_and_the_crops_are_on_the_estimators_gpu(monkeypatch):
 @needs_files
 def test_the_estimator_on_the_sample_keeps_the_contract_near_nlf(gpu):
     import rtcosmik.model_weights as model_weights
-    from rtcosmik.camera.cam_utils import load_camera_parameters
+    from rtcosmik.calibration.files import load_camera_parameters
     from rtcosmik.human_model.collision_body import surface_points
     from rtcosmik.front_end.views import extract_views
     chosen = copy.copy(settings)

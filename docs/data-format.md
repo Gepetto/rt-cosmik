@@ -75,7 +75,7 @@ the wrong place and orientation.
 Read your own back with:
 
 ```python
-from rtcosmik.camera.cam_utils import describe_camera_placement
+from rtcosmik.calibration.files import describe_camera_placement
 print(describe_camera_placement("<dataset>/cam_params/<participant>"))
 ```
 

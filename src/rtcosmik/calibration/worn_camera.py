@@ -18,7 +18,7 @@ import numpy as np
 from rtcosmik.calibration.scene_tracker import SceneTracker
 from rtcosmik.calibration.world_frame import (STILL_PX, expected_marker, marker_fits, wand_corners,
                                               wand_detector)
-from rtcosmik.camera.cam_utils import intrinsics_path, load_cam_params
+from rtcosmik.calibration.files import intrinsics_path, load_cam_params
 
 LOGGER = logging.getLogger(__name__)
 

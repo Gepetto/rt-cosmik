@@ -21,10 +21,10 @@ REPO_URL = "https://github.com/Gepetto/rt-cosmik/blob/main"
 #: The reference, one page per area: file, title, introduction, modules.
 PAGES = [
     ("camera.md", "Cameras and calibration",
-     "Loading a calibration, finding the attached cameras, and reading them.",
+     "Finding the attached cameras, and reading them.",
      ["camera.cam_utils", "camera.rig", "camera.camera", "camera.sources"]),
     ("calibration.md", "Calibration",
-     "Calibrating a rig with a checkerboard, setting the world frame with a wand, "
+     "Loading a calibration, calibrating a rig with a checkerboard, setting the world frame with a wand, "
      "or placing the cameras from a person walking.",
      ["calibration.rig", "calibration.checkerboard", "calibration.world_frame",
       "calibration.human", "calibration.walk", "calibration.files"]),

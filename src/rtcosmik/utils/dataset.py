@@ -26,7 +26,7 @@ LOGGER = logging.getLogger(__name__)
 # -----------------------
 
 # A recording is laid out the same way whether or not it comes from COMFI:
-#   <dataset>/cam_params/<participant>/          calibration, see cam_utils
+#   <dataset>/cam_params/<participant>/          calibration, see calibration.files
 #   <dataset>/videos/<participant>/<task>/camera_<i>.mp4
 #   <dataset>/metadata/<participant>.yaml        id, height, weight, gender
 # --dataset/--participant/--task is shorthand for the three explicit paths;
