@@ -9,35 +9,18 @@ its fingers stay in the joint states, or their TF would stay behind in the room.
 Opt-in, RTCOSMIK_ROS_TESTS=1: it needs ROS 2 sourced, the GPU, the models, FAH
 (scripts/bash/fetch_fah.sh) and the sample (scripts/bash/fetch_sample.sh).
 """
-import csv
 import math
-import os
-import random
-import signal
-import subprocess
-import time
-from pathlib import Path
 
 import numpy as np
 import pytest
+from conftest import REPO, rows, stamp_of
 
-PACKAGE = Path(__file__).resolve().parents[1]
-REPO = PACKAGE.parents[1]
-SAMPLE = REPO / "data" / "comfi_sample"
-VIDEOS = SAMPLE / "videos" / "2112" / "RobotWelding"
-
-if os.getenv("RTCOSMIK_ROS_TESTS") != "1":
-    pytest.skip("the ROS replay test; set RTCOSMIK_ROS_TESTS=1 (ROS 2 sourced, the GPU, "
-                "the models, FAH and the sample)", allow_module_level=True)
-rclpy = pytest.importorskip("rclpy", reason="ROS 2 is not sourced")
-if not VIDEOS.is_dir():
-    pytest.skip(f"needs the sample in {SAMPLE} (scripts/bash/fetch_sample.sh)", allow_module_level=True)
+pytest.importorskip("rclpy", reason="ROS 2 is not sourced")
 if not (REPO / "weights" / "fah" / "weights").is_dir():
     pytest.skip("needs FAH (scripts/bash/fetch_fah.sh)", allow_module_level=True)
 
 import pinocchio as pin  # noqa: E402
 from diagnostic_msgs.msg import DiagnosticArray  # noqa: E402
-from rclpy.qos import QoSProfile, ReliabilityPolicy  # noqa: E402
 from sensor_msgs.msg import JointState  # noqa: E402
 from tf2_msgs.msg import TFMessage  # noqa: E402
 from visualization_msgs.msg import Marker, MarkerArray  # noqa: E402
@@ -82,67 +65,25 @@ class Settings(Base):
 """
 
 
-def _stamp(header):
-    return header.stamp.sec, header.stamp.nanosec
-
-
 @pytest.fixture(scope="module")
-def replay(tmp_path_factory):
-    """Build the bridge and replay every frame of the sample; what it published and recorded."""
-    root = tmp_path_factory.mktemp("hands")
-    workspace = root / "ws"
-    workspace.mkdir()
-    subprocess.run(["colcon", "build", "--base-paths", str(REPO / "ros2")], cwd=workspace, check=True,
-                   capture_output=True)
-    settings, log = root / "settings.py", root / "node.log"
-    settings.write_text(SETTINGS.format(settings=str(REPO / "settings.py"), save_dir=str(root / "recording"),
-                                        first=HIDDEN.start, last=HIDDEN.stop))
-    domain = random.randint(20, 200)
-    env = {**os.environ, "ROS_DOMAIN_ID": str(domain), "ROS_HOME": str(root / "ros_home"),
-           "RTCOSMIK_SETTINGS_PATH": str(settings),
-           "RTCOSMIK_CAM_CALIB_PATH": str(SAMPLE / "cam_params" / "2112"),
-           "PYTHONPATH": f"{REPO / 'src'}:{os.environ.get('PYTHONPATH', '')}"}
+def replay(bridge, tmp_path_factory):
+    """Replay every frame of the sample; what the bridge published and recorded."""
     seen = {"joints": {}, "hands": {}, "base": {}, "status": []}
-    rclpy.init(domain_id=domain)
-    try:
-        node = rclpy.create_node("rtcosmik_hands_check")
-        qos = QoSProfile(depth=1000, reliability=ReliabilityPolicy.RELIABLE)
-        node.create_subscription(DiagnosticArray, "/rtcosmik/status", seen["status"].append, qos)
-        node.create_subscription(JointState, "/rtcosmik/joint_states",
-                                 lambda msg: seen["joints"].update({_stamp(msg.header): msg}), qos)
-        node.create_subscription(MarkerArray, "/rtcosmik/hand_markers",
-                                 lambda msg: seen["hands"].update({_stamp(msg.markers[0].header): msg}), qos)
-        node.create_subscription(TFMessage, "/tf", lambda msg: seen["base"].update(
-            {_stamp(t.header): t.transform for t in msg.transforms}), qos)
-        with open(log, "w") as out:
-            bridge = subprocess.Popen(
-                ["bash", "-c", f"source {workspace}/install/setup.bash && exec ros2 run rtcosmik_ros "
-                 f"marker_bridge --ros-args -p replay_dir:={VIDEOS} -p replay_every_frame:=true"],
-                cwd=REPO, env=env, stdout=out, stderr=subprocess.STDOUT, start_new_session=True)
-        try:
-            deadline = time.monotonic() + 600
-            while "Replay of every frame finished" not in log.read_text():
-                assert bridge.poll() is None, log.read_text()[-3000:]
-                assert time.monotonic() < deadline, log.read_text()[-3000:]
-                rclpy.spin_once(node, timeout_sec=0.05)
-            end = time.monotonic() + 2
-            while time.monotonic() < end:
-                rclpy.spin_once(node, timeout_sec=0.05)
-        finally:
-            os.killpg(bridge.pid, signal.SIGINT)
-            try:
-                bridge.wait(timeout=40)
-            except subprocess.TimeoutExpired:
-                os.killpg(bridge.pid, signal.SIGKILL)
-                bridge.wait()
-    finally:
-        rclpy.shutdown()
-    assert "runtime loop crashed" not in log.read_text(), log.read_text()[-3000:]
+    with bridge(tmp_path_factory.mktemp("hands"), SETTINGS, first=HIDDEN.start, last=HIDDEN.stop) as run:
+        run.listen(DiagnosticArray, "/rtcosmik/status", seen["status"].append)
+        run.listen(JointState, "/rtcosmik/joint_states",
+                   lambda msg: seen["joints"].update({stamp_of(msg.header): msg}))
+        run.listen(MarkerArray, "/rtcosmik/hand_markers",
+                   lambda msg: seen["hands"].update({stamp_of(msg.markers[0].header): msg}))
+        run.listen(TFMessage, "/tf", lambda msg: seen["base"].update(
+            {stamp_of(t.header): t.transform for t in msg.transforms}))
+        run.replay_every_frame()
+        run.finish()
+    assert "runtime loop crashed" not in run.log.read_text(), run.log.read_text()[-3000:]
     for name in ("joint_angles", "markers"):
-        with open(root / "recording" / f"{name}.csv") as handle:
-            seen[name] = list(csv.DictReader(handle))
-    seen["stamps"] = [_stamp(msg.header) for msg in seen["status"]]
-    seen["urdf"] = root / "ros_home" / "rtcosmik_ros" / "human_scaled.urdf"
+        seen[name] = rows(run.recording / f"{name}.csv")
+    seen["stamps"] = [stamp_of(msg.header) for msg in seen["status"]]
+    seen["urdf"] = run.ros_home / "rtcosmik_ros" / "human_scaled.urdf"
     assert len(seen["stamps"]) == len(seen["markers"]) > 700
     return seen
 
