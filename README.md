@@ -365,6 +365,9 @@ Humans) for his insights on integrating NLF.
 
 ## License
 
-RT-COSMIK is released under the [BSD 2-Clause license](LICENSE). Questions, bug
+RT-COSMIK is released under the [BSD 2-Clause license](LICENSE). The optional
+finger estimation (`hand_estimator = "fah"`, off by default) relies on
+[FAH](https://github.com/noahcao/FAH), whose weights are for research and
+[non-commercial use only](docs/installation.md#fah-hands). Questions, bug
 reports and contributions are welcome through
 [GitHub issues](https://github.com/Gepetto/rt-cosmik/issues).
