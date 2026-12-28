@@ -140,8 +140,8 @@ blue:
 
 Before anything is compared, the runs are **time-aligned** to the mocap. The
 cameras are synchronised with each other but not with the mocap, so a single
-offset covers them all: it is estimated per run by correlating knee flexion
-against the reference, and the median is applied to every modality. The
+offset covers them all: it is estimated per run by correlating the joint angles
+with the reference's, and the median is applied to every modality. The
 estimates and the applied lag are printed.
 
 **Tables** print per-joint and per-marker error with one column per run, each

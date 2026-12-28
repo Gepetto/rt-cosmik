@@ -12,6 +12,7 @@ from types import SimpleNamespace
 import numpy as np
 import pytest
 
+from rtcosmik.config_loader import DefaultSettings
 from rtcosmik.pipeline.frame_pipeline import FrameResult, FrameStatus
 from rtcosmik.saver.csv_saver import CSVSaver, frame_rows, status_header
 from rtcosmik.saver.recorder import Recorder
@@ -161,6 +162,25 @@ def test_a_run_and_its_reference_are_scored_each_from_its_own_neutral_posture():
 
     assert agreement["frames"] == 25 + 200 - 20 and agreement["mae"] == 0.0   # 20 neutral frames
     assert agreement["same_risk_pct"] == 100.0 and agreement["kappa"] == pytest.approx(1.0)
+
+
+def test_the_time_shift_comes_from_all_the_joints_not_from_still_knees():
+    """Standing at a table, the knees barely move: on the sample, their small
+    drifts alone put InstantHMR 83 frames early, and its markers 115 mm off
+    instead of 47."""
+    names = DefaultSettings().joint_angles_names[7:]
+    t = np.arange(400) / 40
+    arms = np.sin(np.outer(t, np.linspace(0.5, 2.5, len(names))) + np.arange(len(names)))
+    knees = [i for i, name in enumerate(names) if "Knee_Flexion" in name]
+
+    def trial(late, knees_late):
+        values = np.roll(arms, late, axis=0)
+        values[:, knees] = 0.03 * np.roll(np.sin(t) ** 3, knees_late)[:, None]
+        values[50] = np.nan                                     # a LOST frame
+        return {"joint_header": names, "joint_values": values, "markers": {}, "info": {}}
+
+    lag, correlation = compare_to_mocap.estimate_lag(trial(4, -40), trial(0, 0))
+    assert lag == 4 and correlation > 0.9
 
 
 def test_a_runs_finger_angles_are_kept_apart_and_aligned_with_its_joints(trial, tmp_path):
