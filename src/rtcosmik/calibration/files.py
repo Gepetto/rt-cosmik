@@ -418,7 +418,8 @@ def chain_relative_poses(config_path, camera_ids):
         raise FileNotFoundError(
             f"No chain of cam_to_cam results reaches camera(s) {missing} from camera "
             f"{reference} under {config_path}. A stereo result is needed for every "
-            f"consecutive pair, e.g. camera_0_to_camera_2.yaml.")
+            f"consecutive pair, e.g. camera_0_to_camera_2.yaml: ./rtcosmik calibrate cameras "
+            f"makes them.")
 
     return {camera_id: poses[camera_id] for camera_id in camera_ids}
 

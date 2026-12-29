@@ -5,6 +5,9 @@ import numpy as np
 
 #: Seconds between two lines of :class:`SpeedReport`.
 REPORT_EVERY = 2.0
+#: How many frames the cameras' rate is measured over, and the share of the one the run is
+#: set for (settings.fs) below which the log says so.
+RATE_FRAMES, RATE_SHARE = 200, 0.8
 
 
 class SpeedReport:
@@ -20,8 +23,10 @@ class SpeedReport:
         self._steps = []            # camera frames from a processed frame to the next
         self._window = []           # (step, worn_by) of the tracked frames not reported yet
         self._since = clock()
+        self._captured = None       # when the last frame was
+        self._periods = []          # between two images of the cameras (s)
 
-    def add(self, advance, ms=None, worn_by=None):
+    def add(self, advance, ms=None, worn_by=None, captured=None):
         """One processed frame.
 
         Args:
@@ -30,7 +35,9 @@ class SpeedReport:
             ms: how long each of :data:`PARTS` took; None for a frame without joint
                 angles, or one that calibrated the model: it is not timed.
             worn_by: what located the worn camera; None when nothing did.
+            captured: when the frame was (s), or None.
         """
+        self._check_rate(advance, captured)
         if advance is not None:
             self._steps.append(advance)
         if ms is None:
@@ -43,6 +50,24 @@ class SpeedReport:
         if now - self._since >= REPORT_EVERY:
             self._line(now - self._since)
             self._window, self._since = [], now
+
+    def _check_rate(self, advance, captured):
+        """Say, once, that the cameras are slower than the run is set for."""
+        if self._periods is None:                   # said already
+            return
+        if None not in (advance, captured, self._captured):
+            self._periods.append((captured - self._captured) / advance)
+        self._captured = captured
+        if len(self._periods) < RATE_FRAMES:
+            return
+        rate, self._periods = 1.0 / max(np.median(self._periods), 1e-6), []
+        if rate < RATE_SHARE * self._fs:
+            self._periods = None
+            self._logger.warning(
+                f"[CAP] the cameras give {rate:.0f} images/s, not the {self._fs} the run is set for "
+                f"(settings.fs): the smoothing lags more. In a dim room a webcam exposes each image "
+                f"longer: add light. Some give fewer images at this size or format (settings.width, "
+                f"height, fourcc)")
 
     def _line(self, seconds):
         turns = len(self._window)

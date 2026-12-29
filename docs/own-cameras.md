@@ -15,6 +15,8 @@ and two operators tracked live next to a robot.
 - **One to four USB webcams** streaming 1280×720 MJPEG at 40 fps. Other
   resolutions and rates work after setting `width`, `height` and `fs` in
   `settings.py`, and regenerating the solver (its time step depends on `fs`).
+  Light the room well: in the dark a webcam exposes each image longer and gives half as
+  many, which the log says.
 - **For the hands**, optional: one more of these webcams, worn on the head or the chest
   ([A worn camera](live.md#a-worn-camera)).
 - **For calibration**, a printed checkerboard, and a wand (an ArUco marker on a

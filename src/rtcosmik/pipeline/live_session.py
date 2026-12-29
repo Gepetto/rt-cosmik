@@ -166,7 +166,8 @@ class LiveSession:
                     wait, _, record, display = np.diff(times) * 1e3
                     ms = dict(result.timings_ms, wait=wait, record=record, display=display,
                               loop=(times[-1] - times[0]) * 1e3)
-                speed.add(frame_set.advance, ms, None if frame.worn is None else frame.worn.by)
+                speed.add(frame_set.advance, ms, None if frame.worn is None else frame.worn.by,
+                          frame_set.captured)
         finally:
             if self._worn is not None:
                 self._worn.close()
