@@ -12,7 +12,7 @@ import pinocchio as pin
 
 from rtcosmik.hands.stream import HAND_MARKERS
 from rtcosmik.human_model.hand_chain import (HAND_JOINTS, SIDES, chain_lengths, joint_indices,
-                                             retarget, with_hands)
+                                             retarget, touching, with_hands)
 
 #: How long a hand seen again takes to weigh fully in the IK (s): its markers
 #: weigh k / round(HAND_RAMP_SECONDS * fs) at the k-th camera frame since a frame
@@ -30,6 +30,11 @@ HAND_RAMP_SECONDS = 0.4
 #: 0.2 deg better on COMFI (the 36 joints' mean), whose hands are small, and
 #: 5 deg worse on the palm's orientation where they are close (OakInk2).
 BODY_HAND_WEIGHT = 0.1
+
+#: What the tips of a thumb and a finger that touch weigh more in the MHE (1 + this,
+#: by :func:`~rtcosmik.human_model.hand_chain.touching`): alike, the hand's 21 joints
+#: spread the error over the hand, and the tips miss each other.
+TOUCH_WEIGHT = 12.0
 
 
 class HandFit:
@@ -159,7 +164,8 @@ class HandFit:
         (:meth:`_ramp`): 0 where it saw none and none was being let go of; the
         body's two wrist landmarks of its side weigh the rest, up to 1, and its
         three hand landmarks :meth:`_body_hand_weight`. Returns which hands each
-        node has, (N, 2)."""
+        node has, (N, 2). The tips of a thumb and a finger that touch weigh more
+        (:data:`TOUCH_WEIGHT`)."""
         seen = np.array([self._seen(frame) for frame in window])
         ramps = np.array(self._ramps)
         weights = np.ones((len(window), len(ik.markers)))
@@ -167,6 +173,10 @@ class HandFit:
                                                                self._body_hand_columns)):
             ramp = ramps[:, side:side + 1]
             weights[:, columns] = ramp
+            for node in np.flatnonzero(seen[:, side]):
+                thumb, *tips = [window[node][name] for name in self._sides[side][4::4]]
+                near = touching(thumb, np.array(tips))
+                weights[node, columns[4::4]] *= 1 + TOUCH_WEIGHT * np.r_[near.max(), near]
             weights[:, wrist] = 1 - ramp
             weights[:, landmarks] = self._body_hand_weight(ramp)
         if self._node_weights is None or not np.array_equal(weights, self._node_weights):

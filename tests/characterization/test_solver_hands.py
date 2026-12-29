@@ -168,6 +168,30 @@ def test_a_hand_drawn_small_is_fitted_at_the_models_size_where_it_was_seen(subje
         assert np.linalg.norm(reached[wrist] - drawn[wrist]) < 0.01
 
 
+def test_a_thumb_that_touches_a_finger_does_on_the_model(subject_and_frame):
+    # A hand whose middle finger starts 15 mm off the model's, the thumb on its tip as
+    # they are in the lab's recordings: joint by joint the tips would miss each other.
+    subject, frame = subject_and_frame
+    solver = _solver(subject, hands=True)
+    q = solver.solve(frame)
+    pinch = {"thumb_cmc_Z": 22, "thumb_cmc_X": -20, "thumb_mcp_Z": 7, "thumb_ip_Z": 13,
+             "middle_mcp_Z": 31, "middle_pip_Z": 60, "middle_dip_Z": 18}
+    fingers = np.radians([pinch.get(name.split("_", 1)[1], 0) for name in HAND_JOINTS])
+    drawn = _hand_markers(solver, q, fingers)
+    for side in "RL":
+        across = drawn[f"{side}INDEX1"] - drawn[f"{side}PINKY1"]
+        moved = 0.015 * across / np.linalg.norm(across)
+        for k in range(1, 5):
+            drawn[f"{side}MIDDLE{k}"] = drawn[f"{side}MIDDLE{k}"] + moved
+            drawn[f"{side}THUMB{k}"] = drawn[f"{side}THUMB{k}"] + (k - 1) / 3 * moved
+    for _ in range(FRAMES):
+        q = solver.solve({**frame, **drawn})
+    reached = _hand_markers(solver, q, solver.fingers)
+    for side in "RL":
+        apart = lambda hand: hand[f"{side}THUMB4"] - hand[f"{side}MIDDLE4"]
+        assert np.linalg.norm(apart(reached) - apart(drawn)) < 0.0025
+
+
 def test_the_body_is_moved_onto_a_hand_as_the_model_has_it(subject_and_frame):
     # BodyPlacement puts the wrist landmarks where the model has them on its hand:
     # elsewhere, the model's hands were 2 to 3 cm behind the person's.

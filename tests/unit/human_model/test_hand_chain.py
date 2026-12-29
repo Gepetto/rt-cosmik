@@ -317,7 +317,11 @@ def test_a_hand_drawn_small_comes_back_at_the_chains_size(model, side, prefix):
 @pytest.mark.parametrize("side, prefix", [("right", "R"), ("left", "L")])
 def test_another_hand_keeps_its_palm_and_its_links_directions_at_the_chains_lengths(model, side, prefix):
     lengths = _lengths(model, side, prefix)
-    for hand in _seen(_another_hand(model), side, prefix, postures=5):
+    hands = _seen(_another_hand(model), side, prefix, postures=20)
+    # A thumb near a fingertip is bent towards it: the next test's.
+    apart = [hand for hand in hands if np.linalg.norm(hand[8::4] - hand[4], axis=1).min() > 0.08]
+    assert len(apart) >= 3
+    for hand in apart:
         rebuilt = retarget(hand, lengths, side)
         assert np.allclose(rebuilt[0], 0)
         given, got = _bones(hand), _bones(rebuilt)
@@ -335,6 +339,27 @@ def test_another_hand_keeps_its_palm_and_its_links_directions_at_the_chains_leng
         # Each digit's first joint where the chain puts it in the hand's palm
         # frame, as the chain's own hand would be posed with that palm.
         assert _same(hand_lengths_from_markers(rebuilt[None] + hand[0], side), lengths)
+
+
+@pytest.mark.parametrize("side, prefix", [("right", "R"), ("left", "L")])
+@pytest.mark.parametrize("finger", DIGITS[1:])
+def test_a_thumb_that_touches_a_finger_still_does_at_the_chains_proportions(model, side, prefix, finger):
+    # The estimator has the tips of a thumb and a finger that touch about 2 cm apart.
+    lengths = _lengths(model, side, prefix)
+    checked = 0
+    for hand in _seen(_another_hand(model), side, prefix, postures=10):
+        tip = 4 + 4 * DIGITS.index(finger)
+        others = [4 + 4 * k for k in range(1, 5) if 4 + 4 * k != tip]
+        away = hand[tip] - hand[others].mean(axis=0)
+        apart = 0.02 * away / np.linalg.norm(away)
+        if np.linalg.norm(hand[tip] + apart - hand[others], axis=1).min() < 0.06:
+            continue                                   # another finger is near: shared between them
+        hand[2:5] = hand[1] + np.arange(1, 4)[:, None] / 3 * (hand[tip] + apart - hand[1])
+        rebuilt = retarget(hand, lengths, side)
+        size = sum(lengths["MIDDLE"][1]) / np.linalg.norm(_bones(hand)[2], axis=1).sum()
+        assert np.allclose(rebuilt[4] - rebuilt[tip], size * apart, atol=1e-9)
+        checked += 1
+    assert checked >= 3
 
 
 def test_the_hands_are_drawn_and_the_rest_of_the_body_as_it_was(robot, body):

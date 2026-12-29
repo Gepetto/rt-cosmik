@@ -186,14 +186,20 @@ angles are written after the body's ([Outputs](outputs.md#joint_anglescsv)).
   where the person stands ([ADR-0009](https://github.com/Gepetto/rt-cosmik/blob/main/docs/adr/0009-the-body-is-moved-onto-the-hands-the-cameras-see.md)).
 - **At the model's size.** The chain is sized from the person's height and sex.
   On each frame, a hand whose 21 joints were all seen is rebuilt at the chain's
-  lengths, keeping the directions FAH gave its bones, with its wrist at the
-  model's (between `RWRI` and `RMWRI`, or `LWRI` and `LMWRI`, at the previous
-  posture). FAH's lengths vary from frame to frame and from FAH's hand to the
+  lengths, keeping the directions FAH gave its bones, with its wrist where it was
+  seen. FAH's lengths vary from frame to frame and from FAH's hand to the
   person's: fitted as they are, they curl or stretch the fingers.
+- **A thumb on a finger stays on it.** Fingers of other lengths, bent alike, do not
+  meet: a thumb that touched the middle finger's tip missed it by 18 mm. Below
+  5 cm from a fingertip, and fully below 2.5 cm, the thumb goes where it was seen
+  from that tip, and in the moving-horizon problem both tips weigh up to 13 times
+  more: it misses by 9 mm (the ring finger's by 7 mm instead of 11, the index's
+  by 4; a lab recording). FAH itself has tips that touch 2 to 2.5 cm apart, and
+  the model shows them so.
 - **The forearm rolls with the hand.** The wrist cannot turn about the forearm's
   axis, so the hand also tells the forearm's rotation, better than the body's
-  two wrist landmarks, a few centimetres apart. While the hand is seen, those
-  two only place the wrist: in the fit they weigh what the hand does not, 0 once
+  two wrist landmarks, a few centimetres apart. While the hand is seen, it places
+  the wrist, and those two weigh in the fit what the hand does not: 0 once
   it weighs fully, 1 when it is not seen.
 - **The body's hand landmarks weigh less.** `THU`, `MID` and `PIN` sit on the
   fingers, on a hand the body model keeps flat, and bend it. While the hand is

@@ -76,6 +76,17 @@ def chain_lengths(model, side):
     return hand_lengths_from_markers([joints], side)
 
 
+#: The thumb goes where it was seen from a fingertip: fully nearer than this, not at
+#: all farther than that (m). Tips that touch are 1.5 to 2.5 cm apart for the estimator.
+TOUCH = (0.025, 0.05)
+
+
+def touching(thumb, tips):
+    """How much the ``thumb``'s tip (3,) is at each of the fingers' ``tips`` (n, 3):
+    1 nearer than :data:`TOUCH`'s first distance, 0 from its second on, NaN unseen."""
+    return np.clip((TOUCH[1] - np.linalg.norm(tips - thumb, axis=1)) / (TOUCH[1] - TOUCH[0]), 0.0, 1.0)
+
+
 def retarget(joints, lengths, side):
     """The estimator's ``side`` hand ``joints`` (21, 3) rebuilt with the chain's
     ``lengths`` (:func:`chain_lengths`), from its wrist (row 0 at the origin).
@@ -83,7 +94,10 @@ def retarget(joints, lengths, side):
     The palm keeps the hand's orientation (:func:`_palm_frame`), each digit's
     first joint where ``lengths`` puts it in that frame, each next joint along
     the hand's own link at the chain's length: the estimator's directions, the
-    person's size.
+    person's size. Other proportions move the fingertips from each other, so a thumb
+    that touches a finger would miss it, by 15 mm for the middle one (a lab
+    recording): near a fingertip (:data:`TOUCH`) the thumb is bent to where the
+    estimator has it from there.
     """
     mirror = _MIRROR if side == "left" else np.eye(3)
     joints = np.asarray(joints, dtype=float)
@@ -97,6 +111,14 @@ def retarget(joints, lengths, side):
         for k, length in enumerate(bones):
             link = hand[markers[k + 1]] - hand[markers[k]]
             rebuilt[markers[k + 1]] = rebuilt[markers[k]] + length * link / np.linalg.norm(link)
+    middle = _DIGIT_MARKERS["MIDDLE"]
+    size = sum(lengths["MIDDLE"][1]) / np.linalg.norm(np.diff(hand[middle], axis=0), axis=1).sum()
+    tips, thumb = [_DIGIT_MARKERS[digit][-1] for digit in FINGERS[1:]], _DIGIT_MARKERS["THUMB"]
+    seen = size * (hand[thumb[-1]] - hand[tips])
+    near = touching(np.zeros(3), seen)
+    if near.any():
+        missed = near ** 2 @ (rebuilt[tips] + seen - rebuilt[thumb[-1]]) / near.sum()
+        rebuilt[thumb[1:]] += np.arange(1, 4)[:, None] / 3 * missed
     return rebuilt @ mirror
 
 
