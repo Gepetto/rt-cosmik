@@ -16,8 +16,8 @@ examples below use COMFI participant `1012`, task `Lifting`; the
 
 Results land in `output/1012/Lifting/<variant>/`, mirroring the dataset layout.
 The variant names the settings that distinguish one run from another - the
-camera count and the IK method, then the pose estimator and the preset when
-they are not the defaults - so switching solver, cameras, estimator or preset
+camera count and the IK method, then the pose estimator, the preset and the hands
+when they are not the defaults - so switching solver, cameras, estimator, preset or hands
 writes a new directory instead of overwriting the previous run:
 
 ```
@@ -26,7 +26,8 @@ output/1012/Lifting/4cam_mhe_fatrop/     # mhe_backend = "fatrop"
 output/1012/Lifting/4cam_sbs/            # settings.ik_type = "sbs"
 output/1012/Lifting/1cam_mhe_acados/     # --cameras 0
 output/1012/Lifting/4cam_mhe_acados_instanthmr/       # pose_estimator = "instanthmr"
-output/1012/Lifting/4cam_mhe_acados_budget/           # preset = "budget"
+output/1012/Lifting/4cam_mhe_acados_standard/         # preset = "standard"
+output/1012/Lifting/4cam_mhe_acados_nohands/          # hand_estimator = None
 output/1012/Lifting/4cam_mhe_acados_landmarks-sam3d/  # --landmarks DIR/sam3d, named by its folder
 ```
 

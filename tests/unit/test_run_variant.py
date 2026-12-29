@@ -4,10 +4,18 @@ The camera count and the IK, as always, and whatever differs from the defaults:
 the pose estimator, or the landmark files a run replays instead, the preset and
 the hands. A run with the default settings keeps its usual name.
 """
-from rtcosmik.config_loader import settings
+import pytest
+
+from rtcosmik.config_loader import DefaultSettings, settings
 from rtcosmik.utils.dataset import run_variant
 
 CAMERAS = [0, 2, 4, 6]
+
+
+@pytest.fixture(autouse=True)
+def defaults(monkeypatch):
+    for name in ("preset", "hand_estimator"):
+        monkeypatch.setattr(settings, name, getattr(DefaultSettings, name))
 
 
 def test_a_default_run_keeps_its_name():
@@ -27,8 +35,8 @@ def test_replayed_landmarks_are_named_by_their_folder(monkeypatch):
 
 
 def test_another_preset_is_named(monkeypatch):
-    monkeypatch.setattr(settings, "preset", "budget")
-    assert run_variant(CAMERAS[:1]) == "1cam_mhe_acados_budget"
+    monkeypatch.setattr(settings, "preset", "standard")
+    assert run_variant(CAMERAS[:1]) == "1cam_mhe_acados_standard"
 
 
 def test_a_run_with_the_hands_and_one_without_do_not_share_a_folder(monkeypatch):

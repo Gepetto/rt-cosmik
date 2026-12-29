@@ -16,24 +16,18 @@ the model computed from it.)
 > are for **research and non-commercial use only**
 > ([licence](installation.md#fah-hands)). Without the hands, nothing of FAH is used.
 
-## Turn them on
+## On by default
 
-In `settings.py`:
+`./rtcosmik setup` prepares them once: FAH's files, its engines for this GPU, and the
+hands' solver. To go without, set this in `settings.py`, before the setup if you do not
+want FAH's files at all:
 
 ```python
-preset = "budget"
-hand_estimator = "fah"
+hand_estimator = None
 ```
 
-Then, in the container:
-
-```bash
-./rtcosmik setup     # once: FAH's files, its engines for this GPU, the hands' solver
-./rtcosmik live
-```
-
-`"budget"` is the preset to use with hands: with `"standard"`, the pipeline keeps
-half of two cameras' images ([Throughput](throughput.md#presets)). Offline runs and
+The default preset, `"budget"`, is the one to use with hands: with `"standard"`, the
+pipeline keeps half of two cameras' images ([Throughput](throughput.md#presets)). Offline runs and
 the ROS 2 node take the same settings.
 
 In the viewer, tick `close-up of the hands`: the view follows them, and still turns

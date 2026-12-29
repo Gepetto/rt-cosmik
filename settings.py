@@ -21,12 +21,13 @@ class Settings(DefaultSettings):
     ### Settings chosen together for a machine; a line you uncomment below still
     ### wins over the preset. Measured with four cameras at 40 fps on an RTX 4500
     ### Ada and on 36 COMFI trials (docs/throughput.md, "Presets"):
-    ###   "standard": the defaults; 58 frame sets per second.
-    ###   "budget": the fastest, for a GPU or CPU that cannot keep up:
+    ###   "budget": the default and the fastest, the one to use with the hands:
     ###     detection_trigger = "when_lost" and N = 2; 124 frame sets per second,
     ###     the same joint angles, 15-25 % more jitter from frame to frame. With
     ###     hands, hand_boxes = "body": no hand detector.
-    # preset = "standard"               # "standard" or "budget"
+    ###   "standard": the detector on every frame and N = 10; 58 frame sets per
+    ###     second without hands; with them it does not keep up.
+    # preset = "budget"                 # "budget" or "standard"
 
     ### EACH SESSION ###########################################################
     ### The name of the live recording: it is saved in output/<no_trial>/, and the
@@ -106,7 +107,7 @@ class Settings(DefaultSettings):
     ### "every_frame"; or "when_lost": the detector on the first frame and when a
     ### view loses the person, each view's box following the person's landmarks
     ### of the previous frame in between, for a GPU that cannot keep up otherwise.
-    # detection_trigger = "every_frame" # "every_frame" or "when_lost"
+    # detection_trigger = "when_lost"   # "when_lost" or "every_frame"
     # yolo_path = None                  # None: weights/yolo/<yolo_model>.engine
 
     ### POSE ESTIMATION ########################################################
@@ -126,18 +127,18 @@ class Settings(DefaultSettings):
     # pose_estimator = "nlf"            # "nlf" or "instanthmr"
     # instanthmr_model = "medium-commercial"  # or "medium"
     # instanthmr_dir = None             # None: weights/instanthmr
-    ### None, or "fah": each hand's 21 joints from FAH (FAH-S on TensorRT) in the
+    ### The hands. "fah": each hand's 21 joints from FAH (FAH-S on TensorRT) in the
     ### views that saw the person, written after the body's in markers.csv. Its
     ### files: run ./rtcosmik setup. The FAH weights are for
-    ### non-commercial research only.
-    # hand_estimator = None             # None or "fah"
+    ### non-commercial research only: None, without the hands, uses nothing of FAH.
+    # hand_estimator = "fah"            # "fah" or None
     # fah_dir = None                    # None: weights/fah
     ### Where FAH looks for the hands: "detector", with its hand detector; or
     ### "body", in boxes at the end of the body's forearms, without the detector:
     ### about 10 ms less per frame with two cameras, the views agreeing slightly
     ### less, a hand NLF is unsure of in a view not looked for there
     ### (docs/throughput.md, "Presets").
-    # hand_boxes = "detector"           # "detector" or "body"
+    # hand_boxes = "body"               # "body" or "detector"
     ### How the views' landmarks are combined: "invvar" weights each view by
     ### NLF's inverse variance, "mean" is their plain mean, and "median" their
     ### median per axis, which resists one outlying view out of three or more.
@@ -161,7 +162,7 @@ class Settings(DefaultSettings):
     ### ./rtcosmik setup after changing any of the three.
     # mhe_backend = "acados"            # "acados" or "fatrop"
     # mhe_profile = "realtime"          # "realtime" or "accurate"
-    # N = 10                            # frames the horizon fits at once, at least 2
+    # N = 2                             # frames the horizon fits at once, at least 2
     # cost_weights = [1, 1e-3, 1e-5]    # landmarks, state, acceleration
     ### fatrop only: "c" loads the solver ./rtcosmik setup compiled under the
     ### solvers' folder (acados_export_dir), in fatrop/; "python" runs the CasADi

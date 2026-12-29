@@ -398,10 +398,10 @@ def test_a_spawned_child_loads_the_settings_silently(monkeypatch, tmp_path, caps
 
 
 def test_a_preset_sets_its_settings(monkeypatch, tmp_path):
-    _use_settings_file(monkeypatch, tmp_path, "settings.py", _changes_text('preset = "budget"'))
+    _use_settings_file(monkeypatch, tmp_path, "settings.py", _changes_text('preset = "standard"'))
     loaded = load_settings()
-    assert (loaded.preset, loaded.detection_trigger, loaded.N) == ("budget", "when_lost", 2)
-    assert loaded.hand_boxes == "body"         # no hand detector
+    assert (loaded.preset, loaded.detection_trigger, loaded.N) == ("standard", "every_frame", 10)
+    assert loaded.hand_boxes == "detector"
     # What the preset does not name keeps its default.
     assert (loaded.fusion, loaded.mhe_profile) == ("invvar", "realtime")
 
@@ -455,14 +455,19 @@ def test_every_preset_passes_the_checks(monkeypatch, name):
 
 def test_the_message_says_what_the_preset_set(monkeypatch, tmp_path, capsys):
     path = _use_settings_file(monkeypatch, tmp_path, "settings.py", _changes_text(
-        'preset = "budget"', "N = 5"))
+        'preset = "standard"', "N = 5"))
     load_settings()
     assert capsys.readouterr().err == (
         f"RT-COSMIK settings from {path}: the defaults, except:\n"
-        "  preset = 'budget' (default 'standard')\n"
-        "  hand_boxes = 'body' (default 'detector', set by the preset 'budget')\n"
-        "  detection_trigger = 'when_lost' (default 'every_frame', set by the preset 'budget')\n"
-        "  N = 5 (default 10)\n")
+        "  preset = 'standard' (default 'budget')\n"
+        "  hand_boxes = 'detector' (default 'body', set by the preset 'standard')\n"
+        "  detection_trigger = 'every_frame' (default 'when_lost', set by the preset 'standard')\n"
+        "  N = 5 (default 2)\n")
+
+
+def test_the_hands_are_on_by_default_with_the_preset_that_keeps_up():
+    defaults = DefaultSettings()
+    assert (defaults.hand_estimator, defaults.preset, defaults.N) == ("fah", "budget", 2)
 
 
 def test_a_misspelled_line_is_an_error(monkeypatch, tmp_path):

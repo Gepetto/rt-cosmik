@@ -56,10 +56,10 @@ of `settings.py` still wins over the preset.
 
 | Preset | What it sets | Turns/s | Joint angles | Markers |
 |---|---|---|---|---|
-| `"standard"` (the default) | the defaults | 58 | 10.70 deg | 56.3 mm |
-| `"budget"` | `detection_trigger = "when_lost"`, `N = 2` | 124 | 10.66 deg | 56.6 mm |
+| `"budget"` (the default) | `detection_trigger = "when_lost"`, `N = 2` | 124 | 10.66 deg | 56.6 mm |
+| `"standard"` | `detection_trigger = "every_frame"`, `N = 10` | 58 | 10.70 deg | 56.3 mm |
 
-Turns/s: the sample replayed live as above, both measured the same day. Joint
+Without hands. Turns/s: the sample replayed live as above, both measured the same day. Joint
 angles and markers: mean error against COMFI's motion capture over 36 trials (6
 participants, 6 tasks), both presets run the same day too; the release's own
 figures, from a later run of the defaults, are on the [Accuracy](accuracy.md)
@@ -91,8 +91,8 @@ medians after the first 10 s:
 | the sample, 4 cameras | `"budget"` | 28 | 70 % | 22 | 4.0 |
 
 With four cameras the hands take more than half of a turn (22 of 36 ms), and the
-pipeline falls below the cameras' 40 fps. With hands, choose `"budget"`, or at
-least `N = 2`.
+pipeline falls below the cameras' 40 fps: with four cameras, set `hand_estimator = None`
+to keep every image. With hands, keep `"budget"`, or at least `N = 2`.
 
 ## Pose estimator
 

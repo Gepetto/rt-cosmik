@@ -10,7 +10,7 @@ camera rate, 40 Hz with four 720p webcams on one workstation.
 It can follow the fingers too: with `hand_estimator = "fah"`, each hand's 21 joints
 are estimated in the same images and fitted with the body, 20 more joint angles a
 hand. A webcam worn by the person can join the fixed ones, to see the hands from close
-by. The hands are off by default, and for research and non-commercial use only:
+by. The hands are on by default, and for research and non-commercial use only:
 [Hands and fingers](hands.md) shows them on video.
 
 ![The RT-COSMIK pipeline: synchronized camera images, 3D landmarks estimated in each view, landmarks fused over a sliding window, and the biomechanical model fitted to them.](assets/pipeline.jpg)
@@ -124,15 +124,15 @@ person's height and sex. The model is described in
 ### 5. Inverse kinematics
 
 Every following frame, the model is fitted to the landmarks of the last `N`
-frames at once (10 by default), under joint limits, with a cost that favours
+frames at once (2 by default), under joint limits, with a cost that favours
 smooth motion: a moving-horizon estimation, solved by acados in a few
 milliseconds. The newest pose of the window is the result. The solver is
 generated once for everybody; a new person only changes its parameters. See
 [Inverse kinematics](inverse-kinematics.md).
 
 **With the hands**, the fingers are fitted in the same problem as the body, and the
-hands also tell how the wrists and the forearms turn. That problem is larger: use the
-`"budget"` preset, whose window is of 2 frames
+hands also tell how the wrists and the forearms turn. That problem is larger: keep the
+default preset, `"budget"`, whose window is of 2 frames
 ([Throughput](throughput.md#presets)).
 
 ## Live and offline

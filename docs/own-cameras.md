@@ -109,8 +109,8 @@ and `q` to stop. The videos cover the whole session either way.
 Recording, replays of recordings through the live path, and the timings the
 pipeline prints are covered in [Live capture](live.md).
 
-To follow the fingers too, set `hand_estimator = "fah"` and `preset = "budget"` in
-`settings.py` and run `./rtcosmik setup`: see [Hands and fingers](hands.md).
+The fingers are followed too: [Hands and fingers](hands.md) says how to place the
+cameras for them, and how to go without.
 
 To publish the results to other robot software, `./rtcosmik live --ros`: see
 [Publish to ROS 2](howto/ros2.md).

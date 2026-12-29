@@ -34,8 +34,9 @@ Once, inside the container:
 It prepares what [`settings.py`](configuration.md) selects, here the defaults. It
 downloads the network weights and builds the TensorRT engines for
 this GPU: the detector's, for each camera count and for tiled detection, and
-NLF's. It then generates and compiles the inverse kinematics solver, one per
-preset, in about two minutes. Run it again after changing `settings.py`: what is
+NLF's. For the hands it downloads FAH, whose weights are for non-commercial use only,
+and the sample, and builds FAH's engines, in a few minutes (`hand_estimator = None` in
+`settings.py` skips them). It then generates and compiles the inverse kinematics solver. Run it again after changing `settings.py`: what is
 ready is kept.
 
 ## 3. Run the sample
@@ -76,13 +77,14 @@ The sample includes the marker-based reference of the same trial:
     --plots output/2112/eval
 ```
 
-It prints the error of every joint angle and marker (about 9° and 43 mm on
-average on this trial) and draws them in `output/2112/eval/`. Comparisons of
+It prints the error of every joint angle and marker (about 9° and 80 mm on
+average on this trial, whose supplied camera poses are 2 to 4 cm off:
+[Accuracy](accuracy.md)) and draws them in `output/2112/eval/`. Comparisons of
 several runs, and processing of whole datasets, are covered in
 [Recorded data and evaluation](offline.md).
 
 ## Next
 
 - [Your own cameras](own-cameras.md): calibrate a rig and run live.
-- [Hands and fingers](hands.md): follow the fingers too, off by default.
+- [Hands and fingers](hands.md): what the fingers need, and what they do badly.
 - [Overview](overview.md): what each stage of the pipeline does.

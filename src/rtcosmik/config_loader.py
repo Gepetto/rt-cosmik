@@ -23,16 +23,16 @@ from typing import Optional
 LOGGER = logging.getLogger(__name__)
 
 #: The presets: settings chosen together by ``preset``, over the defaults; a line
-#: of settings.py still wins over its preset. "budget" is the fastest
-#: configuration: on the sample replayed live (4 cameras at 40 fps, RTX 4500 Ada)
-#: 124 frame sets per second against the defaults' 58, and on 36 COMFI trials the
+#: of settings.py still wins over its preset. "budget", the default, is the fastest
+#: configuration, and the one that keeps up with the hands: on the sample replayed live (4 cameras at 40 fps, RTX 4500 Ada)
+#: 124 frame sets per second against "standard"'s 58, and on 36 COMFI trials the
 #: same joint angles (-0.05 deg on average, no trial worse by more than 0.22 deg)
 #: and markers (+0.3 mm), with 15-25 % more frame-to-frame jitter. With hands,
 #: it finds them from the body's forearms instead of a hand detector: about 10
 #: ms less per frame with two cameras (half the hand step), the hand's views
 #: agreeing about 1.3 px less, a hand NLF is unsure of in a view not looked for there.
 PRESETS = {
-    "standard": {},
+    "standard": {"detection_trigger": "every_frame", "N": 10, "hand_boxes": "detector"},
     "budget": {"detection_trigger": "when_lost", "N": 2, "hand_boxes": "body"},
 }
 
@@ -192,7 +192,7 @@ class DefaultSettings:
     replace the defaults, and the lines of settings.py replace them in turn.
     """
 
-    preset: str = "standard"
+    preset: str = "budget"
     cosmik_path: str = field(init=False, default=None)  # computed: the checkout, root of the paths
     device: str = field(init=False, default=None)  # computed: "cuda:0" with a GPU, else "cpu"
 
@@ -250,7 +250,7 @@ class DefaultSettings:
     # their fingers fitted by the IK with the body. A long horizon (N) is not
     # advised with hands: the IK takes about ten times as long at 10 nodes as at
     # 2 (the budget preset's).
-    hand_estimator: Optional[str] = None
+    hand_estimator: Optional[str] = "fah"
     fah_dir: str = field(init=False, default=None)  # computed: weights/fah
     hand_boxes: str = "detector"
     fusion: str = "invvar"

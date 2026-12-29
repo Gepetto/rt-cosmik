@@ -121,8 +121,9 @@ can use **Dev Containers: Reopen in Container** instead.
 It prepares what [`settings.py`](settings.py) selects, here the defaults. It
 downloads the network weights and builds the TensorRT engines for
 this GPU: the detector's, for each camera count and for tiled detection, and
-NLF's. It then generates and compiles the inverse kinematics solver, one per
-preset, in about two minutes. Run it again after changing `settings.py`: what is
+NLF's. For the hands it downloads FAH, whose weights are for non-commercial use only,
+and the sample, and builds FAH's engines, in a few minutes (`hand_estimator = None` in
+`settings.py` skips them). It then generates and compiles the inverse kinematics solver. Run it again after changing `settings.py`: what is
 ready is kept.
 
 **3. Run the sample.**
@@ -242,8 +243,8 @@ worn camera's image. Right, the model from the same place, the joints seen in bl
 </sub></p>
 
 RT-COSMIK can fit the fingers with the body, 20 joint angles a hand, from the fixed
-cameras alone or with one more webcam worn on the head or the chest. Off by default:
-set `hand_estimator = "fah"` and `preset = "budget"`, then run `./rtcosmik setup`.
+cameras alone or with one more webcam worn on the head or the chest. On by default; to
+go without, set `hand_estimator = None`.
 [Hands and fingers](docs/hands.md) shows what to expect and what it does badly. For
 research and non-commercial use only: FAH's weights come under
 [their own licence](docs/installation.md#fah-hands).
@@ -258,7 +259,7 @@ to process. The settings you are most likely to change:
 
 | Setting | Default | Values | What it does |
 |---|---|---|---|
-| `preset` | `"standard"` | `"standard"`, `"budget"` | `"budget"` for a GPU or CPU that cannot keep up: twice the throughput, the same joint angles ([Throughput](docs/throughput.md#presets)). |
+| `preset` | `"budget"` | `"budget"`, `"standard"` | `"budget"` keeps up with the hands; `"standard"` has less jitter at half the throughput, for runs without them ([Throughput](docs/throughput.md#presets)). |
 | `cameras` | `(0, 2, 4, 6)` | Ids of calibrated cameras: `(0,)`, `(0, 2)`, ... | The calibrated cameras to use, by calibration id. The first with a world pose is the reference. |
 | `human_height`, `human_weight`, `human_gender` | `1.80`, `70.0`, `'m'` | 0.5 to 2.5 m; kg; `'m'` or `'f'` | The person, for live runs. Offline runs read it from the dataset. |
 | `no_trial` | `"test"` | A folder name | Name of the live recording: `output/<no_trial>/`. |
@@ -266,7 +267,7 @@ to process. The settings you are most likely to change:
 | `filter_type` | `"one_euro"` | `"one_euro"`, `"lowpass"` | The landmarks' filter: One-Euro, 1 Hz at rest and faster with speed; or `"lowpass"`, a 10 Hz Butterworth (`cutoff_freq`). |
 | `ik_type` | `"mhe"` | `"mhe"`, `"sbs"` | Moving-horizon inverse kinematics, or `"sbs"` to solve each frame on its own. |
 | `mhe_backend`, `mhe_profile` | `"acados"`, `"realtime"` | `"acados"`, `"fatrop"`; `"realtime"`, `"accurate"` | Solver, and its speed/accuracy trade-off. Run `./rtcosmik setup` after changing them. |
-| `hand_estimator` | `None` | `None`, `"fah"` | The fingers, with FAH ([Hands and fingers](docs/hands.md)). Run `./rtcosmik setup` after changing it. |
+| `hand_estimator` | `"fah"` | `"fah"`, `None` | The fingers, with FAH ([Hands and fingers](docs/hands.md)), for non-commercial use only; `None` goes without. Run `./rtcosmik setup` after changing it. |
 | `yolo_model` | `"yolov10n"` | `"yolov10n"`, `"yolo11n"`, `"yolo26n"` | Person detector. Run `./rtcosmik setup` after changing it. |
 
 The solver has to be regenerated after a change to what it is built from (the
@@ -278,10 +279,10 @@ does it when needed, and the pipeline refuses a stale one.
 RT-COSMIK is evaluated on [COMFI](https://doi.org/10.5281/zenodo.17223909), a
 dataset of industrial tasks recorded with cameras and marker-based motion
 capture at once. This release's defaults (the full model, four cameras), run on
-36 COMFI trials of 6 participants, are off motion capture by 10.7° over the
-joint angles, 26 mm at the pelvis and 56 mm over the markers, on average; their
-posture REBA is within 0.72 points of motion capture's, at the same risk level
-on 71 % of frames. Details in [docs/accuracy.md](docs/accuracy.md).
+36 COMFI trials of 6 participants, are off motion capture by 10.2° over the
+joint angles, 27 mm at the pelvis and 58 mm over the markers, on average; their
+posture REBA is within 0.76 points of motion capture's, at the same risk level
+on 70 % of frames. Details in [docs/accuracy.md](docs/accuracy.md).
 
 ### Published evaluation (paper, 29-DoF model)
 
@@ -312,7 +313,7 @@ marker augmenter) reached 13.1° with four cameras. Errors are lowest on the
 trunk and legs (3 to 4° for lumbar and knee flexion) and highest on elbow
 pronation–supination and ankle inversion–eversion. The evaluation's model had
 the thoracic and wrist joints frozen (29 degrees of freedom), with a 7-frame
-horizon and a 5 Hz filter (the defaults are the full model, 10 frames and
+horizon and a 5 Hz filter (the defaults are the full model, 2 frames and
 the One-Euro filter); details are in the paper.
 
 ## Related repositories
@@ -390,9 +391,11 @@ Humans) for his insights on integrating NLF.
 
 ## License
 
-RT-COSMIK is released under the [BSD 2-Clause license](LICENSE). The optional
-finger estimation (`hand_estimator = "fah"`, off by default) relies on
+RT-COSMIK is released under the [BSD 2-Clause license](LICENSE). The finger
+estimation, on by default, relies on
 [FAH](https://github.com/noahcao/FAH), whose weights are for research and
-[non-commercial use only](docs/installation.md#fah-hands). Questions, bug
+[non-commercial use only](docs/installation.md#fah-hands): for any other use, set
+`hand_estimator = None` before `./rtcosmik setup`, and nothing of FAH is downloaded.
+Questions, bug
 reports and contributions are welcome through
 [GitHub issues](https://github.com/Gepetto/rt-cosmik/issues).

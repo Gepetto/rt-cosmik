@@ -51,6 +51,9 @@ LOGS="$1"
 MODE="$2"
 FAILURES=0
 export PYTHONDONTWRITEBYTECODE=1
+# The body alone: the hands need FAH's files, which are for non-commercial use only, and
+# their 10-frame fatrop solver takes half an hour to build.
+export RTCOSMIK_SETTINGS_PATH="${PWD}/tests/body_alone.py"
 
 step() {
   local name="$1" start=$SECONDS result

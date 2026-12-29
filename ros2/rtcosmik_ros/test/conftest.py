@@ -64,7 +64,7 @@ class Bridge:
         self.ros_home = folder / "ros_home"
         self.process = None
         path = folder / "settings.py"
-        path.write_text(settings.format(settings=str(REPO / "settings.py"),
+        path.write_text(settings.format(settings=str(REPO / "tests" / "body_alone.py"),
                                         save_dir=str(self.recording), **values))
         self.domain = random.randint(20, 200)
         self.env = {**os.environ, "ROS_DOMAIN_ID": str(self.domain), "ROS_HOME": str(self.ros_home),

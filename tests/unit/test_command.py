@@ -82,14 +82,20 @@ def test_a_command_runs_its_script_with_the_options_given(run, args, script):
 def test_setup_prepares_the_default_settings(run):
     done, calls = run("setup", SOLVER_STALE="1")
     assert done.returncode == 0, done.stderr
+    assert calls == ["fetch_models.sh ", "fetch_sample.sh ", "fetch_fah.sh ",
+                     "run_ocp_codegen.py --backend acados --profile realtime --preset budget --check",
+                     "run_ocp_codegen.py --backend acados --profile realtime --preset budget"]
+
+
+def test_setup_fetches_nothing_of_the_hands_without_them(run):
+    _, calls = run("setup", settings="    hand_estimator = None\n")
     assert calls == ["fetch_models.sh ",
-                     "run_ocp_codegen.py --backend acados --profile realtime --preset standard --check",
-                     "run_ocp_codegen.py --backend acados --profile realtime --preset standard"]
+                     "run_ocp_codegen.py --backend acados --profile realtime --preset budget --check"]
 
 
 def test_setup_keeps_a_solver_that_is_up_to_date(run):
     _, calls = run("setup")
-    assert calls[-1] == "run_ocp_codegen.py --backend acados --profile realtime --preset standard --check"
+    assert calls[-1] == "run_ocp_codegen.py --backend acados --profile realtime --preset budget --check"
 
 
 def test_setup_prepares_what_the_settings_select(run):
@@ -105,7 +111,7 @@ def test_setup_prepares_what_the_settings_select(run):
 
 
 def test_setup_generates_no_solver_for_the_frame_by_frame_ik(run):
-    _, calls = run("setup", settings='    ik_type = "sbs"\n')
+    _, calls = run("setup", settings='    ik_type = "sbs"\n    hand_estimator = None\n')
     assert calls == ["fetch_models.sh "]
 
 
