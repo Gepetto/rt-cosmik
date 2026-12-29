@@ -298,11 +298,17 @@ def test_a_persons_hand_has_the_proportions_of_the_estimators(body, side, height
 @pytest.mark.parametrize("side, prefix", [("right", "R"), ("left", "L")])
 def test_each_bone_is_drawn_as_long_as_it_is(body, side, prefix):
     model, visual_model = with_hands(body, 1.75, 70, "m")
-    lengths, drawn = chain_lengths(model, side), {g.name: g.meshScale[1] for g in visual_model.geometryObjects}
+    lengths, drawn = chain_lengths(model, side), {g.name: g for g in visual_model.geometryObjects}
     for digit in DIGITS:
         for bone, length in zip(("metacarpal", "proximal", "distal") if digit == "THUMB" else
                                 ("proximal", "middle", "distal"), lengths[digit][1]):
-            assert drawn[f"{side}_{digit.lower()}_{bone}_0"] == pytest.approx(length / 10), (digit, bone)
+            geometry = drawn[f"{side}_{digit.lower()}_{bone}_0"]
+            assert geometry.meshScale[1] == pytest.approx(length / 10), (digit, bone)   # RViz's
+            # The viewer's: the mesh's vertices, from the joint to the next one, its round end beyond.
+            reach = -np.asarray(geometry.geometry.vertices())[:, 1].min()
+            assert length <= reach + 1e-6 and reach < 1.35 * length, (digit, bone)
+    palm = np.asarray(drawn[f"{side}_hand_0"].geometry.vertices())
+    assert -palm[:, 1].min() == pytest.approx(np.linalg.norm(lengths["MIDDLE"][0]), abs=0.01)
 
 
 @pytest.mark.parametrize("side, prefix", [("right", "R"), ("left", "L")])

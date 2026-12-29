@@ -209,6 +209,8 @@ def _shape_hands(model, visual_model, size):
             # A bone gets longer, along Y; the palm as wide too, its thickness kept.
             wide = stretch[geometry.parentJoint] if geometry.parentJoint in wrists else 1.0
             geometry.meshScale = geometry.meshScale * np.array([1.0, stretch[geometry.parentJoint], wide])
+            # The mesh was loaded already scaled, which the viewer draws; RViz reads the scale.
+            geometry.geometry = pin.hppfcl.MeshLoader().load(geometry.meshPath, geometry.meshScale)
 
 
 def hand_length(height, gender):
