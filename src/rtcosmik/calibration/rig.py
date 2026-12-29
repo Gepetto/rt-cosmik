@@ -37,6 +37,7 @@ class Calibration:
 
     @property
     def num_cameras(self):
+        """How many cameras the calibration has."""
         return len(self.projections)
 
     def with_camera(self, camera_matrix, dist_coeffs, pose):

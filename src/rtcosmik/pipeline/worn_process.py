@@ -168,6 +168,7 @@ class WornProcess:
             return False
 
     def close(self):
+        """Stop the process; it is killed when it does not end within 2 s."""
         if self._connection is not None:
             self._connection.close()
         self._process.join(2.0)

@@ -190,6 +190,7 @@ def get_thorax_pose(mks_positions, gender='m', subject_height= 1.80):
                                 'LASI', 'RSHO', 'LSHO', 'C7'.
     gender (str): 'm' or 'f'.
     subject_height (float): the subject's height, in metres.
+
     Returns:
     numpy.ndarray: A 4x4 pose matrix representing the thorax pose.
     """
@@ -216,6 +217,7 @@ def get_head_pose(mks_positions):
     mks_positions (dict): A dictionary containing the positions of  markers:
                                 'C7', 'Head', 'RSHO', 'LSHO', 'REar', 'LEar', each a
                                 numpy array of shape (3,).
+
     Returns:
     numpy.ndarray: A 4x4 transformation matrix representing the head pose.
     """
@@ -256,6 +258,7 @@ def get_torso_pose(mks_positions):
     mks_positions (dict): A dictionary containing the positions of  markers.
                                 Expected keys are 'C7', 'RSHO', 'LSHO', 'RASI', 'LASI', 'RPSI', 'LPSI'. Each key should map to a 
                                 numpy array of shape (3,).
+
     Returns:
     numpy.ndarray: A 4x4 transformation matrix representing the torso pose.
     """
@@ -354,9 +357,11 @@ def get_local_segments_positions(sgts_poses: Dict) -> Dict:
 def construct_segments_frames(mks_positions, gender='m', subject_height=1.80): 
     """
     Constructs a dictionary of segment poses from  marker positions.
+
     Args:
         mks_positions (dict): A dictionary containing the positions of  markers.
         gender, subject_height: the person's: the thorax and the thighs depend on them.
+
     Returns:
         dict: A dictionary where keys are segment names (e.g., 'torso', 'right_upperarm')
         and values are the corresponding poses; a segment whose markers are not

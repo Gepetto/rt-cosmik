@@ -7,7 +7,8 @@
 3. Every fully qualified Sphinx-style reference in the package's docstrings
    (``:func:`rtcosmik.x.y```) names something that exists: the API pages turn
    them into links.
-4. No source, test or page refers to the local planning tickets, which are not
+4. Every module of the package is in the API reference (docs/gen_api.py).
+5. No source, test or page refers to the local planning tickets, which are not
    published.
 
 Each scanner is also shown to report a planted violation. Static: nothing of
@@ -202,7 +203,21 @@ def test_a_broken_reference_is_reported(tmp_path):
     assert broken_references(tmp_path) == ["rtcosmik/a.py:1: rtcosmik.a.Gone"]
 
 
-# ------------------------------------------------------ 4. planning references
+# ------------------------------------------------------------ 4. API reference
+
+def test_every_module_is_in_the_api_reference():
+    tree = ast.parse((DOCS / "gen_api.py").read_text(encoding="utf-8"))
+    pages = next(ast.literal_eval(node.value) for node in tree.body
+                 if isinstance(node, ast.Assign) and node.targets[0].id == "PAGES")
+    listed = [module for _, _, _, modules in pages for module in modules]
+    package = SRC / "rtcosmik"
+    modules = {".".join(path.relative_to(package).with_suffix("").parts)
+               for path in package.rglob("*.py")
+               if path.name != "__init__.py" and "third_party" not in path.parts}
+    assert sorted(listed) == sorted(modules)
+
+
+# ------------------------------------------------------ 5. planning references
 
 PLANNING = re.compile(r"\b(?:ticket|slice)s? ?#?\d+|\.scratch\b|release-next", re.IGNORECASE)
 

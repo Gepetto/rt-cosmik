@@ -76,6 +76,7 @@ class WalkCapture:
         <rtcosmik.camera.rig.CameraRig.run>`.
 
         Args:
+            rig: the cameras, a :class:`~rtcosmik.camera.rig.CameraRig`.
             views_of: ``frames -> Views``, the front end.
             clock: seconds, for the progress lines.
         """

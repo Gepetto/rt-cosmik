@@ -158,8 +158,10 @@ def orthonormalize_rotation(R):
 def load_cam_params(path):
     """
     Loads camera parameters from a given file.
+
     Args:
         path (str): The path to the file containing the camera parameters.
+
     Returns:
         tuple: A tuple containing the camera matrix and distortion matrix.
             - camera_matrix (numpy.ndarray): The camera matrix.
@@ -193,6 +195,8 @@ def check_image_size(camera_matrix, image_size, camera):
     The files do not keep the size; the optical centre, near the images' centre, tells it.
 
     Args:
+        camera_matrix: the camera's 3x3 intrinsics, as calibrated.
+        image_size: (width, height) of the images it is used on.
         camera: what the message calls the camera.
 
     Raises:
@@ -226,6 +230,7 @@ def load_cam_pose(filename):
 
     Args:
         filename (str): The path to the YAML file.
+
     Returns:
         tuple:
             - rotation_matrix (np.ndarray): The 3x3 rotation matrix.
@@ -269,6 +274,7 @@ def load_soder_transform(filename):
 
     Args:
         filename (str): The path to the soder.txt file.
+
     Returns:
         tuple:
             - rotation_matrix (np.ndarray): The 3x3 rotation matrix.

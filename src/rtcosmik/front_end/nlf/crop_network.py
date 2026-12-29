@@ -240,6 +240,7 @@ MISMATCH = {
 
 
 def meta_path(engine_path):
+    """The file beside the engine that says what it was built from."""
     return Path(f"{engine_path}.json")
 
 

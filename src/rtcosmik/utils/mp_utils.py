@@ -236,6 +236,10 @@ def run_session(processes, stop_event, barrier, while_running=None, logger=None)
     (:func:`stop_processes`).
 
     Args:
+        processes: the session's processes, not started yet.
+        stop_event: set when the session should stop.
+        barrier: the one the cameras start at, broken to stop them.
+        logger: where the messages go.
         while_running: a context manager held while the session runs, such
             as the terminal's hotkeys.
 

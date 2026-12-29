@@ -60,6 +60,7 @@ class Timeline:
 
     @property
     def playing(self):
+        """Whether :meth:`play` is moving the slider."""
         return self._player is not None and self._player.is_alive()
 
     def play(self):

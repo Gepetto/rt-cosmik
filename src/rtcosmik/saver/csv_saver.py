@@ -310,4 +310,5 @@ class FrameFiles:
         self._csv.save_reba(OrderedDict([*counters, *reba_row(result).items(), *status.items()]))
 
     def close(self):
+        """Close the files."""
         self._csv.close()
