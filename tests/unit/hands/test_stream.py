@@ -449,6 +449,22 @@ def test_a_hand_nlf_is_unsure_of_in_a_view_is_not_looked_for_at_its_forearm_ther
     assert [[arm["is_right"] for arm in arms] for arms in fah.arms] == [[False], [True, False]]
 
 
+def test_a_hand_near_the_camera_is_looked_for_though_nlf_is_less_sure_of_it():
+    # NLF's uncertainty grows as the person comes near: 0.05 m at 3 m, 0.14 at
+    # 1.1 m, hands in full view (lab, 2026-12-29).
+    calibration = _rig()
+    world, views = _body(calibration)
+    uncertainties = np.full((2, len(BODY)), 0.16)
+    fah = FakeFAH([[], []])
+    HandStream(calibration, BODY, fah)([0, 1], views._replace(uncertainties=uncertainties), world)
+    assert fah.arms == [[], []]                         # 3 m away: hidden
+
+    near = views._replace(uncertainties=uncertainties, poses3d=[pose * 0.5 for pose in views.poses3d])
+    fah = FakeFAH([[], []])
+    HandStream(calibration, BODY, fah)([0, 1], near, world)
+    assert [len(arms) for arms in fah.arms] == [2, 2]   # 1.5 m away: seen
+
+
 def test_the_estimator_is_given_each_views_forearms_where_they_are_in_its_image():
     # A hand lies at the end of its forearm: the estimator may look for it
     # there (hand_boxes = "body"). NLF's keypoints are on the ideal pinhole;

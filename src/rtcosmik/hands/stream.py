@@ -37,6 +37,10 @@ SIDE_GATE = 2.0
 #: kept all of those of the second half and left out 63 % of the forearms
 #: whose hand the detector did not find.
 HAND_SEEN = 0.125
+#: Nearer than this (m), that limit grows as the distance shrinks, as NLF's
+#: uncertainty does. On a lab recording of two cameras 1.1-3 m away (1901 frames),
+#: the hands both views saw nearer than 1.4 m were kept 44 % of the time without it.
+HAND_SEEN_FROM = 2.5
 #: A view whose hand is turned this far (deg) from the others counts a quarter in
 #: the hand's shape: FAH finds a hand in any box it is given, and where something
 #: hides it, one turned any way, as sure of it as of a good one.
@@ -244,14 +248,17 @@ class HandStream:
                                       np.asarray(self._distortions[camera], dtype=float))
         pixels = pixels[:, 0, :]
         pose = np.asarray(pose, dtype=float)
-        lengths = []
+        arms = []
         for side in range(2):
             wrist, elbow = (pose[pair[side]].mean(axis=0) for pair in (self._wrists, self._elbows))
-            lengths.append((K[0, 0] + K[1, 1]) / 2 * np.linalg.norm(wrist - elbow) / wrist[2])
-        return [{"is_right": side == 0, "wrist": pixels[2 * side], "elbow": pixels[2 * side + 1],
-                 "length": lengths[side]}
-                for side in range(2) if uncertainty is None
-                or np.asarray(uncertainty, dtype=float)[self._hands[side]].mean() <= HAND_SEEN]
+            if uncertainty is not None:
+                unsure = np.asarray(uncertainty, dtype=float)[self._hands[side]].mean()
+                if unsure > HAND_SEEN * max(1.0, HAND_SEEN_FROM / np.linalg.norm(wrist)):
+                    continue
+            length = (K[0, 0] + K[1, 1]) / 2 * np.linalg.norm(wrist - elbow) / wrist[2]
+            arms.append({"is_right": side == 0, "wrist": pixels[2 * side],
+                         "elbow": pixels[2 * side + 1], "length": length})
+        return arms
 
     def _sides(self, camera, hands, body):
         """Camera ``camera``'s hands, each given to the side of the nearest body
