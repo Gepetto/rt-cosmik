@@ -8,7 +8,7 @@ from rtcosmik.hands.stream import HandStream
 
 from .test_placement import DEPTH, FS, _true_body
 from .test_stream import (BODY, K, LEFT, RIGHT, FakeFAH, _body, _fah_hand, _left_hand, _pixels,
-                          _rig, _right_hand)
+                          _rig, _right_hand, _turned)
 
 LENS = np.array([0.05, -0.08, 0.001, -0.001, 0.02])
 #: The image of the worn camera, as FakeFAH names images: the camera after the rig's two.
@@ -162,3 +162,44 @@ def test_a_hand_found_on_one_side_helps_find_the_other_ones():
         stream([0, 1], views, world + beside, offline=(1,), worn=_view(pose))
 
     assert 1 not in seen[0] and seen[1] == [0, 1]
+
+
+def test_the_camera_that_sees_the_hand_large_tells_its_direction():
+    # The fixed camera, 3 m away, draws the hand turned 20 deg; the worn one, 55 cm away, does not.
+    rig, pose = _rig(), _pose()
+    world, views = _body(rig, cameras=(0,))
+    fah = FakeFAH(_frame(rig, pose, cameras=(0,)))
+    fah.hands[0][0] = _turned(fah.hands[0][0], 20.0)
+    stream = HandStream(rig, BODY, fah, BodyPlacement(rig, BODY, FS), fs=FS)
+
+    for _ in range(FS):
+        hands = stream([0, 1], views, world, offline=(1,), worn=_view(pose))
+
+    seen = _pixels(rig.with_camera(K, LENS, pose), WORN, hands.points[:21])
+    assert np.linalg.norm(seen - fah.hands[WORN][0]["joints2d"], axis=1).mean() < 15       # of 200 px
+
+
+def test_hands_only_the_worn_camera_sees_are_the_persons_where_it_sees_them():
+    # The person's back to the only fixed camera, which puts the body 25 cm too near the worn one.
+    rig, pose = _rig(), _pose()
+    _, views = _body(rig, cameras=(0,))
+    beside = _true_body(rig) - 0.25 * pose[2, :3]
+    fah = FakeFAH(_frame(rig, pose, cameras=()))
+    stream = HandStream(rig, BODY, fah, BodyPlacement(rig, BODY, FS), fs=FS)
+
+    for _ in range(FS):
+        hands = stream([0, 1], views, beside, offline=(1,), worn=_view(pose))
+
+    assert hands.views.tolist() == [1, 1] and _off(hands.points) < 0.03
+
+
+def test_a_hand_beyond_the_persons_is_someone_elses_though_their_images_touch():
+    rig, pose = _rig(), _pose()
+    world, views = _body(rig)
+    fah = FakeFAH(_frame(rig, pose, cameras=()))
+    away = 0.6 * pose[2, :3]                                  # along the worn camera's axis
+    fah.hands[WORN] = [_fah_hand(rig.with_camera(K, LENS, pose), WORN, _right_hand() + away)]
+
+    hands = HandStream(rig, BODY, fah)([0, 1], views, world, worn=_view(pose))
+
+    assert hands.views.tolist() == [0, 0]

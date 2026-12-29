@@ -9,7 +9,7 @@ the landmarks by it, before anything else reads them.
 import cv2
 import numpy as np
 
-from rtcosmik.hands.stream import _side_landmarks, _turn
+from rtcosmik.hands.stream import OWN_DEPTH, _side_landmarks, _turn
 from rtcosmik.human_model.hand_chain import _MIRROR, _palm_frame
 
 #: From the hand estimator's wrist to the midpoint of the body's two wrist
@@ -39,7 +39,8 @@ class BodyPlacement:
     Kalman filter, each frame's observation counting in each direction for what
     the views tell of it. Cameras close to one another tell where a hand is
     sideways and little of its depth, and so move the body. A hand fewer than
-    two views see tells nothing. The body goes with the mean of the two sides'
+    two views see tells nothing, unless a worn camera is the one: it also tells
+    how far the hand is. The body goes with the mean of the two sides'
     offsets, a wrist and its hand with their side's, an elbow with half of each.
 
     On people not used to choose the constants, the hands went from 58 to 38 mm
@@ -95,10 +96,11 @@ class BodyPlacement:
                                    for c in range(len(self._cameras), len(seen))]
         for side in range(2):
             views = [(cameras[c], hands[side]) for c, hands in enumerate(seen) if side in hands]
+            worn = [c >= len(self._cameras) for c, hands in enumerate(seen) if side in hands]
             wrist = fused_points[self._wrists[side]].mean(axis=0)
             self._forget(side, advance)
-            if len(views) >= 2 and np.isfinite(wrist).all():
-                position, covariance = self._locate(views, side)
+            if (len(views) >= 2 or any(worn)) and np.isfinite(wrist).all():
+                position, covariance = self._locate(views, side, worn)
                 self._correct(side, position - wrist, covariance)
         return self._shares @ self._offsets
 
@@ -120,10 +122,12 @@ class BodyPlacement:
         self._covariances[side] = (np.eye(3) - gain) @ prior
 
     @staticmethod
-    def _locate(views, side):
+    def _locate(views, side, worn):
         """Where the hand two or more ``views`` (``(camera, hand)``) saw puts the
         midpoint of the body's two wrist landmarks, and how surely: a (3,)
-        position in the world and its (3, 3) covariance."""
+        position in the world and its (3, 3) covariance. A ``worn`` view, within reach
+        of the hand, also tells how far it is (:data:`~rtcosmik.hands.stream.OWN_DEPTH`),
+        and so is enough alone."""
         shapes, pixels, projections = [], [], []
         for (K, distortion, R, projection), hand in views:
             joints = np.asarray(hand["joints3d"], dtype=float)
@@ -135,14 +139,19 @@ class BodyPlacement:
         for i in range(len(views)):
             for j in range(i):
                 turned[i, j] = turned[j, i] = _turn(shapes[i], shapes[j])
-        turned = np.array([np.median(np.delete(row, i)) for i, row in enumerate(turned)])
+        turned = np.array([np.median(np.delete(row, i)) if len(row) > 1 else 0.0
+                           for i, row in enumerate(turned)])
         weights = 1.0 / (1.0 + (turned / TURNED) ** 2) ** 2
 
-        # The point nearest the views' rays (DLT), each view by its weight.
-        rows = np.vstack([np.sqrt(w) * (np.outer(pixel, P[2]) - P[:2]) / np.linalg.norm(P[2, :3])
-                          for w, pixel, P in zip(weights, pixels, projections)])
-        point = np.linalg.svd(rows)[2][-1]
-        point = point[:3] / point[3]
+        if len(views) == 1:
+            ((_, _, _, P), hand), = views
+            point = np.linalg.solve(P[:, :3], np.append(pixels[0], 1.0) * hand["joints3d"][0][2] - P[:, 3])
+        else:
+            # The point nearest the views' rays (DLT), each view by its weight.
+            rows = np.vstack([np.sqrt(w) * (np.outer(pixel, P[2]) - P[:2]) / np.linalg.norm(P[2, :3])
+                              for w, pixel, P in zip(weights, pixels, projections)])
+            point = np.linalg.svd(rows)[2][-1]
+            point = point[:3] / point[3]
         information, errors = np.zeros((3, 3)), []
         for w, pixel, P in zip(weights, pixels, projections):
             u, v, depth = P @ np.append(point, 1.0)
@@ -151,7 +160,16 @@ class BodyPlacement:
             slope = (P[:2, :3] - np.outer(image, P[2, :3])) / depth
             information += w * slope.T @ slope
         error = np.average(errors, weights=weights)
-        covariance = np.linalg.inv(information + 1e-6 * np.eye(3)) * (WRIST_PX ** 2 + error ** 2)
+        information = (information + 1e-6 * np.eye(3)) / (WRIST_PX ** 2 + error ** 2)
+        told = information @ point
+        for (_, hand), P, own in zip(views, projections, worn):
+            if own:                             # how far it says the hand is, along its axis
+                far = float(hand["joints3d"][0][2])
+                sure = 1.0 / (OWN_DEPTH * far) ** 2
+                information += sure * np.outer(P[2, :3], P[2, :3])
+                told += sure * (far - P[2, 3]) * P[2, :3]
+        covariance = np.linalg.inv(information)
+        point = covariance @ told
 
         mirror = _MIRROR if side else np.eye(3)
         palm = np.average(shapes, axis=0, weights=weights) @ mirror

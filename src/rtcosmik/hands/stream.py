@@ -25,8 +25,9 @@ HAND_MARKERS = tuple(name for side in "RL" for name in
 JOINTS = 21
 #: The joints a hand's length is measured along: the wrist, the middle finger's.
 _LENGTH = [0, 9, 10, 11, 12]
-#: How far a hand's wrist may be from the tracked person's wrist in an image, in
-#: the hand's own box sizes, to be theirs: farther, it is someone else's.
+#: How far a hand's wrist may be from the tracked person's wrist, to be theirs:
+#: farther, it is someone else's. In a fixed camera's image, in the hand's own box
+#: sizes; for a worn camera, in space, in the hand's own lengths.
 SIDE_GATE = 2.0
 #: The most uncertainty NLF may give a hand in a view (m, the mean of its THU,
 #: MID and PIN landmarks there) for the estimator to be given its forearm: a
@@ -107,6 +108,14 @@ def _other_reading(hand):
     depth = 2 * joints[0, 2] - joints[:, 2]
     return dict(hand, is_right=not bool(hand["is_right"]),
                 joints3d=np.c_[joints[:, :2] / joints[:, 2:] * depth[:, None], depth])
+
+
+#: How well the estimator tells how far a hand is (one sigma, as a share of that
+#: distance): 0.95 to 1.02 of it, give or take 4 %, at 0.3 to 1.8 m on OakInk2's
+#: eight people. A centimetre from a worn camera, a decimetre from a fixed one.
+OWN_DEPTH = 0.04
+#: And how well the body tells it, once on its hands (m, one sigma).
+BODY_DEPTH = 0.03
 
 
 class HandStream:
@@ -197,7 +206,7 @@ class HandStream:
             hands = self.estimator(frames[c], self.calibration.intrinsics[c], self._arms(
                 c, views.keypoints[c], views.poses3d[c],
                 None if views.uncertainties is None else views.uncertainties[c]))
-            seen[c] = self._sides(c, hands, views.keypoints[c])
+            seen[c] = self._sides(hands, self._apart(c, hands, views.keypoints[c]))
         in_worn = ()
         if worn is not None and (worn.pose is not None or locate is not None):
             hands = self.estimator(worn.image, worn.camera_matrix, None)
@@ -207,8 +216,8 @@ class HandStream:
             self._use(self._rig)
         else:
             self._use(self._rig.with_camera(worn.camera_matrix, worn.dist_coeffs, worn.pose))
-            seen.append(self._sides(cameras, hands,
-                                    self._on_pinhole(cameras, fused_points + self._moved)))
+            seen.append(self._sides(hands, self._apart_in_space(cameras, hands,
+                                                                fused_points + self._moved)))
             cameras += 1
         shift = None
         if self.placement is not None:
@@ -260,28 +269,44 @@ class HandStream:
                          "elbow": pixels[2 * side + 1], "length": length})
         return arms
 
-    def _sides(self, camera, hands, body):
-        """Camera ``camera``'s hands, each given to the side of the nearest body
-        wrist in its image (``body``: the front end's (J, 2) pixels), one hand
-        per side: ``{side: hand}``, 0 right, 1 left. A hand farther than
-        :data:`SIDE_GATE` of its box sizes from both wrists is someone else's.
-        The estimator's own side only breaks ties; a hand it took for the other
-        one is read as the hand of its wrist (:func:`_other_reading`)."""
+    def _apart(self, camera, hands, body):
+        """How far each hand of ``camera``'s image is from the body's two wrists there
+        (``body``: the front end's (J, 2) pixels), in the hand's own box sizes: (n, 2)."""
         if not hands:
-            return {}
+            return np.empty((0, 2))
         K = np.asarray(self.calibration.intrinsics[camera], dtype=float)
         # The front end's pixels are on the ideal pinhole: so are these.
         wrists = cv2.undistortPoints(
             np.array([hand["joints2d"][0] for hand in hands], dtype=float).reshape(-1, 1, 2), K,
             np.asarray(self._distortions[camera], dtype=float), P=K)[:, 0, :]
         body = np.asarray(body, dtype=float)
-        pairs = []
-        for i, (hand, wrist) in enumerate(zip(hands, wrists)):
-            size = max(hand["bbox"][2] - hand["bbox"][0], hand["bbox"][3] - hand["bbox"][1], 1.0)
-            for side in range(2):
-                distance = np.linalg.norm(wrist - body[self._wrists[side]].mean(axis=0)) / size
-                tie = 1e-3 * (bool(hand["is_right"]) != (side == 0))
-                pairs.append((distance + tie, i, side))
+        sizes = [max(hand["bbox"][2] - hand["bbox"][0], hand["bbox"][3] - hand["bbox"][1], 1.0)
+                 for hand in hands]
+        return np.array([[np.linalg.norm(wrist - body[own].mean(axis=0)) / size for own in self._wrists]
+                         for wrist, size in zip(wrists, sizes)])
+
+    def _apart_in_space(self, camera, hands, points):
+        """The same for the worn ``camera``, which has the hands within reach: in space,
+        where the estimator puts them, in the hand's own lengths. In its image, a body
+        placed a decimetre off (``points``, in the world) has its wrists anywhere."""
+        if not hands:
+            return np.empty((0, 2))
+        joints = [np.asarray(hand["joints3d"], dtype=float) for hand in hands]
+        wrists = self._to_world(camera, np.array([hand[0] for hand in joints]))
+        lengths = [np.linalg.norm(np.diff(hand[_LENGTH], axis=0), axis=1).sum() for hand in joints]
+        apart = np.array([[np.linalg.norm(wrist - points[own].mean(axis=0)) / length for own in self._wrists]
+                          for wrist, length in zip(wrists, lengths)])
+        return np.where(np.isfinite(apart), apart, np.inf)          # a wrist not known
+
+    def _sides(self, hands, apart):
+        """A camera's hands, each given to the side of the nearest body wrist (``apart``: how
+        far each is from the right and the left one, in its own sizes), one hand
+        per side: ``{side: hand}``, 0 right, 1 left. A hand farther than
+        :data:`SIDE_GATE` from both wrists is someone else's.
+        The estimator's own side only breaks ties; a hand it took for the other
+        one is read as the hand of its wrist (:func:`_other_reading`)."""
+        pairs = [(distance + 1e-3 * (bool(hands[i]["is_right"]) != (side == 0)), i, side)
+                 for i, distances in enumerate(apart) for side, distance in enumerate(distances)]
         sides, taken = {}, set()
         for cost, i, side in sorted(pairs):
             if side not in sides and i not in taken and cost <= SIDE_GATE:
@@ -296,8 +321,8 @@ class HandStream:
         into the world.
 
         The shape is the estimator's, each view's averaged by its weight: the
-        estimator's score, less the more its hand is turned (:data:`TURNED`)
-        from the other views' and from the last frames' (the median of these
+        estimator's score, less the smaller it sees the hand, and less the more
+        its hand is turned (:data:`TURNED`) from the other views' and from the last frames' (the median of these
         turns). Those last frames count too (:data:`PAST_SHARE`), as far as they
         are to be trusted: as the views agreed with them, fading (:data:`PAST`).
 
@@ -321,6 +346,10 @@ class HandStream:
             turned = np.median([_turn(shape, other) for other in others]) if others else 0.0
             agreement.append(1.0 / (1.0 + (turned / TURNED) ** 2) ** 2)
         weights = [max(float(hand["score"]), 1e-3) * k for hand, k in zip(observed.values(), agreement)]
+        # A camera that sees the hand larger tells more of it: the largest counts one.
+        scales = [float(np.asarray(self.calibration.intrinsics[camera])[0, 0]) / hand["joints3d"][0][2]
+                  for camera, hand in observed.items()]
+        weights = [weight * scale / max(scales) for weight, scale in zip(weights, scales)]
         if last is None:
             # A first hand is trusted once the next frame agrees with it.
             shape, trust = np.average(shapes, axis=0, weights=weights), 0.0
@@ -339,9 +368,11 @@ class HandStream:
         Where those views saw it in their images, at the body's depth: in each
         camera, on the ray through the estimator's wrist, as deep as the body's
         wrist (the midpoint of ``body_wrist``, the side's two fused wrist
-        landmarks); averaged by their ``weights`` (:meth:`_shape`). The
-        estimator's own depth of a hand this small reads about a fifth too
-        close, and joints two views triangulate move in depth along their
+        landmarks); averaged by their ``weights`` (:meth:`_shape`). In a worn
+        camera, the estimator's own depth counts more: it is within a centimetre
+        or two there (:data:`OWN_DEPTH`), and as many of the body's would open or
+        close the hand in its image. The estimator's depth of a hand far away is
+        off by a decimetre, and joints two views triangulate move in depth along their
         epipolar lines, unseen in how well the views agree: the fingers
         stretched. NaN when the body's wrist was not fused.
         """
@@ -353,6 +384,10 @@ class HandStream:
                 np.asarray(self.calibration.intrinsics[camera], dtype=float),
                 np.asarray(self._distortions[camera], dtype=float))[0, 0]
             depth = self._in_camera(camera, body[None])[0, 2]
+            if camera >= self._rig.num_cameras:
+                own = float(hand["joints3d"][0][2])
+                trust = BODY_DEPTH ** 2 / (BODY_DEPTH ** 2 + (OWN_DEPTH * own) ** 2)
+                depth = (1 - trust) * depth + trust * own
             wrists.append(self._to_world(camera, np.append(ray, 1.0)[None] * depth)[0])
         return np.average(wrists, axis=0, weights=weights)
 
@@ -363,16 +398,6 @@ class HandStream:
             calibration.world_R).reshape(3, 3)
         P = np.asarray(calibration.projections[camera])
         return reference @ P[:, :3].T + P[:, 3]
-
-    def _on_pinhole(self, camera, world):
-        """Where ``world`` points land in ``camera``'s image without its lens, as
-        the front end's pixels are; infinitely far for those behind it or not known."""
-        points = self._in_camera(camera, world)
-        pixels = np.full((len(points), 2), np.inf)
-        ahead = points[:, 2] > 0
-        K = np.asarray(self.calibration.intrinsics[camera], dtype=float)
-        pixels[ahead] = points[ahead, :2] / points[ahead, 2:] * [K[0, 0], K[1, 1]] + K[:2, 2]
-        return pixels
 
     def _to_world(self, camera, points):
         """``camera``-frame ``points`` in the world."""
