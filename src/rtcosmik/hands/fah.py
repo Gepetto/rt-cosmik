@@ -101,8 +101,7 @@ class FAHEstimator:
         method.schedule = self._forearms
         if self._forearms is None:
             return self._model(image, K)
-        rois = self._wrist_rois([dict(arm, length=float(np.linalg.norm(
-            np.asarray(arm["wrist"]) - np.asarray(arm["elbow"])))) for arm in arms], hw=image.shape[:2])
+        rois = self._wrist_rois(arms, hw=image.shape[:2])
         # A forearm pointing out of the image leaves its box (nearly) empty.
         inside = np.minimum(rois[:, 2] - rois[:, 0], rois[:, 3] - rois[:, 1]) >= MIN_BOX
         if not inside.any():

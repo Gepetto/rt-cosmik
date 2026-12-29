@@ -118,7 +118,10 @@ class HandStream:
             gives them. ``arms``: the person's forearms in that image, where it
             may look for the hands: per side (right, then left) a mapping with
             ``is_right``, ``wrist`` and ``elbow`` (px in the image as the lens
-            bent it; the midpoints of the two landmarks of each); a forearm
+            bent it; the midpoints of the two landmarks of each) and ``length``
+            (px, what it would measure held across the view at the wrist's
+            distance: pointing at the camera, it is short in the image, its hand
+            is not); a forearm
             whose hand NLF is unsure of in that view (:data:`HAND_SEEN`) is left
             out. A front end without uncertainties leaves none out. None for a
             worn camera's image: the estimator then looks for the hands itself.
@@ -188,7 +191,8 @@ class HandStream:
             if c in offline or views.keypoints[c] is None:
                 continue
             hands = self.estimator(frames[c], self.calibration.intrinsics[c], self._arms(
-                c, views.keypoints[c], None if views.uncertainties is None else views.uncertainties[c]))
+                c, views.keypoints[c], views.poses3d[c],
+                None if views.uncertainties is None else views.uncertainties[c]))
             seen[c] = self._sides(c, hands, views.keypoints[c])
         in_worn = ()
         if worn is not None and (worn.pose is not None or locate is not None):
@@ -225,9 +229,10 @@ class HandStream:
             points[side * JOINTS:(side + 1) * JOINTS] = joints
         return Hands(points, counts, err_px, shift, in_worn)
 
-    def _arms(self, camera, body, uncertainty=None):
+    def _arms(self, camera, body, pose, uncertainty=None):
         """The forearms in camera ``camera``'s image (``body``: the front end's
-        (J, 2) pixels, on the ideal pinhole), through its lens, of the hands
+        (J, 2) pixels, on the ideal pinhole; ``pose``: its (J, 3) landmarks in
+        that camera's frame, m), through its lens, of the hands
         that view sees (``uncertainty``: the front end's (J,) of it; None: all
         of them): see :class:`HandStream`'s ``estimator``."""
         body = np.asarray(body, dtype=float)
@@ -238,7 +243,13 @@ class HandStream:
         pixels, _ = cv2.projectPoints(rays, np.zeros(3), np.zeros(3), K,
                                       np.asarray(self._distortions[camera], dtype=float))
         pixels = pixels[:, 0, :]
-        return [{"is_right": side == 0, "wrist": pixels[2 * side], "elbow": pixels[2 * side + 1]}
+        pose = np.asarray(pose, dtype=float)
+        lengths = []
+        for side in range(2):
+            wrist, elbow = (pose[pair[side]].mean(axis=0) for pair in (self._wrists, self._elbows))
+            lengths.append((K[0, 0] + K[1, 1]) / 2 * np.linalg.norm(wrist - elbow) / wrist[2])
+        return [{"is_right": side == 0, "wrist": pixels[2 * side], "elbow": pixels[2 * side + 1],
+                 "length": lengths[side]}
                 for side in range(2) if uncertainty is None
                 or np.asarray(uncertainty, dtype=float)[self._hands[side]].mean() <= HAND_SEEN]
 

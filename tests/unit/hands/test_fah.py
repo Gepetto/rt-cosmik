@@ -83,8 +83,8 @@ def _the_welder():
 
 
 #: The welder's forearms in that frame (px), where NLF placed them (measured once).
-FOREARMS = [{"is_right": True, "wrist": np.array([698.9, 344.9]), "elbow": np.array([704.3, 278.1])},
-            {"is_right": False, "wrist": np.array([816.9, 332.6]), "elbow": np.array([789.2, 276.3])}]
+FOREARMS = [{"is_right": True, "wrist": np.array([698.9, 344.9]), "elbow": np.array([704.3, 278.1]), "length": 67.0},
+            {"is_right": False, "wrist": np.array([816.9, 332.6]), "elbow": np.array([789.2, 276.3]), "length": 62.7}]
 
 
 def _like_a_hand(hand):

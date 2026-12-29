@@ -62,6 +62,13 @@ def _body(calibration, cameras=(0, 1)):
     return world, Views(keypoints, poses, None, list(cameras))
 
 
+def _direction_to_camera(calibration, camera, world):
+    """The unit vector from the ``world`` point to the camera's centre."""
+    P = calibration.projections[camera]
+    centre = -P[:, :3].T @ P[:, 3] @ calibration.world_R.T + calibration.world_T
+    return (centre - world) / np.linalg.norm(centre - world)
+
+
 def _fah_hand(calibration, camera, world, is_right=True, score=0.9):
     """FAH's output for a hand whose joints are at ``world``."""
     joints2d = _pixels(calibration, camera, world)
@@ -460,6 +467,30 @@ def test_the_estimator_is_given_each_views_forearms_where_they_are_in_its_image(
             np.testing.assert_allclose(arm["wrist"], _pixels(calibration, camera, wrist[None])[0], atol=0.05)
             np.testing.assert_allclose(arm["elbow"], _pixels(calibration, camera, (wrist + FOREARM)[None])[0],
                                        atol=0.05)
+
+
+def test_a_forearm_pointing_at_a_camera_keeps_its_length():
+    # The hand's box is sized by it (hand_boxes = "body"): sized by the
+    # forearm's length in the image, a hand held out towards the camera had a
+    # box of a part of its palm, and FAH drew a tiny hand there (lab, 2026-12-29).
+    calibration = _rig()
+    world, views = _body(calibration)
+    towards = np.linalg.norm(FOREARM) * _direction_to_camera(calibration, 0, RIGHT)
+    for name, side in (("RELB", 0.03), ("RMELB", -0.03)):
+        world[BODY.index(name)] = RIGHT - towards + [0.0, side, 0.0]
+    views = views._replace(
+        keypoints=[_pixels(calibration, c, world, lens=False) for c in range(2)],
+        poses3d=[_in_camera(calibration, c, world) for c in range(2)])
+    fah = FakeFAH([[], []])
+
+    HandStream(calibration, BODY, fah)([0, 1], views, world)
+
+    right = fah.arms[0][0]
+    assert np.linalg.norm(right["wrist"] - right["elbow"]) < 5
+    for camera, arms in enumerate(fah.arms):
+        for arm, wrist in zip(arms, (RIGHT, LEFT)):
+            across = K[0, 0] * np.linalg.norm(FOREARM) / _in_camera(calibration, camera, wrist[None])[0, 2]
+            np.testing.assert_allclose(arm["length"], across, rtol=1e-6)
 
 
 def test_hands_seen_through_a_lens_land_where_they_are():
