@@ -28,8 +28,8 @@ JOINTS = 21
 #: How much more the hands' One-Euro cutoff rises with speed than the body's
 #: (``one_euro_beta``): a finger travels little, so slowly even when it bends fast. Of a
 #: finger to and fro three times a second it keeps 85 %, against 75 % at the body's and
-#: 41 % each joint on its own; a still fingertip trembles by 1.0 mm, against 0.8 and 0.6
-#: (a lab recording).
+#: 41 % each joint on its own (a lab recording). What the hand trembles by does not count
+#: (:data:`~rtcosmik.filtering.one_euro.TREMBLE_WEIGHT`).
 HAND_BETA = 2.0
 #: The joints a hand's length is measured along: the wrist, the middle finger's.
 _LENGTH = [0, 9, 10, 11, 12]
