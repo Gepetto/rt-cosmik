@@ -62,6 +62,13 @@ Details are in the paper. Its REBA is the posture REBA of
 with the frozen wrists scored 1 and the trunk's side bending read from the
 lumbar joint alone; the toolbox reads the wrists and the thoracic joints too.
 
+## Hands
+
+The figures above are the body's, without hands. The finger angles are not
+validated: COMFI has no finger markers. [Hands and fingers](hands.md) gives the
+hands' distance to another dataset's motion capture by camera layout, and
+[what the hands do badly](hands.md#what-it-does-badly).
+
 ## Deployment guidelines
 
 What the paper's evaluation suggests when setting up a workcell:

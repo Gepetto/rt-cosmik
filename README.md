@@ -225,6 +225,23 @@ None of this uses ROS. To publish the results to other robot software, run
 [`ros2/rtcosmik_ros`](ros2/rtcosmik_ros).
 [Ways to run RT-COSMIK](docs/running.md) compares the two.
 
+## Hands and fingers
+
+<p align="center">
+  <img src="docs/assets/hands/hands.gif" width="100%" alt="Left: the image of a webcam worn on the chest, two hands spreading and closing their fingers. Right: RT-COSMIK's model seen from the same place, its fingers doing the same.">
+</p>
+<p align="center"><sub>
+One fixed webcam and one worn on the chest; a recording, replayed at real speed. Left, the
+worn camera's image. Right, the model from the same place, the joints seen in blue.
+</sub></p>
+
+RT-COSMIK can fit the fingers with the body, 20 joint angles a hand, from the fixed
+cameras alone or with one more webcam worn on the head or the chest. Off by default:
+set `hand_estimator = "fah"` and `preset = "budget"`, then run `./rtcosmik setup`.
+[Hands and fingers](docs/hands.md) shows what to expect and what it does badly. For
+research and non-commercial use only: FAH's weights come under
+[their own licence](docs/installation.md#fah-hands).
+
 ## Configuration
 
 All configuration lives in [`settings.py`](settings.py), which lists every
@@ -315,6 +332,7 @@ read here:
 - [Data format and camera conventions](docs/data-format.md): running on your own recordings
 - [Recorded data and evaluation](docs/offline.md): batch processing and comparison with motion capture
 - [Live capture](docs/live.md): cameras, recording, replays and timings
+- [Hands and fingers](docs/hands.md): turning them on, a worn camera, what to expect
 - [Inverse kinematics](docs/inverse-kinematics.md): solvers, profiles and code generation
 - [Accuracy](docs/accuracy.md): this release against motion capture, and the paper's evaluation
 - How-to: [use your own pose estimator](docs/howto/pose-estimator.md),

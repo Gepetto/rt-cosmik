@@ -71,14 +71,21 @@ Moving a camera to a new place in the room cannot be detected: recalibrate.
 
 ## A worn camera
 
-A camera the person wears on the head sees their hands from close by, from
+A camera the person wears on the head, or the chest, sees their hands from close by, from
 another side than the fixed cameras. It is one more view of the hands, and
 places the body on them; it does not change the joint angles, which come from
 the body. It helps most when the fixed cameras do not tell the person's
-depth: with a **single** fixed camera, the hands went from 124 and 109 mm to 29
-and 31 mm from the motion capture (OakInk2, 8 people, two placings, median, its
-pose simulated). With two fixed cameras 104° apart, 1 m from the hands, it
-changed little: 29 to 28 mm.
+depth: with a **single** fixed camera, the hands went from 78 and 75 mm to 15
+and 14 mm from the motion capture (OakInk2, 4 people, two placings, median, its
+pose simulated). With two fixed cameras, 1 m from the hands, the median barely
+changed (14 to 13 mm), the 90th percentile went from 40 to 33 mm
+([Hands and fingers](hands.md#which-cameras)).
+
+<video controls preload="metadata" width="100%" src="assets/hands/worn_camera.mp4"></video>
+
+([Download the video](assets/hands/worn_camera.mp4) if it does not play here. A
+recording with one fixed webcam and one worn on the chest, replayed. Left, the worn
+camera's image; right, the viewer with `seen from the worn camera` ticked.)
 
 1. Calibrate it alone, held in the hand, with the
    [checkerboard](calibration.md#the-checkerboard):

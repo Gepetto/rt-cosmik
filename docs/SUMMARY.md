@@ -19,6 +19,7 @@
 - [Data format and camera conventions](data-format.md)
 - [Recorded data and evaluation](offline.md)
 - [Live capture](live.md)
+- [Hands and fingers](hands.md)
 - [Inverse kinematics](inverse-kinematics.md)
 - [Accuracy](accuracy.md)
 

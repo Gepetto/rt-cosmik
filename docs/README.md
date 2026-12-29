@@ -22,6 +22,8 @@ collaboration, where the robot needs to know where the operator's body is.
 - **Set up your own cameras.** [Your own cameras](own-cameras.md) covers what to
   buy, where to place the cameras, how to calibrate them, and how to run and
   record live.
+- **Follow the fingers too.** [Hands and fingers](hands.md) shows on video what to
+  expect, with fixed cameras and with one the person wears.
 - **Understand what it computes.** The [overview](overview.md) walks through the
   pipeline, the human model, the landmarks and the frames the results are
   expressed in.
