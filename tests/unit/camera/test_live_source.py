@@ -104,7 +104,8 @@ def test_a_device_hands_each_captured_frame_over_once():
     recording = FFmpegSource("recording.mp4", width=W, height=H).command()
 
     assert device[device.index("-vsync") + 1] == "passthrough"
-    assert "-vsync" not in recording
+    # So does a recording, whose images are asked for by their number.
+    assert recording[recording.index("-vsync") + 1] == "passthrough"
 
 
 def test_a_source_that_fails_says_why(camera):

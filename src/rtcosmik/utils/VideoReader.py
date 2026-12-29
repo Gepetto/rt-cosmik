@@ -86,6 +86,9 @@ class OfflineVideoSource:
                 "-hwaccel", 'auto',
                 '-i', str(p),
                 '-vf', filter_graph,
+                # Each recorded image once: at a constant rate, ffmpeg would
+                # repeat some where the camera missed one.
+                '-vsync', 'passthrough',
                 '-f', 'image2pipe',
                 '-vcodec', 'rawvideo',
                 '-pix_fmt', 'bgr24',
