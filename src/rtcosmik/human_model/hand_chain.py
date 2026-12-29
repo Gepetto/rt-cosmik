@@ -30,6 +30,21 @@ _MOTIONS = {"Z": "Flexion_Extension", "X": "Abduction_Adduction"}
 FINGER_ANGLES = tuple(f"{side.capitalize()}_{finger.capitalize()}_{joint.upper()}_{_MOTIONS[motion]}[rad]"
                       for side, finger, joint, motion in (name.split("_") for name in HAND_JOINTS))
 
+#: The hands' proportions, those the hand estimator (FAH) sees: each digit's first joint
+#: in the right hand's frame, from the wrist, and its three links, in hand lengths
+#: (:func:`hand_length`). FAH's joints are not a bone's ends: its knuckles are 16 mm
+#: farther from the wrist, and its fingers shorter, than example-robot-data's, from a CT
+#: study; at those, the model's fingertips stood 11 mm from where they are seen, and at
+#: these 7. They are a lab recording's, within 4 mm of the eight people's of OakInk2, all
+#: alike. The index and little fingers' x / y are equal: the palm's plane holds Z.
+HAND_SHAPE = {
+    "THUMB": ((0.111, -0.135, 0.151), (0.182, 0.162, 0.202)),
+    "INDEX": ((0.035, -0.518, 0.137), (0.181, 0.127, 0.140)),
+    "MIDDLE": ((0.0, -0.557, 0.0), (0.172, 0.130, 0.141)),
+    "RING": ((0.002, -0.485, -0.139), (0.154, 0.133, 0.136)),
+    "PINKY": ((0.028, -0.4144, -0.243), (0.105, 0.102, 0.108)),
+}
+
 #: The left hand is the right one's mirror image across its frame's XY plane.
 _MIRROR = np.diag([1.0, 1.0, -1.0])
 
@@ -95,8 +110,8 @@ def retarget(joints, lengths, side):
     first joint where ``lengths`` puts it in that frame, each next joint along
     the hand's own link at the chain's length: the estimator's directions, the
     person's size. Other proportions move the fingertips from each other, so a thumb
-    that touches a finger would miss it, by 15 mm for the middle one (a lab
-    recording): near a fingertip (:data:`TOUCH`) the thumb is bent to where the
+    that touches a finger would miss it, by 7 mm (a lab recording): near a fingertip
+    (:data:`TOUCH`) the thumb is bent to where the
     estimator has it from there.
     """
     mirror = _MIRROR if side == "left" else np.eye(3)
@@ -138,8 +153,9 @@ def with_hands(model, height, weight, gender):
     ``(model, visual_model)``.
 
     example-robot-data's model of that person with hands, sized from their
-    height, given the body's joint placements, limits and marker frames, and a
-    marker frame at each of the hand estimator's joints. The one place a body
+    height, with the estimator's proportions (:data:`HAND_SHAPE`), given the body's
+    joint placements, limits and marker frames, and a marker frame at each of the
+    hand estimator's joints. The one place a body
     gets its hands, for the solver and the generated solvers alike.
     """
     import example_robot_data as robex
@@ -154,6 +170,7 @@ def with_hands(model, height, weight, gender):
     for frame in model.frames:
         if frame.type == pin.FrameType.OP_FRAME:
             _add_marker(full, frame.name, full.getJointId(model.names[frame.parentJoint]), frame.placement)
+    _shape_hands(full, human.visual_model, hand_length(height, gender))
     for side, prefix in SIDES:
         _add_marker(full, f"{prefix}HAND_WRIST", full.getJointId(f"{side}_wrist_X"))
         for digit in FINGERS:
@@ -166,6 +183,32 @@ def with_hands(model, height, weight, gender):
             tip = full.frames[full.getFrameId(f"{side}_{digit.lower()}_tip")]
             _add_marker(full, f"{prefix}{digit}4", tip.parentJoint, tip.placement)
     return full, human.visual_model
+
+
+def _shape_hands(model, visual_model, size):
+    """Give ``model``'s hands :data:`HAND_SHAPE` at ``size`` (m), and their meshes with them."""
+    wrists = [model.getJointId(f"{side}_wrist_X") for side, _ in SIDES]
+    palm = np.linalg.norm(model.jointPlacements[model.getJointId("right_middle_mcp_Z")].translation)
+    stretch = {wrist: size * np.linalg.norm(HAND_SHAPE["MIDDLE"][0]) / palm for wrist in wrists}
+    for wrist, (side, _) in zip(wrists, SIDES):
+        for digit, (base, bones) in HAND_SHAPE.items():
+            first, abduction, second, third = (model.getJointId(f"{side}_{digit.lower()}_{joint}")
+                                               for joint in DIGIT_JOINTS[digit])
+            base = size * np.array(base)
+            model.jointPlacements[first].translation = _MIRROR @ base if side == "left" else base
+            tip = model.getFrameId(f"{side}_{digit.lower()}_tip")
+            placement = model.frames[tip].placement
+            stretch[third] = size * bones[2] / np.linalg.norm(placement.translation)
+            model.frames[tip].placement = pin.SE3(placement.rotation, stretch[third] * placement.translation)
+            for joint, link, bone in ((second, abduction, bones[0]), (third, second, bones[1])):
+                along = model.jointPlacements[joint].translation
+                stretch[link] = size * bone / np.linalg.norm(along)
+                model.jointPlacements[joint].translation = stretch[link] * along
+    for geometry in visual_model.geometryObjects:
+        if geometry.parentJoint in stretch:
+            # A bone gets longer, along Y; the palm as wide too, its thickness kept.
+            wide = stretch[geometry.parentJoint] if geometry.parentJoint in wrists else 1.0
+            geometry.meshScale = geometry.meshScale * np.array([1.0, stretch[geometry.parentJoint], wide])
 
 
 def hand_length(height, gender):

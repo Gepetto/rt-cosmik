@@ -9,7 +9,7 @@ import pinocchio as pin
 import pytest
 
 from rtcosmik.hands.stream import HAND_MARKERS
-from rtcosmik.human_model.hand_chain import (HAND_JOINTS, chain_lengths, hand_length,
+from rtcosmik.human_model.hand_chain import (HAND_JOINTS, HAND_SHAPE, chain_lengths, hand_length,
                                              hand_lengths_from_markers, joint_indices, retarget, with_hands)
 
 
@@ -283,6 +283,28 @@ def test_a_persons_hand_is_as_long_as_their_models(body, height, gender):
     assert hand_length(height, gender) == pytest.approx(np.linalg.norm(base) + sum(bones))
 
 
+@pytest.mark.parametrize("side", ["right", "left"])
+@pytest.mark.parametrize("height, gender", [(1.60, "f"), (1.80, "m")])
+def test_a_persons_hand_has_the_proportions_of_the_estimators(body, side, height, gender):
+    size = hand_length(height, gender)
+    lengths = chain_lengths(with_hands(body, height, 70, gender)[0], side)
+    for digit, (base, bones) in HAND_SHAPE.items():
+        assert np.allclose(lengths[digit][0], size * np.array(base), atol=1e-6)
+        assert np.allclose(lengths[digit][1], size * np.array(bones), atol=1e-6)
+    # As FAH gives them: a palm of 0.55 of the hand, and a middle finger of the rest.
+    assert np.linalg.norm(HAND_SHAPE["MIDDLE"][0]) + sum(HAND_SHAPE["MIDDLE"][1]) == pytest.approx(1)
+
+
+@pytest.mark.parametrize("side, prefix", [("right", "R"), ("left", "L")])
+def test_each_bone_is_drawn_as_long_as_it_is(body, side, prefix):
+    model, visual_model = with_hands(body, 1.75, 70, "m")
+    lengths, drawn = chain_lengths(model, side), {g.name: g.meshScale[1] for g in visual_model.geometryObjects}
+    for digit in DIGITS:
+        for bone, length in zip(("metacarpal", "proximal", "distal") if digit == "THUMB" else
+                                ("proximal", "middle", "distal"), lengths[digit][1]):
+            assert drawn[f"{side}_{digit.lower()}_{bone}_0"] == pytest.approx(length / 10), (digit, bone)
+
+
 @pytest.mark.parametrize("side, prefix", [("right", "R"), ("left", "L")])
 def test_a_chains_lengths_are_read_from_the_model(model, side, prefix):
     assert _same(chain_lengths(model, side), _lengths(model, side, prefix))
@@ -347,16 +369,16 @@ def test_a_thumb_that_touches_a_finger_still_does_at_the_chains_proportions(mode
     # The estimator has the tips of a thumb and a finger that touch about 2 cm apart.
     lengths = _lengths(model, side, prefix)
     checked = 0
-    for hand in _seen(_another_hand(model), side, prefix, postures=10):
+    for hand in _seen(_another_hand(model), side, prefix, postures=40):
+        size = sum(lengths["MIDDLE"][1]) / np.linalg.norm(_bones(hand)[2], axis=1).sum()
         tip = 4 + 4 * DIGITS.index(finger)
         others = [4 + 4 * k for k in range(1, 5) if 4 + 4 * k != tip]
         away = hand[tip] - hand[others].mean(axis=0)
         apart = 0.02 * away / np.linalg.norm(away)
-        if np.linalg.norm(hand[tip] + apart - hand[others], axis=1).min() < 0.06:
+        if np.linalg.norm(hand[tip] + apart - hand[others], axis=1).min() < 0.06 / size:
             continue                                   # another finger is near: shared between them
         hand[2:5] = hand[1] + np.arange(1, 4)[:, None] / 3 * (hand[tip] + apart - hand[1])
         rebuilt = retarget(hand, lengths, side)
-        size = sum(lengths["MIDDLE"][1]) / np.linalg.norm(_bones(hand)[2], axis=1).sum()
         assert np.allclose(rebuilt[4] - rebuilt[tip], size * apart, atol=1e-9)
         checked += 1
     assert checked >= 3

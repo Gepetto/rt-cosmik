@@ -184,18 +184,18 @@ angles are written after the body's ([Outputs](outputs.md#joint_anglescsv)).
   cameras see moves nothing, and a body whose hands are hidden goes back to
   where it was fused in a few seconds. It relies on the cameras' calibration
   where the person stands ([ADR-0009](https://github.com/Gepetto/rt-cosmik/blob/main/docs/adr/0009-the-body-is-moved-onto-the-hands-the-cameras-see.md)).
-- **At the model's size.** The chain is sized from the person's height and sex.
-  On each frame, a hand whose 21 joints were all seen is rebuilt at the chain's
+- **At the model's size.** The chain is sized from the person's height and sex, with
+  FAH's proportions, the same for everyone: at a CT study's, its knuckles stood 15 to
+  19 mm from where they were seen, instead of 6 to 10 (a lab recording). On each frame, a hand whose 21 joints were all seen is rebuilt at the chain's
   lengths, keeping the directions FAH gave its bones, with its wrist where it was
   seen. FAH's lengths vary from frame to frame and from FAH's hand to the
   person's: fitted as they are, they curl or stretch the fingers.
-- **A thumb on a finger stays on it.** Fingers of other lengths, bent alike, do not
-  meet: a thumb that touched the middle finger's tip missed it by 18 mm. Below
+- **A thumb on a finger stays on it.** Fingers of slightly other lengths, bent alike,
+  do not meet: a thumb that touched a finger's tip would miss it by 7 to 10 mm. Below
   5 cm from a fingertip, and fully below 2.5 cm, the thumb goes where it was seen
   from that tip, and in the moving-horizon problem both tips weigh up to 13 times
-  more: it misses by 9 mm (the ring finger's by 7 mm instead of 11, the index's
-  by 4; a lab recording). FAH itself has tips that touch 2 to 2.5 cm apart, and
-  the model shows them so.
+  more: it misses by 2 to 3 mm (a lab recording). FAH itself has tips that touch
+  2 to 2.5 cm apart, and the model shows them so.
 - **The forearm rolls with the hand.** The wrist cannot turn about the forearm's
   axis, so the hand also tells the forearm's rotation, better than the body's
   two wrist landmarks, a few centimetres apart. While the hand is seen, it places

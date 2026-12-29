@@ -97,8 +97,9 @@ an ordinary webcam, and the calibration's wand laid on the table.
   bring a camera nearer, or wear one.
 - **Very fast fingers are a little short.** A finger bending to and fro three times
   a second keeps 85 % of its motion; slower ones, 96 to 98 %.
-- **The hand's size is the model's,** from the person's height and sex, not measured:
-  on a longer thumb or finger the blue joint stands ahead of the model's tip.
+- **The hand's size is the model's,** from the person's height and sex, not measured.
+  A hand longer or shorter than most people's of that height has its blue joints ahead
+  of the model's fingertips, or behind.
 - **One person.** The hands are those of the person tracked.
 
 ## If the hands look wrong

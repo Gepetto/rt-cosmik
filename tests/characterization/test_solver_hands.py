@@ -189,7 +189,7 @@ def test_a_thumb_that_touches_a_finger_does_on_the_model(subject_and_frame):
     reached = _hand_markers(solver, q, solver.fingers)
     for side in "RL":
         apart = lambda hand: hand[f"{side}THUMB4"] - hand[f"{side}MIDDLE4"]
-        assert np.linalg.norm(apart(reached) - apart(drawn)) < 0.0025
+        assert np.linalg.norm(apart(reached) - apart(drawn)) < 0.003
 
 
 def test_the_body_is_moved_onto_a_hand_as_the_model_has_it(subject_and_frame):
