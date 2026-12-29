@@ -38,8 +38,8 @@ class HandFit:
     A hand's markers count in the frames that had all 21 of its joints (the MHE:
     at those nodes of its horizon), weighed in over :data:`HAND_RAMP_SECONDS` once
     seen again and out once lost. Each hand is rebuilt at the model's lengths, with
-    its own palm and links' directions, at the model's wrist where the body's wrist
-    landmarks put it. Those landmarks then only place the wrist: they weigh in the
+    its own palm and links' directions, from the wrist it was seen at. The body's wrist
+    landmarks place the wrist of a hand that is not: they weigh in the
     fit what the hand does not, since the forearm, which the wrist cannot turn about
     its axis, rolls with the hand. The body's three hand landmarks weigh down to
     :data:`BODY_HAND_WEIGHT`.
@@ -219,10 +219,10 @@ class HandFit:
 
     def _rebuilt(self, frame, posture):
         """``frame`` with every hand marker, NaN for those it lacks, and each hand
-        it saw rebuilt at the chain's lengths (:func:`retarget`), or one lost that
-        still weighs something as it was last seen, its wrist at the
-        model's: the frame's two wrist landmarks' midpoint plus the model's
-        offset from them to its hand's wrist marker in ``posture``, a
+        it saw rebuilt at the chain's lengths (:func:`retarget`), its wrist where
+        it saw it, or one lost that still weighs something as it was last seen, its
+        wrist at the model's: the frame's two wrist landmarks' midpoint plus the
+        model's offset from them to its hand's wrist marker in ``posture``, a
         configuration of :attr:`model` (the previous one)."""
         frame = self._with_markers(frame)
         model, data = self.model, self._data
@@ -234,10 +234,12 @@ class HandFit:
             joints = np.array([frame[name] for name in names])
             if np.isfinite(joints).all():
                 self._shapes[i] = retarget(joints, lengths, side)
+                wrist = joints[0]
             elif self._shapes[i] is None or weights[i] == 0:
                 continue
-            wrist = (np.mean([frame[name] for name in landmarks], axis=0)
-                     + at(names[0]) - np.mean([at(name) for name in landmarks], axis=0))
+            else:
+                wrist = (np.mean([frame[name] for name in landmarks], axis=0)
+                         + at(names[0]) - np.mean([at(name) for name in landmarks], axis=0))
             frame.update(zip(names, wrist + self._shapes[i]))
         return frame
 

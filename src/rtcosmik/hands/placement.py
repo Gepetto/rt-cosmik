@@ -14,8 +14,9 @@ from rtcosmik.human_model.hand_chain import _MIRROR, _palm_frame
 
 #: From the hand estimator's wrist to the midpoint of the body's two wrist
 #: landmarks, in the right hand's frame (X palmar, Y proximal, Z radial; the
-#: left hand's is its mirror image), m. Measured on OakInk2's four tuning people.
-WRIST_LANDMARKS = np.array([-0.021, 0.009, 0.0])
+#: left hand's is its mirror image), m. The model's own: another, measured on OakInk2,
+#: (-21, 9, 0) mm, held the model's hands 2 to 3 cm behind the person's.
+WRIST_LANDMARKS = np.array([-0.008, -0.002, 0.006])
 #: How far the fused body usually is from the person (m, one sigma an axis), and
 #: how long that lasts (s): a side whose hand is no longer seen goes back to the
 #: fused body with this time constant.

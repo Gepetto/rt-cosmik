@@ -17,8 +17,9 @@ import pytest
 
 from replay import fixture_dir
 
+from rtcosmik.hands.placement import WRIST_LANDMARKS
 from rtcosmik.hands.stream import HAND_MARKERS
-from rtcosmik.human_model.hand_chain import HAND_JOINTS, joint_indices
+from rtcosmik.human_model.hand_chain import HAND_JOINTS, _palm_frame, joint_indices
 from rtcosmik.ik import ocp_model
 from rtcosmik.pipeline import hand_fit, solver as solver_module
 from rtcosmik.pipeline.solver import HumanSolver
@@ -145,14 +146,13 @@ def test_a_hand_no_frame_of_the_horizon_saw_keeps_its_fingers(subject_and_frame,
     assert np.degrees(np.abs(solver.fingers[~right] - then[~right])).max() < request.node.tolerance
 
 
-def test_a_hand_drawn_small_and_off_the_wrist_is_fitted_at_the_models_size(subject_and_frame, request):
-    # The hand estimator draws a hand about 0.7 of a real one's size, its wrist
-    # a few centimetres from the body's: the fingers still come back, and the
-    # body stays where its landmarks put it.
+def test_a_hand_drawn_small_is_fitted_at_the_models_size_where_it_was_seen(subject_and_frame, request):
+    # The hand estimator draws a hand about 0.7 of a real one's size, and the body,
+    # moved onto it, may still have its wrist 3 cm away: the model's hand goes where
+    # the hand was seen, and its fingers come back, held a little by the body.
     subject, frame = subject_and_frame
-    alone, solver = _solver(subject, hands=False), _solver(subject, hands=True)
+    solver = _solver(subject, hands=True)
     q = solver.solve(frame)
-    alone.solve(frame)
     fingers = _fingers(solver, 3)
     placed = _hand_markers(solver, q, fingers)
     drawn = {}
@@ -161,9 +161,27 @@ def test_a_hand_drawn_small_and_off_the_wrist_is_fitted_at_the_models_size(subje
         hand = np.array([placed[name] for name in names])
         drawn.update(zip(names, hand[0] + np.array([0.03, 0.0, 0.0]) + 0.7 * (hand - hand[0])))
     for _ in range(FRAMES):
-        q, q_alone = solver.solve({**frame, **drawn}), alone.solve(frame)
-    assert np.degrees(np.abs(solver.fingers - fingers)).max() < request.node.tolerance
-    assert np.degrees(np.abs(q[7:] - q_alone[7:])).max() < 0.5
+        q = solver.solve({**frame, **drawn})
+    assert np.degrees(np.abs(solver.fingers - fingers)).max() < 10
+    reached = _hand_markers(solver, q, solver.fingers)
+    for wrist in ("RHAND_WRIST", "LHAND_WRIST"):
+        assert np.linalg.norm(reached[wrist] - drawn[wrist]) < 0.01
+
+
+def test_the_body_is_moved_onto_a_hand_as_the_model_has_it(subject_and_frame):
+    # BodyPlacement puts the wrist landmarks where the model has them on its hand:
+    # elsewhere, the model's hands were 2 to 3 cm behind the person's.
+    subject, frame = subject_and_frame
+    solver = _solver(subject, hands=True)
+    q = solver.solve(frame)
+    full = pin.neutral(solver.hand_model)
+    full[joint_indices(solver.hand_model, list(solver.model.names)[1:])[0]] = q
+    data = solver.hand_model.createData()
+    pin.framesForwardKinematics(solver.hand_model, data, full)
+    at = lambda name: data.oMf[solver.hand_model.getFrameId(name)].translation
+    palm = _palm_frame(*(at(f"R{name}") - at("RHAND_WRIST") for name in ("INDEX1", "MIDDLE1", "PINKY1")))
+    middle = palm.T @ ((at("RWRI") + at("RMWRI")) / 2 - at("RHAND_WRIST"))
+    np.testing.assert_allclose(middle, WRIST_LANDMARKS, atol=0.004)
 
 
 def test_a_hand_seen_again_is_weighed_in_and_one_seen_throughout_is_not(subject_and_frame, request, monkeypatch):
