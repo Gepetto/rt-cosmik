@@ -195,7 +195,13 @@ angles are written after the body's ([Outputs](outputs.md#joint_anglescsv)).
   5 cm from a fingertip, and fully below 2.5 cm, the thumb goes where it was seen
   from that tip, and in the moving-horizon problem both tips weigh up to 13 times
   more: it misses by 2 to 3 mm (a lab recording). FAH itself has tips that touch
-  2 to 2.5 cm apart, and the model shows them so.
+  2 to 2.5 cm apart, and the model shows them so, unless a worn camera tells the touch.
+- **Tips seen to touch meet.** In a worn camera's image, a thumb touches the finger whose
+  tip is under 4 to 6.5 cm from its own in space, near it in the image too, and not
+  curled as in a fist. The moving-horizon problem then holds the two tips 8 mm apart,
+  as when the pads meet, by a term of its own, and trusts less where each was seen.
+  Not while FAH's contact head says the hand is on an object: the fingers hold it, not each
+  other. The sample-by-sample IK has no such term.
 - **The forearm rolls with the hand.** The wrist cannot turn about the forearm's
   axis, so the hand also tells the forearm's rotation, better than the body's
   two wrist landmarks, a few centimetres apart. While the hand is seen, it places

@@ -20,6 +20,7 @@ from rtcosmik.front_end import Views
 from rtcosmik.fusion import Fusion
 from rtcosmik.calibration import Calibration
 from rtcosmik.hands.stream import Hands
+from rtcosmik.hands.touch import NO_TOUCH, Touch
 from rtcosmik.pipeline.frame_pipeline import CalibratedModel, FramePipeline, FrameStatus
 
 
@@ -135,7 +136,7 @@ class StubSolver:
     def __init__(self, *args, hands=False, **kwargs):
         self.calls = []
         # With hands, the markers it was given, and finger angles to give back.
-        self.hands, self.frames, self.advances = hands, [], []
+        self.hands, self.frames, self.advances, self.touches = hands, [], [], []
         self.fingers = np.arange(40.0) if hands else None
         StubSolver.instances.append(self)
 
@@ -144,10 +145,11 @@ class StubSolver:
         self.frames.append(mks)
         return _q(0.0)
 
-    def step(self, mks, advance=1):
+    def step(self, mks, advance=1, touches=None):
         self.calls.append("step")
         self.frames.append(mks)
         self.advances.append(advance)
+        self.touches.append(touches)
         return _q(float(len(self.calls)))
 
     def fit_residual(self, q, mks):
@@ -931,7 +933,8 @@ class HandsOnTheWrist:
         points = np.full((42, 3), np.nan)
         if self._calls not in self._unseen:
             points[:21] = fused_points[self._wrist].mean(axis=0) + self.SHAPE
-        return Hands(points, np.array([2, 0]), np.array([0.5, np.nan]))
+        return Hands(points, np.array([2, 0]), np.array([0.5, np.nan]),
+                     touches=(Touch(0, 0.1 * self._calls), NO_TOUCH))
 
 
 def test_the_hands_move_in_step_with_the_body(stub_solver):
@@ -1105,6 +1108,7 @@ def test_the_ik_fits_the_hands_it_is_given(stub_solver):
     for given, result in zip(solver.frames, results):
         np.testing.assert_array_equal([given[name] for name in HAND_MARKERS], result.hands.points)
         np.testing.assert_array_equal([given[name] for name in settings.marker_names], result.markers)
+    assert solver.touches == [(Touch(0, 0.1 * call), NO_TOUCH) for call in (2, 3)]
     for result in results[:2]:                           # the right hand seen, never the left
         np.testing.assert_array_equal(result.fingers[:20], np.arange(20.0))
         assert np.isnan(result.fingers[20:]).all()

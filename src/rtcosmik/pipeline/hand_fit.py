@@ -11,6 +11,7 @@ import numpy as np
 import pinocchio as pin
 
 from rtcosmik.hands.stream import HAND_MARKERS
+from rtcosmik.hands.touch import NO_TOUCH, THUMB_TIP, TIPS
 from rtcosmik.human_model.hand_chain import (HAND_JOINTS, SIDES, chain_lengths, joint_indices,
                                              retarget, touching, with_hands)
 
@@ -35,6 +36,12 @@ BODY_HAND_WEIGHT = 0.1
 #: by :func:`~rtcosmik.human_model.hand_chain.touching`): alike, the hand's 21 joints
 #: spread the error over the hand, and the tips miss each other.
 TOUCH_WEIGHT = 12.0
+
+#: What bringing together the tips of a thumb and a finger seen to touch
+#: (:mod:`rtcosmik.hands.touch`) weighs in the MHE, next to a marker's 1, and what
+#: each of the two tips' own place weighs then: they are seen 2 cm apart.
+MEET_WEIGHT = 60.0
+MET_TIP_WEIGHT = 0.2
 
 
 class HandFit:
@@ -107,6 +114,7 @@ class HandFit:
         window = deque([self._rebuilt(frame, x[:model.nq, -1])] * nodes, maxlen=nodes)
         self._since[~np.array(self._seen(window[-1]))] = 0
         self._ramps = deque([self._weights()] * nodes, maxlen=nodes)
+        self._touches = deque([(NO_TOUCH, NO_TOUCH)] * nodes, maxlen=nodes)
         self._node_weights = None
         self.fingers = np.array(fingers, dtype=float)
         return x, u, window
@@ -151,11 +159,13 @@ class HandFit:
             for sides in (self._sides, self._wrist_pairs, self._body_hands))
         self.rows = np.concatenate([3 * markers.index(name) + np.arange(3) for name in HAND_MARKERS])
 
-    def append(self, frame, posture, advance=1):
+    def append(self, frame, posture, advance=1, touches=None):
         """The next ``frame`` with its hands, for the horizon's newest node.
         ``posture``: the previous configuration of :attr:`model`; ``advance``: the
-        camera frames since the previous call."""
+        camera frames since the previous call; ``touches``: the finger each thumb
+        touches in it (``Hands.touches``), None for none."""
         self._ramps.append(self._ramp(frame, advance))
+        self._touches.append(touches or (NO_TOUCH, NO_TOUCH))
         return self._rebuilt(frame, posture)
 
     def weigh(self, ik, window):
@@ -165,10 +175,12 @@ class HandFit:
         body's two wrist landmarks of its side weigh the rest, up to 1, and its
         three hand landmarks :meth:`_body_hand_weight`. Returns which hands each
         node has, (N, 2). The tips of a thumb and a finger that touch weigh more
-        (:data:`TOUCH_WEIGHT`)."""
+        (:data:`TOUCH_WEIGHT`); those of a touch seen in the worn camera's image are
+        brought together (:data:`MEET_WEIGHT`)."""
         seen = np.array([self._seen(frame) for frame in window])
         ramps = np.array(self._ramps)
         weights = np.ones((len(window), len(ik.markers)))
+        meet = np.zeros((len(window), len(ik.touch_pairs)))
         for side, (columns, wrist, landmarks) in enumerate(zip(self._hand_columns, self._wrist_columns,
                                                                self._body_hand_columns)):
             ramp = ramps[:, side:side + 1]
@@ -177,11 +189,20 @@ class HandFit:
                 thumb, *tips = [window[node][name] for name in self._sides[side][4::4]]
                 near = touching(thumb, np.array(tips))
                 weights[node, columns[4::4]] *= 1 + TOUCH_WEIGHT * np.r_[near.max(), near]
+            for node, touches in enumerate(self._touches):
+                finger, weight = touches[side]
+                if weight:
+                    pair = columns[THUMB_TIP], columns[TIPS[finger]]
+                    weights[node, list(pair)] *= 1 - weight
+                    weights[node, list(pair)] += weight * MET_TIP_WEIGHT * ramp[node, 0]
+                    meet[node, ik.touch_pairs.index(pair)] = weight * MEET_WEIGHT * ramp[node, 0]
             weights[:, wrist] = 1 - ramp
             weights[:, landmarks] = self._body_hand_weight(ramp)
-        if self._node_weights is None or not np.array_equal(weights, self._node_weights):
+        every = np.hstack([weights, meet])
+        if self._node_weights is None or not np.array_equal(every, self._node_weights):
             ik.set_node_marker_weights(weights)
-            self._node_weights = weights
+            ik.set_node_touches(meet)
+            self._node_weights = every
         return seen
 
     def hold_unseen(self, x, u, seen):

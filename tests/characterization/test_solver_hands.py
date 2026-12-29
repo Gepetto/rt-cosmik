@@ -19,6 +19,7 @@ from replay import fixture_dir
 
 from rtcosmik.hands.placement import WRIST_LANDMARKS
 from rtcosmik.hands.stream import HAND_MARKERS
+from rtcosmik.hands.touch import NO_TOUCH, Touch
 from rtcosmik.human_model.hand_chain import HAND_JOINTS, _palm_frame, joint_indices
 from rtcosmik.ik import ocp_model
 from rtcosmik.pipeline import hand_fit, solver as solver_module
@@ -190,6 +191,31 @@ def test_a_thumb_that_touches_a_finger_does_on_the_model(subject_and_frame):
     for side in "RL":
         apart = lambda hand: hand[f"{side}THUMB4"] - hand[f"{side}MIDDLE4"]
         assert np.linalg.norm(apart(reached) - apart(drawn)) < 0.003
+
+
+def test_tips_seen_to_touch_meet_on_the_model(subject_and_frame, request):
+    # The estimator leaves them 2.5 cm apart; the touch closes them in the moving
+    # horizon, moves the other hand and the body no more than a little, and lets go.
+    subject, frame = subject_and_frame
+    if "mhe" not in request.node.callspec.id:
+        pytest.skip("the sample-by-sample IK does not bring tips together")
+    touched, alone = _solver(subject, hands=True), _solver(subject, hands=True)
+    q = touched.solve(frame), alone.solve(frame)
+    pinch = {"thumb_cmc_Z": 22, "thumb_cmc_X": -20, "thumb_mcp_Z": 7, "thumb_ip_Z": 13,
+             "index_mcp_Z": 31, "index_pip_Z": 45, "index_dip_Z": 18}
+    fingers = np.radians([pinch.get(name.split("_", 1)[1], 0) for name in HAND_JOINTS])
+    seen = {**frame, **_hand_markers(touched, q[0], fingers)}
+    apart = lambda solver, q, side: np.linalg.norm(np.subtract(*(
+        _hand_markers(solver, q, solver.fingers)[f"{side}{tip}4"] for tip in ("THUMB", "INDEX"))))
+    for _ in range(FRAMES):
+        q = touched.step(seen, 1, (Touch(0, 1.0), NO_TOUCH)), alone.step(seen)
+    assert apart(touched, q[0], "R") == pytest.approx(ocp_model.TOUCH_GAP, abs=0.002)
+    assert apart(alone, q[1], "R") > 0.015
+    assert apart(touched, q[0], "L") == pytest.approx(apart(alone, q[1], "L"), abs=0.001)
+    assert np.degrees(np.abs(q[0][7:] - q[1][7:])).max() < 2.0
+    for _ in range(FRAMES):
+        q = touched.step(seen, 1, (NO_TOUCH, NO_TOUCH)), alone.step(seen)
+    assert np.degrees(np.abs(touched.fingers - alone.fingers)).max() < request.node.tolerance
 
 
 def test_the_body_is_moved_onto_a_hand_as_the_model_has_it(subject_and_frame):

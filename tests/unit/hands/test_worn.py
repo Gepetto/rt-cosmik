@@ -203,3 +203,21 @@ def test_a_hand_beyond_the_persons_is_someone_elses_though_their_images_touch():
     hands = HandStream(rig, BODY, fah)([0, 1], views, world, worn=_view(pose))
 
     assert hands.views.tolist() == [0, 0]
+
+
+def test_a_touch_is_told_from_the_worn_cameras_image_only():
+    rig, pose = _rig(), _pose()
+    world, views = _body(rig)
+    found = _frame(rig, pose)
+    for hands in found:                                  # both hands' thumbs on their index
+        for hand in hands:
+            for key in ("joints3d", "joints2d"):
+                hand[key] = np.array(hand[key], dtype=float)
+                hand[key][1:5] += np.arange(1, 5)[:, None] / 4 * (hand[key][8] - hand[key][4])
+    stream = HandStream(rig, BODY, FakeFAH(found), fs=FS)
+    for _ in range(FS // 2):
+        fixed = stream([0, 1], views, world)
+    assert fixed.touches == ((None, 0.0), (None, 0.0))
+    for _ in range(FS // 2):
+        worn = stream([0, 1], views, world, worn=_view(pose))
+    assert worn.touches == ((0, 1.0), (0, 1.0))

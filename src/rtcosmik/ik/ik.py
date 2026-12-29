@@ -172,7 +172,8 @@ class RT_SWIKA_FATROP:
     #: speed/accuracy profiles can be generated and compared.
     DEFAULT_SOLVER_OPTIONS = {"print_level": 0, "mu_init": 1e-1, "tol": 1e-4}
 
-    #: Inputs of the generated function, in the order solve() passes them.
+    #: Inputs of the generated function, in the order solve() passes them;
+    #: ``touches`` comes last, with the hands' markers.
     INPUT_NAMES = ['Xin', 'Uin', 'marker_meas', 'X0', 'cost_weights', 'dt', 'geom',
                    'lower', 'upper', 'marker_weights']
 
@@ -196,6 +197,10 @@ class RT_SWIKA_FATROP:
         # With node_weights, each node's factor on them (set_node_marker_weights).
         self._by_node = node_weights
         self._node_weights = None
+        # The pairs of tips a touch brings together (set_node_touches): an input more.
+        self.touch_pairs = ocp_model.touch_pairs(keys_to_track) if node_weights else []
+        self._touches = None
+        self.input_names = self.INPUT_NAMES + (["touches"] if self.touch_pairs else [])
 
         self._code = code
         self._compiled = None
@@ -264,6 +269,10 @@ class RT_SWIKA_FATROP:
                 raise ValueError(f"node weights of shape {weights.shape}: the OCP has "
                                  f"{self._N} nodes and {len(self._keys_to_track)} markers")
         self._node_weights = weights
+
+    def set_node_touches(self, touches):
+        """As :meth:`RT_SWIKA_ACADOS.set_node_touches`, for an OCP built with ``node_weights``."""
+        self._touches = ocp_model.node_touches(touches, self._N, self.touch_pairs)
 
     def set_model_params(self, calibrated_model):
         """Point the solver at a newly calibrated subject, with no regeneration.
@@ -349,6 +358,9 @@ class RT_SWIKA_FATROP:
         marker_weights = (opti.parameter(len(self._keys_to_track), self._N) if self._by_node
                           else opti.parameter(len(self._keys_to_track)))
 
+        # What holds each pair of touching tips together, at each node.
+        touches = opti.parameter(len(self.touch_pairs), self._N) if self.touch_pairs else None
+
         # Cost parameters
         X0 = opti.parameter(self._nx)
         cost_weights =  opti.parameter(3)
@@ -399,6 +411,9 @@ class RT_SWIKA_FATROP:
         if not self._by_node:
             row_weights = casadi.repmat(row_weights, 1, self._N)
         cost += cost_weights[0]*casadi.sum1(casadi.sum2(row_weights * residual**2))
+        for p, (i, j) in enumerate(self.touch_pairs):
+            between = residual[3*j:3*j + 3, :] - residual[3*i:3*i + 3, :]
+            cost += cost_weights[0]*casadi.sum2(touches[p, :] * casadi.sum1(between**2))
         # State regul
         cost += cost_weights[1]*casadi.sumsqr(X-X0)
         # Control regul
@@ -419,7 +434,8 @@ class RT_SWIKA_FATROP:
 
         opti.solver('fatrop', options)
 
-        ocp_func = opti.to_function('ocp', [X, U, marker_meas, X0, cost_weights, dt, geom, lower, upper, marker_weights], [X, U], self.INPUT_NAMES, ['Xout', 'Uout'])
+        ocp_func = opti.to_function('ocp', [X, U, marker_meas, X0, cost_weights, dt, geom, lower, upper, marker_weights]
+                                     + ([touches] if self.touch_pairs else []), [X, U], self.input_names, ['Xout', 'Uout'])
         return ocp_func
         
     # Generated-code artefact names, inside the backend's artifact directory.
@@ -489,8 +505,16 @@ class RT_SWIKA_FATROP:
             weights = np.tile(weights[:, None], (1, self._N))
             if self._node_weights is not None:
                 weights = weights * self._node_weights.T
+        touches = []
+        if self.touch_pairs:
+            touches = [np.zeros((len(self.touch_pairs), self._N))]
+            if self._touches is not None:
+                touches = [self._touches.T]
+                met = [ocp_model.meet(marker_meas[:, k], weights[:, k], self.touch_pairs, self._touches[k])
+                       for k in range(self._N)]
+                marker_meas, weights = (np.column_stack(columns) for columns in zip(*met))
         X, U = ocp_fun(X, U, marker_meas, X0, cost_weights, dt, self._p_value,
-                       self._lower, self._upper, weights)
+                       self._lower, self._upper, weights, *touches)
         return X, U
 
     def load_compiled(self):
@@ -507,10 +531,10 @@ class RT_SWIKA_FATROP:
                     f"No compiled fatrop OCP at {library}. Generate it with:\n"
                     "  python3 scripts/python/core/run_ocp_codegen.py --backend fatrop")
             compiled = casadi.external('ocp', library)
-            if list(compiled.name_in()) != self.INPUT_NAMES:
+            if list(compiled.name_in()) != self.input_names:
                 raise RuntimeError(
                     f"the compiled fatrop OCP at {library} takes {list(compiled.name_in())} "
-                    f"but this code passes {self.INPUT_NAMES}. Regenerate it with:\n"
+                    f"but this code passes {self.input_names}. Regenerate it with:\n"
                     "  python3 scripts/python/core/run_ocp_codegen.py --backend fatrop")
             self._compiled = compiled
         return self._compiled
@@ -529,11 +553,14 @@ class RT_SWIKA_ACADOS:
         variables : x_k = [q_k; dq_k] (nx),  u_k = ddq_k (nu)
         dynamics  : x_{k+1} = [ integrate(q_k, dq_k*dt) ; dq_k + u_k*dt ]  (Euler, DISCRETE)
         cost      : sum_k  w0 sum_i m_i ||marker_i(q_k) - meas_ik||^2
+                          + w0 sum_p c_pk ||p_j(q_k) - p_i(q_k) - g u||^2   (tips that touch)
                           + w1 ||x_k - X0||^2          (soft arrival, every node)
                           + w2 ||u_k||^2
                     m_i = 1 for a tracked marker, 0 for one weighted out
                     (set_tracked_markers), times node k's factor for marker i
                     (set_node_marker_weights; 1 when unset)
+                    c_pk = 0 but for a thumb's tip i seen to touch a finger's
+                    tip j at node k (set_node_touches)
         bounds    : lower <= q_k[7:] <= upper          (freeflyer skipped)
         output    : q at the most-recent node (k = N-1)
 
@@ -595,6 +622,10 @@ class RT_SWIKA_ACADOS:
         self._marker_weights = np.ones(self._n_markers)
         # Each node's own factor on them (set_node_marker_weights), or None.
         self._node_weights = None
+        # The pairs of tips a touch brings together (set_node_touches): off the
+        # weight matrix's diagonal, also at runtime.
+        self.touch_pairs = ocp_model.touch_pairs(keys_to_track)
+        self._touches = None
 
         # Subject-dependent geometry becomes a solver parameter, so one generated
         # artefact serves every person. Defaults come from the model passed in, so
@@ -669,6 +700,19 @@ class RT_SWIKA_ACADOS:
                 raise ValueError(f"node weights of shape {weights.shape}: the OCP has "
                                  f"{self._N} nodes and {self._n_markers} markers")
         self._node_weights = weights
+        self._w_cache = None
+
+    def set_node_touches(self, touches):
+        """Bring together, at each node, the tips of a thumb and a finger that touch,
+        with no recompile: ``touches`` (N, pairs), what holds each of
+        :attr:`touch_pairs` together at node k, the oldest first, next to a marker's
+        weight of 1 (:func:`~rtcosmik.ik.ocp_model.meet`); None for no touch. The next
+        solve applies them.
+
+        Raises:
+            ValueError: ``touches`` is not one row per node, one column per pair.
+        """
+        self._touches = ocp_model.node_touches(touches, self._N, self.touch_pairs)
         self._w_cache = None
 
     def set_model_params(self, calibrated_model):
@@ -871,15 +915,28 @@ class RT_SWIKA_ACADOS:
         w = np.asarray(cost_weights, dtype=float).flatten()
         w0, w1, w2 = w[0], w[1], w[2]
 
+        weights = np.tile(self._marker_weights, (self._N, 1))
+        if self._node_weights is not None:
+            weights = weights * self._node_weights
+        if self._touches is not None:
+            met = [ocp_model.meet(marker_meas[:, k], weights[k], self.touch_pairs, self._touches[k])
+                   for k in range(self._N)]
+            marker_meas, weights = np.column_stack([y for y, _ in met]), [own for _, own in met]
+
         # Update cost weights only when they change (constant in the pipeline);
-        # set_tracked_markers and set_node_marker_weights clear the cache.
+        # set_tracked_markers, set_node_marker_weights and set_node_touches clear the cache.
         if self._w_cache is None or not np.array_equal(w, self._w_cache):
             for k in range(self._N):
-                markers = (self._marker_weights if self._node_weights is None
-                           else self._marker_weights * self._node_weights[k])
-                self._ocp_solver.cost_set(k, "W", self._build_block_weight(
+                W = self._build_block_weight(
                     w0, w1, w2, self._nmc, self._nx, self._nu,
-                    terminal=k == self._Nh, marker_weights=markers))
+                    terminal=k == self._Nh, marker_weights=weights[k])
+                if self._touches is not None:
+                    for (i, j), c in zip(self.touch_pairs, w0 * self._touches[k]):
+                        rows_i, rows_j = 3 * i + np.arange(3), 3 * j + np.arange(3)
+                        W[rows_i, rows_i] += c
+                        W[rows_j, rows_j] += c
+                        W[rows_i, rows_j] = W[rows_j, rows_i] = -c
+                self._ocp_solver.cost_set(k, "W", W)
             self._w_cache = w.copy()
 
         # Warm start from the incoming trajectory (pipeline carries previous solution).

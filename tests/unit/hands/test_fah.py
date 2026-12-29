@@ -10,7 +10,7 @@ import numpy as np
 import pytest
 
 from rtcosmik.calibration import Calibration
-from rtcosmik.hands.fah import DETECT_EVERY, FAHEstimator, _Followed
+from rtcosmik.hands.fah import CONTACT_EVERY, DETECT_EVERY, FAHEstimator, _Contact, _Followed
 
 SAMPLE = Path(__file__).resolve().parents[3] / "data" / "comfi_sample"
 
@@ -23,6 +23,38 @@ def test_without_its_tensorrt_engines_fah_is_refused(tmp_path, monkeypatch):
 
     with pytest.raises(FileNotFoundError, match=r"fah-s-pose-fp16\.engine is not in .*weights/trt.*scripts/bash/fetch_fah\.sh"):
         FAHEstimator(str(tmp_path))
+
+
+def test_without_its_contact_head_fah_is_refused(tmp_path, monkeypatch):
+    # FAH would only warn, and a tool held would be drawn as a touch.
+    fah = types.ModuleType("fah")
+    fah.load = lambda *args, **kwargs: pytest.fail("FAH loaded without its contact head")
+    monkeypatch.setitem(sys.modules, "fah", fah)
+    engines = tmp_path / "weights" / "trt"
+    engines.mkdir(parents=True)
+    for engine in ("fah-s-pose-fp16.engine", "detector-640-fp16.engine"):
+        (engines / engine).touch()
+
+    with pytest.raises(FileNotFoundError, match=r"fah-s/contact\.pt is missing.*fetch_fah\.sh"):
+        FAHEstimator(str(tmp_path))
+
+
+def test_the_contact_head_runs_for_a_worn_camera_only():
+    class Graphs:
+        def __init__(self, forward):
+            self.forward = forward
+
+    head = types.SimpleNamespace(contact_on=True, n_vert=400)
+    estimator = types.SimpleNamespace(graphed=Graphs("forward"), _forward="forward",
+                                      model=types.SimpleNamespace(keypoint_head=head))
+    with_contact = estimator.graphed
+    contact = _Contact(estimator)
+    without = estimator.graphed
+
+    assert not head.contact_on and without is not with_contact and without.forward == "forward"
+    with contact:
+        assert head.contact_on and estimator.graphed is with_contact
+    assert not head.contact_on and estimator.graphed is without
 
 
 def _hand(box, right=True):
@@ -149,3 +181,17 @@ def test_a_worn_cameras_image_is_looked_at_between_two_of_a_fixed_one(fah_on_the
     after = fah_on_the_forearms(image, K, FOREARMS)
     for hand, same in zip(after, before):
         np.testing.assert_allclose(hand["joints2d"], same["joints2d"], atol=0.5)
+
+
+def test_a_hand_on_an_object_is_told_in_some_of_the_worn_cameras_images(fah_on_the_gpu, tmp_path, monkeypatch):
+    # The welder's are empty in that one. Without MANO, as above.
+    monkeypatch.setenv("MANO_DIR", str(tmp_path / "no-mano"))
+    image, K = _the_welder()
+
+    images = [fah_on_the_gpu(image, K, None) for _ in range(2 * CONTACT_EVERY)]
+
+    told = [hands for hands in images if any("contact_score" in hand for hand in hands)]
+    assert len(told) == 2
+    for hands in told:
+        assert len(hands) == 2 and all(0 <= hand["contact_score"] < 0.5 for hand in hands)
+    assert not any("contact_score" in hand for hand in fah_on_the_gpu(image, K))

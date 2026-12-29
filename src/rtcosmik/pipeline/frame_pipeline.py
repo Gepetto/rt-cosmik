@@ -483,7 +483,7 @@ class FramePipeline:
                                                self.solver.hand_visual_model)
             self._person_changed = None   # the model is the person's now
         else:
-            q = self.solver.step(mks_dict, advance)
+            q = self.solver.step(mks_dict, advance, None if hands is None else hands.touches)
             if gap:
                 q, restarted = self._recover(q, mks_dict, gap)
             if gap >= round(CHANGE_AFTER_LOST * self.settings.fs):

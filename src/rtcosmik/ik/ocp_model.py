@@ -157,6 +157,66 @@ def extract_params(pin_model, joint_ids, frame_ids):
     return np.concatenate(values)
 
 
+#: How far apart the tips of a thumb and a finger are when their pads touch (m).
+TOUCH_GAP = 0.008
+
+
+def touch_pairs(markers):
+    """The tips a touch can bring together, as pairs of indices into ``markers``: each
+    hand's thumb and each of its fingers, for the hands whose markers are there."""
+    markers = list(markers)
+    return [(markers.index(f"{side}THUMB4"), markers.index(f"{side}{finger}4"))
+            for side in "RL" for finger in ("INDEX", "MIDDLE", "RING", "PINKY")
+            if f"{side}THUMB4" in markers and f"{side}{finger}4" in markers]
+
+
+def meet(measured, weights, pairs, touches):
+    """Bring touching tips together at one node, for a cost that weighs each marker.
+
+    A touch adds ``c ||p_j - p_i - g u||^2`` to the cost, ``p_i`` and ``p_j`` the model's
+    two tips, ``u`` the direction from one to the other as measured and ``g``
+    :data:`TOUCH_GAP`. With the two markers' own terms, that is a quadratic form of
+    ``p - y``, ``y`` new measurements, of matrix ``[[a_i + c, -c], [-c, a_j + c]]``
+    (``a`` their weights) on each axis: a weight between the two and no new residual.
+
+    Args:
+        measured: the node's stacked markers.
+        weights: each marker's weight, (n,).
+        pairs: :func:`touch_pairs`.
+        touches: each pair's ``c``, a marker in one pair at most.
+
+    Returns:
+        tuple: the measurements ``y`` and the weights to use, where a touching tip
+        that weighed nothing weighs 1e-6, for ``y`` to exist.
+    """
+    measured, weights = np.array(measured, dtype=float), np.array(weights, dtype=float)
+    points = measured.reshape(-1, 3)                    # a view
+    for pair, c in zip(pairs, touches):
+        if c > 0:
+            pair = list(pair)
+            weights[pair] = np.maximum(weights[pair], 1e-6)
+            a, apart = weights[pair], points[pair[1]] - points[pair[0]]
+            gap = TOUCH_GAP * apart / max(np.linalg.norm(apart), 1e-6)
+            points[pair] = np.linalg.solve(np.diag(a) + c * np.array([[1.0, -1.0], [-1.0, 1.0]]),
+                                           a[:, None] * points[pair] + c * np.array([-gap, gap]))
+    return measured, weights
+
+
+def node_touches(touches, nodes, pairs):
+    """``touches`` as a (nodes, pairs) array, or None.
+
+    Raises:
+        ValueError: ``touches`` is not one row per node, one column per pair.
+    """
+    if touches is None:
+        return None
+    touches = np.asarray(touches, dtype=float)
+    if touches.shape != (nodes, len(pairs)):
+        raise ValueError(f"touches of shape {touches.shape}: the OCP has {nodes} nodes "
+                         f"and {len(pairs)} pairs of tips")
+    return touches if touches.any() else None
+
+
 def marker_fk_expr(cmodel, cq, frame_ids):
     """Stacked ``[x0,y0,z0, x1,...]`` marker positions for configuration ``cq``."""
     cdata = cmodel.createData()
@@ -183,7 +243,8 @@ def describe(pin_model, keys_to_track, N, dt, with_freeflyer, joint_ids, frame_i
     (``settings.locked_joints``) reuses the generated artefact.
 
     ``node_weights``: fatrop's OCP takes a marker weight per node, a different
-    function; recorded only when on, so that the other descriptions stay as they were.
+    function; recorded only when on, so that the other descriptions stay as they were;
+    with them, the pairs of tips a touch brings together (:func:`touch_pairs`), if any.
     ``unit_quaternion``: fatrop's OCP constrains the free flyer's quaternion to
     length 1; likewise.
     """
@@ -209,6 +270,9 @@ def describe(pin_model, keys_to_track, N, dt, with_freeflyer, joint_ids, frame_i
     }
     if node_weights:
         description["node_weights"] = True
+        pairs = touch_pairs(keys_to_track)
+        if pairs:
+            description["touch_pairs"] = [list(pair) for pair in pairs]
     if unit_quaternion:
         description["unit_quaternion"] = True
     return description

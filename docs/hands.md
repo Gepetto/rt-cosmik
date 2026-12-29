@@ -89,9 +89,12 @@ an ordinary webcam, and the calibration's wand laid on the table.
 - **The finger angles are not validated.** COMFI's motion capture has no finger
   markers: the figures above are positions, on another dataset. Do not take the angles
   for measurements.
-- **A touch is not shown closed.** FAH has the tips of a thumb and a finger that touch
-  2 to 2.5 cm apart, and the model shows them so. The little finger's never came
-  nearer than 2.8 cm. Do not detect a contact from the distance of the tips.
+- **Touches need a worn camera, and the finger may be the wrong one.** FAH has the tips
+  of a thumb and a finger that touch 2 to 2.5 cm apart. With a worn camera, RT-COSMIK
+  tells the touch from its image and closes the two tips on the model; a hand holding
+  an object is left alone. From finger to finger, fast, it takes a neighbour one time in
+  three, and it may show a short touch that is not there. With fixed cameras only, the
+  tips stay apart. Do not use it to detect a contact.
 - **A hidden hand may still be drawn.** FAH draws a hand wherever it looks, even behind
   an object. Other cameras correct it; a single one cannot. A hand no camera sees keeps
   its last fingers in the viewer, and is `nan` in the files.

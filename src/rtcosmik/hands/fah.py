@@ -5,6 +5,7 @@ FAH is imported only when an estimator is built: the rest of the package runs
 without it.
 """
 import os
+from contextlib import nullcontext
 
 import numpy as np
 
@@ -18,6 +19,9 @@ DETECTOR_SIZE = 640
 #: OakInk2 people, a camera on the head: 4, 10 and 40 give the same hands (18 mm off
 #: the motion capture, median) as the detector on every image, in 3.2 ms for 5.8.
 DETECT_EVERY = 10
+#: FAH's contact head, which tells a hand holding something, runs once in this many
+#: of a worn camera's images: 3 ms each time, for an answer smoothed over 0.2 s.
+CONTACT_EVERY = 4
 #: The smallest box (px a side, in the image) FAH is given from a forearm.
 MIN_BOX = 8
 
@@ -29,12 +33,15 @@ class FAHEstimator:
     its intrinsics and ``arms`` the person's forearms in it, as
     :class:`~rtcosmik.hands.stream.HandStream` gives them. Each hand is FAH's: a
     dict with ``is_right``, ``score``, ``bbox``, ``joints2d`` (21, 2) px in the
-    image and ``joints3d`` (21, 3) m in the camera's frame, as the stream reads it.
+    image and ``joints3d`` (21, 3) m in the camera's frame, as the stream reads it;
+    in some of a worn camera's images (:data:`CONTACT_EVERY`) also ``contact_score``,
+    how surely it is on an object.
 
     Args:
         fah_dir: FAH's files (``settings.fah_dir``, scripts/bash/fetch_fah.sh),
             laid out as FAH's own home (``FAH_HOME``): ``weights/`` (``fah-s/``,
-            ``shared/``) with the TensorRT engines built for this GPU in
+            ``shared/``, the first with its contact head, ``contact.pt``) with the
+            TensorRT engines built for this GPU in
             ``weights/trt/``, and ``sam-3d-body-dinov3/``; MANO (``mano/``)
             is used when there, not needed.
         boxes: where FAH looks for the hands (``settings.hand_boxes``):
@@ -57,7 +64,7 @@ class FAHEstimator:
     Raises:
         RuntimeError: FAH is not installed.
         FileNotFoundError: a TensorRT engine is missing: FAH would run without
-            it, several times slower.
+            it, several times slower; or the contact head is.
     """
 
     def __init__(self, fah_dir, boxes="detector"):
@@ -72,13 +79,20 @@ class FAHEstimator:
             if not os.path.isfile(os.path.join(engines, engine)):
                 raise FileNotFoundError(f"FAH's TensorRT engine {engine} is not in {engines}: "
                                         f"scripts/bash/fetch_fah.sh builds it on this GPU")
+        contact = os.path.join(weights, MODEL, "contact.pt")
+        if not os.path.isfile(contact):
+            raise FileNotFoundError(f"FAH's contact head {contact} is missing: "
+                                    f"scripts/bash/fetch_fah.sh fetches it")
         mano = os.path.join(fah_dir, "mano")
         # Image mode: no state from one call to the next, so one model serves
         # every camera. Joints only: no mesh, nor FAH's MANO head.
         self._model = fah.load(MODEL, mode="image", weights=weights,
                                sam3d=os.path.join(fah_dir, "sam-3d-body-dinov3"),
                                trt_dir=engines, det_size=DETECTOR_SIZE, mesh="none",
-                               mano_head=False, mano_dir=mano if os.path.isdir(mano) else None)
+                               mano_head=False, mano_dir=mano if os.path.isdir(mano) else None,
+                               contact=True)
+        self._contact = _Contact(self._model.method.est)
+        self._worn_images = 0
         self._followed = _Followed(self._model.method.detector)
         self._forearms = None
         if boxes == "body":
@@ -95,7 +109,9 @@ class FAHEstimator:
         if arms is None:
             # FAH keeps the hands of the last image it saw, a fixed camera's here.
             method.schedule, method.prev = self._followed, self._followed.hands
-            hands = self._model(image, K)
+            with self._contact if self._worn_images % CONTACT_EVERY == 0 else nullcontext():
+                hands = self._model(image, K)
+            self._worn_images += 1
             self._followed.hands = method.prev
             return hands
         method.schedule = self._forearms
@@ -109,6 +125,31 @@ class FAHEstimator:
         self._forearms.boxes = rois[inside]
         self._forearms.is_right = np.array([bool(arm["is_right"]) for arm in arms])[inside]
         return self._model(image, K)
+
+
+class _Contact:
+    """FAH's contact head, run only within ``with``. FAH replays its network from GPU
+    graphs that hold what ran when they were recorded: one set with it, one without.
+
+    Args:
+        estimator: FAH's (``fah.estimator.HandEstimator``, at the pinned commit).
+    """
+
+    def __init__(self, estimator):
+        self._estimator, self._head = estimator, estimator.model.keypoint_head
+        self._with = estimator.graphed
+        self._without = type(self._with)(estimator._forward)
+        mano = os.path.join(os.environ.get("MANO_DIR", "data/mano"), "MANO_RIGHT.pkl")
+        if not os.path.isfile(mano):
+            # FAH also tells which fingers are in contact, by MANO's: not used here, any will do.
+            estimator.contact_groups = np.arange(self._head.n_vert) % 6
+        self.__exit__()
+
+    def __enter__(self):
+        self._head.contact_on, self._estimator.graphed = True, self._with
+
+    def __exit__(self, *_):
+        self._head.contact_on, self._estimator.graphed = False, self._without
 
 
 class _Boxes:

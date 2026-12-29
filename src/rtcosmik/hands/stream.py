@@ -14,6 +14,7 @@ import cv2
 import numpy as np
 
 from rtcosmik.filtering.iir import MarkerFilter
+from rtcosmik.hands.touch import NO_TOUCH, TouchDetector
 
 LOGGER = logging.getLogger(__name__)
 
@@ -71,13 +72,15 @@ class Hands(NamedTuple):
     ``shift``: (J, 3) what to add to the fused body landmarks for the body to be
     on these hands (:class:`~rtcosmik.hands.placement.BodyPlacement`), None to
     leave them. ``in_worn``: every hand found in the worn camera's image, its (21, 2)
-    joints there (px).
+    joints there (px). ``touches``: which finger the right and the left thumb touch
+    (:class:`~rtcosmik.hands.touch.Touch`), told from the worn camera's image only.
     """
     points: np.ndarray
     views: np.ndarray
     err_px: np.ndarray
     shift: Optional[np.ndarray] = None
     in_worn: tuple = ()
+    touches: tuple = (NO_TOUCH, NO_TOUCH)
 
 
 def _side_landmarks(marker_names, joint="wrist", suffixes=("WRI", "MWRI")):
@@ -135,7 +138,8 @@ class HandStream:
             image and intrinsics, each hand a mapping with ``is_right``,
             ``score``, ``bbox`` (x0, y0, x1, y1 px), ``joints2d`` (21, 2) px in
             the image and ``joints3d`` (21, 3) m in the camera's frame, as FAH
-            gives them. ``arms``: the person's forearms in that image, where it
+            gives them; in some of a worn camera's images also ``contact_score``, how surely
+            the hand is on an object (0 to 1). ``arms``: the person's forearms in that image, where it
             may look for the hands: per side (right, then left) a mapping with
             ``is_right``, ``wrist`` and ``elbow`` (px in the image as the lens
             bent it; the midpoints of the two landmarks of each) and ``length``
@@ -171,6 +175,7 @@ class HandStream:
         self._length = length
         # Each side's last hand, its trust and how recent it is (_shape).
         self._past = [None, None]
+        self._touches = [TouchDetector(), TouchDetector()]
 
     def _use(self, calibration):
         """The cameras of the frame in hand: the rig's, and the worn one if any."""
@@ -236,6 +241,9 @@ class HandStream:
         points = np.full((2 * JOINTS, 3), np.nan)
         counts = np.zeros(2, dtype=int)
         err_px = np.full(2, np.nan)
+        worn_sides = seen[self._rig.num_cameras] if cameras > self._rig.num_cameras else {}
+        touches = tuple(touch(worn_sides.get(side), advance / self._fs)
+                        for side, touch in enumerate(self._touches))
         for side in range(2):
             observed = {c: seen[c][side] for c in range(cameras) if side in seen[c]}
             counts[side] = len(observed)
@@ -247,7 +255,7 @@ class HandStream:
                 err_px[side] = np.mean([np.linalg.norm(self._project(c, joints) - np.asarray(
                     hand["joints2d"], dtype=float), axis=1).mean() for c, hand in observed.items()])
             points[side * JOINTS:(side + 1) * JOINTS] = joints
-        return Hands(points, counts, err_px, shift, in_worn)
+        return Hands(points, counts, err_px, shift, in_worn, touches)
 
     def _arms(self, camera, body, pose, uncertainty=None):
         """The forearms in camera ``camera``'s image (``body``: the front end's

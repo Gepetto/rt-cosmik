@@ -40,7 +40,7 @@ PAGES = [
     ("hands.md", "Hands",
      "The hands' joints in each view, from FAH; each hand across the views; and the body moved "
      "onto the hands the cameras see.",
-     ["hands.stream", "hands.fah", "hands.placement"]),
+     ["hands.stream", "hands.fah", "hands.placement", "hands.touch"]),
     ("fusion.md", "Multi-view fusion",
      "Turning the landmarks of every view into one set of 3D points in the world, "
      "and what is missing.",

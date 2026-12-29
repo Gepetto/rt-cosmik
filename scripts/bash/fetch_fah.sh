@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # The files of settings.hand_estimator = "fah", into weights/fah/ (WEIGHTS_DIR
 # overrides weights/), laid out as FAH's home:
-#   weights/   FAH-S, its hand detector and its hand verifier, from a pinned
+#   weights/   FAH-S, its contact head, its hand detector and its hand verifier, from a pinned
 #              revision of FAH's Hugging Face repository, each checked against
 #              its sha256 (one already checked is kept);
 #   sam-3d-body-dinov3/
@@ -30,7 +30,7 @@ ROOT_DIR="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../.." && pwd)"
 # shellcheck source=download.sh
 source "${ROOT_DIR}/scripts/bash/download.sh"
 WEIGHTS_DIR="${WEIGHTS_DIR:-${ROOT_DIR}/weights}"
-DIR="${WEIGHTS_DIR}/fah"
+DIR="$(realpath -m "${WEIGHTS_DIR}/fah")"
 
 usage () {
   echo "usage: $0 [--calib-images DIR]"
@@ -41,7 +41,7 @@ usage () {
 CALIB=""
 while [[ $# -gt 0 ]]; do
   case "$1" in
-    --calib-images) [[ $# -ge 2 ]] || { usage >&2; exit 2; }; CALIB="$2"; shift 2 ;;
+    --calib-images) [[ $# -ge 2 ]] || { usage >&2; exit 2; }; CALIB="$(realpath -m "$2")"; shift 2 ;;
     -h|--help) usage; exit 0 ;;
     *) usage >&2; exit 2 ;;
   esac
@@ -58,6 +58,7 @@ HF_REV="351b27d1c181c0fe12a7986034b1f3510837a271"
 HF="https://huggingface.co/noahcao/FAH/resolve/${HF_REV}"
 SAMPLE="${ROOT_DIR}/data/comfi_sample/videos/2112/RobotWelding"
 TRT_DIR="${DIR}/weights/trt"
+CONTACT_BLOCK=8   # of FAH-S's contact.pt
 ENGINES=("${TRT_DIR}/fah-s-pose-fp16.engine" "${TRT_DIR}/detector-640-fp16.engine")
 
 # What the engines are built from and for: an engine loads only in the
@@ -66,7 +67,7 @@ BUILT_FOR="$(python3 -c 'import tensorrt, torch; print(f"{tensorrt.__version__},
   echo "[ERR] FAH's engines are built on the GPU: run this script with it (docker/run.sh, without --cpu)" >&2
   exit 1
 }
-META="${HF_REV},${BUILT_FOR}"
+META="${HF_REV},${BUILT_FOR},contact"
 BUILD=1
 if [[ -f "${ENGINES[0]}" && -f "${ENGINES[1]}" && "$(cat "${TRT_DIR}/engines.meta" 2> /dev/null)" == "${META}" ]]; then
   BUILD=0
@@ -80,6 +81,7 @@ fi
 FILES=(
   "fah-s/config.json 89a3887ea903f25bf8a47dc831df880f85fdd5978f353ab009729b8f7b3fab21"
   "fah-s/model.pt f469c80356391c2993c58b4421ef3ee81c36549af932cffed1824a038147484c"
+  "fah-s/contact.pt b41528d1ffdb8eb00847138dba7577e04055bb670bdd459f4a10cfe65cca4931"
   "shared/detector.pt 6924e002703c7b3951bb8c19f9f75dcbfaf395b7ca28490f19bb30aab8561627"
   "shared/hand_verifier.pt d5b26dec3f904120e3a510bf16c75faa92d70ae333257804ff4d2728ace22e07"
 )
@@ -103,9 +105,11 @@ if [[ "${BUILD}" == 0 ]]; then
   echo "[OK] FAH's engines already built for TensorRT and this GPU (${BUILT_FOR})"
 else
   rm -f "${ENGINES[@]}" "${TRT_DIR}/engines.meta"
+  WORK="$(mktemp -d)"
+  trap 'rm -rf "${WORK}" "${SAMPLED:-}"' EXIT
   if [[ -z "${CALIB}" ]]; then
-    CALIB="$(mktemp -d)"
-    trap 'rm -rf "${CALIB}"' EXIT
+    SAMPLED="$(mktemp -d)"
+    CALIB="${SAMPLED}"
     # Ten frames of two cameras of the sample, the person's hands in each.
     python3 - "${SAMPLE}" "${CALIB}" <<'PY'
 import sys
@@ -121,6 +125,18 @@ for camera in (0, 2):
 PY
   fi
   echo "[INFO] Building FAH's TensorRT engines for this GPU (${BUILT_FOR}), a few minutes"
+  # The pose engine also gives what the contact head reads, the state entering the
+  # encoder's block CONTACT_BLOCK. fah-build-trt does so by running that head, which opens
+  # MANO; so its two steps for that engine are run here, and it builds the detector's.
+  FAH_ROOT="$(python3 -c 'from fah.api import REPO; print(REPO)')"
+  (
+    cd "${FAH_ROOT}"
+    export PYTHONPATH="${FAH_ROOT}"
+    python3 scripts/build_pose_engine.py export --finetune_ckpt "${DIR}/weights/fah-s/model.pt" \
+      --detector "${DIR}/weights/shared/detector.pt" --sam3d "${SAM3D}" --calib_frames "${CALIB}" \
+      --hidden_block "${CONTACT_BLOCK}" --work "${WORK}"
+    "${TRT_PYTHON}" scripts/build_pose_engine.py build --work "${WORK}" --out "${ENGINES[0]}"
+  )
   fah-build-trt --backbone s --weights "${DIR}/weights" --sam3d "${SAM3D}" --calib_images "${CALIB}" \
     --out "${TRT_DIR}" --no_contact_branch --trt_python "${TRT_PYTHON}"
   for engine in "${ENGINES[@]}"; do

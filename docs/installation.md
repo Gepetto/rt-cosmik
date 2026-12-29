@@ -243,8 +243,8 @@ builds its engines, in the container, with the GPU, with:
 scripts/bash/fetch_fah.sh     # --calib-images DIR: calibrate the engines on your own images
 ```
 
-This writes into `weights/fah/` (`fah_dir`) FAH-S, its hand detector and its
-hand verifier, from a pinned revision, each checked against its sha256; SAM 3D
+This writes into `weights/fah/` (`fah_dir`) FAH-S, its contact head, its hand
+detector and its hand verifier, from a pinned revision, each checked against its sha256; SAM 3D
 Body's model configuration, which this repository carries
 (`src/rtcosmik/hands/third_party/`); and MHR's body model, from MHR's release.
 It then builds FAH's two TensorRT engines for this GPU, in
