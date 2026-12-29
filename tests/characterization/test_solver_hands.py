@@ -211,6 +211,9 @@ def test_tips_seen_to_touch_meet_on_the_model(subject_and_frame, request):
         q = touched.step(seen, 1, (Touch(0, 1.0), NO_TOUCH)), alone.step(seen)
     assert apart(touched, q[0], "R") == pytest.approx(ocp_model.TOUCH_GAP, abs=0.002)
     assert apart(alone, q[1], "R") > 0.015
+    # From the knuckle: the last joint alone would bend 17 deg more.
+    last = HAND_JOINTS.index("right_index_dip_Z")
+    assert np.degrees(touched.fingers - alone.fingers)[last] < 12.0
     assert apart(touched, q[0], "L") == pytest.approx(apart(alone, q[1], "L"), abs=0.001)
     assert np.degrees(np.abs(q[0][7:] - q[1][7:])).max() < 2.0
     for _ in range(FRAMES):

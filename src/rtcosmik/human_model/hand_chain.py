@@ -137,6 +137,22 @@ def retarget(joints, lengths, side):
     return rebuilt @ mirror
 
 
+def close(hand, finger, share, gap):
+    """``hand`` (21, 3) with the thumb and ``finger`` (0 for the index to 3 for the little
+    one) each turned as a whole about its first joint, ``share`` (0 to 1) of the way to
+    where their tips are ``gap`` apart, each going half: a finger reaches the thumb from
+    its knuckle, not by its last joint."""
+    hand = np.array(hand, dtype=float)
+    thumb, digit = _DIGIT_MARKERS["THUMB"], _DIGIT_MARKERS[FINGERS[1 + finger]]
+    apart = hand[digit[-1]] - hand[thumb[-1]]
+    move = share / 2 * (1 - gap / max(np.linalg.norm(apart), 1e-6)) * apart
+    for markers, by in ((thumb, move), (digit, -move)):
+        base, links = hand[markers[0]], hand[markers[1:]] - hand[markers[0]]
+        turn = pin.Quaternion.FromTwoVectors(links[-1], links[-1] + by).matrix()
+        hand[markers[1:]] = base + links @ turn.T
+    return hand
+
+
 def _palm_frame(index, middle, pinky):
     """A right hand's frame, from its index, middle and little fingers' MCPs
     (from the wrist): Y from the middle finger's MCP to the wrist, X from the

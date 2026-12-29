@@ -9,7 +9,7 @@ import pinocchio as pin
 import pytest
 
 from rtcosmik.hands.stream import HAND_MARKERS
-from rtcosmik.human_model.hand_chain import (HAND_JOINTS, HAND_SHAPE, chain_lengths, hand_length,
+from rtcosmik.human_model.hand_chain import (HAND_JOINTS, HAND_SHAPE, chain_lengths, close, hand_length,
                                              hand_lengths_from_markers, joint_indices, retarget, with_hands)
 
 
@@ -388,6 +388,25 @@ def test_a_thumb_that_touches_a_finger_still_does_at_the_chains_proportions(mode
         assert np.allclose(rebuilt[4] - rebuilt[tip], size * apart, atol=1e-9)
         checked += 1
     assert checked >= 3
+
+
+@pytest.mark.parametrize("finger", range(4))
+def test_a_finger_and_the_thumb_reach_each_other_from_their_base(finger):
+    hand = np.zeros((21, 3))
+    for digit in range(5):                        # five straight digits, 3 cm apart
+        hand[1 + 4 * digit:5 + 4 * digit] = [[0.03 * digit, y, 0] for y in (0.08, 0.12, 0.145, 0.165)]
+    hand[1:5, 2] = 0.03
+    tip, moved = 8 + 4 * finger, [2, 3, 4] + list(range(6 + 4 * finger, 9 + 4 * finger))
+    apart = lambda h: np.linalg.norm(h[tip] - h[4])
+    met, halfway = close(hand, finger, 1.0, 0.008), close(hand, finger, 0.5, 0.008)
+    np.testing.assert_array_equal(np.delete(met, moved, 0), np.delete(hand, moved, 0))
+    assert apart(met) < apart(halfway) < apart(hand)
+    if finger == 0:
+        assert apart(met) == pytest.approx(0.008, abs=0.004)
+    for digit in (0, 1 + finger):                 # turned as one: still straight, as long
+        links = np.diff(met[1 + 4 * digit:5 + 4 * digit], axis=0)
+        np.testing.assert_allclose(np.linalg.norm(links, axis=1), [0.04, 0.025, 0.02])
+        np.testing.assert_allclose(np.cross(links[0], links[1:]), 0, atol=1e-12)
 
 
 def test_the_hands_are_drawn_and_the_rest_of_the_body_as_it_was(robot, body):

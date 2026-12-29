@@ -12,8 +12,9 @@ import pinocchio as pin
 
 from rtcosmik.hands.stream import HAND_MARKERS
 from rtcosmik.hands.touch import NO_TOUCH, THUMB_TIP, TIPS
-from rtcosmik.human_model.hand_chain import (HAND_JOINTS, SIDES, chain_lengths, joint_indices,
-                                             retarget, touching, with_hands)
+from rtcosmik.human_model.hand_chain import (HAND_JOINTS, SIDES, chain_lengths, close,
+                                             joint_indices, retarget, touching, with_hands)
+from rtcosmik.ik.ocp_model import TOUCH_GAP
 
 #: How long a hand seen again takes to weigh fully in the IK (s): its markers
 #: weigh k / round(HAND_RAMP_SECONDS * fs) at the k-th camera frame since a frame
@@ -38,10 +39,10 @@ BODY_HAND_WEIGHT = 0.1
 TOUCH_WEIGHT = 12.0
 
 #: What bringing together the tips of a thumb and a finger seen to touch
-#: (:mod:`rtcosmik.hands.touch`) weighs in the MHE, next to a marker's 1, and what
-#: each of the two tips' own place weighs then: they are seen 2 cm apart.
+#: (:mod:`rtcosmik.hands.touch`) weighs in the MHE, next to a marker's 1. Without it
+#: they stay 14 mm apart (a lab recording), though the markers have them meet
+#: (:func:`~rtcosmik.human_model.hand_chain.close`).
 MEET_WEIGHT = 60.0
-MET_TIP_WEIGHT = 0.2
 
 
 class HandFit:
@@ -163,10 +164,16 @@ class HandFit:
         """The next ``frame`` with its hands, for the horizon's newest node.
         ``posture``: the previous configuration of :attr:`model`; ``advance``: the
         camera frames since the previous call; ``touches``: the finger each thumb
-        touches in it (``Hands.touches``), None for none."""
+        touches in it (``Hands.touches``), None for none: both are turned to meet
+        (:func:`~rtcosmik.human_model.hand_chain.close`), or the solver would close the
+        gap by the last joints alone, bent 44 deg."""
         self._ramps.append(self._ramp(frame, advance))
         self._touches.append(touches or (NO_TOUCH, NO_TOUCH))
-        return self._rebuilt(frame, posture)
+        frame = self._rebuilt(frame, posture)
+        for names, (finger, weight) in zip(self._sides, self._touches[-1]):
+            if weight and np.isfinite(frame[names[0]]).all():
+                frame.update(zip(names, close([frame[name] for name in names], finger, weight, TOUCH_GAP)))
+        return frame
 
     def weigh(self, ik, window):
         """Weigh in ``ik``, the MHE's solver, each hand's markers at each node of
@@ -193,8 +200,6 @@ class HandFit:
                 finger, weight = touches[side]
                 if weight:
                     pair = columns[THUMB_TIP], columns[TIPS[finger]]
-                    weights[node, list(pair)] *= 1 - weight
-                    weights[node, list(pair)] += weight * MET_TIP_WEIGHT * ramp[node, 0]
                     meet[node, ik.touch_pairs.index(pair)] = weight * MEET_WEIGHT * ramp[node, 0]
             weights[:, wrist] = 1 - ramp
             weights[:, landmarks] = self._body_hand_weight(ramp)

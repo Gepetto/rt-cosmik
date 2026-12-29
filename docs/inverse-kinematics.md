@@ -199,7 +199,8 @@ angles are written after the body's ([Outputs](outputs.md#joint_anglescsv)).
 - **Tips seen to touch meet.** In a worn camera's image, a thumb touches the finger whose
   tip is under 4 to 6.5 cm from its own in space, near it in the image too, and not
   curled as in a fist. The moving-horizon problem then holds the two tips 8 mm apart,
-  as when the pads meet, by a term of its own, and trusts less where each was seen.
+  as when the pads meet, by a term of its own, and the thumb and the finger are first
+  turned towards each other from their base, so that the last joint does not bend alone.
   Not while FAH's contact head says the hand is on an object: the fingers hold it, not each
   other. The sample-by-sample IK has no such term.
 - **The forearm rolls with the hand.** The wrist cannot turn about the forearm's
