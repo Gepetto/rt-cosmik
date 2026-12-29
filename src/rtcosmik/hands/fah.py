@@ -78,11 +78,11 @@ class FAHEstimator:
         for engine in (f"{MODEL}-pose-fp16.engine", f"detector-{DETECTOR_SIZE}-fp16.engine"):
             if not os.path.isfile(os.path.join(engines, engine)):
                 raise FileNotFoundError(f"FAH's TensorRT engine {engine} is not in {engines}: "
-                                        f"scripts/bash/fetch_fah.sh builds it on this GPU")
+                                        f"./rtcosmik setup builds it on this GPU")
         contact = os.path.join(weights, MODEL, "contact.pt")
         if not os.path.isfile(contact):
             raise FileNotFoundError(f"FAH's contact head {contact} is missing: "
-                                    f"scripts/bash/fetch_fah.sh fetches it")
+                                    f"./rtcosmik setup fetches it")
         mano = os.path.join(fah_dir, "mano")
         # Image mode: no state from one call to the next, so one model serves
         # every camera. Joints only: no mesh, nor FAH's MANO head.

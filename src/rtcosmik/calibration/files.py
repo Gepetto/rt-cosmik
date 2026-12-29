@@ -504,7 +504,9 @@ def load_camera_parameters(config_path, camera_ids=DEFAULT_CAMERA_IDS, calib_ses
     for camera_id in camera_ids:
         intrinsics_file = intrinsics_path(config_path, camera_id)
         if not os.path.isfile(intrinsics_file):
-            raise FileNotFoundError(f"Missing intrinsics for camera {camera_id}: {intrinsics_file}")
+            raise FileNotFoundError(
+                f"camera {camera_id} is not calibrated: there is no {intrinsics_file}. Calibrate it "
+                f"with ./rtcosmik calibrate cameras, or choose others (settings.cameras, --cameras)")
         K, D = load_cam_params(intrinsics_file)
         mtxs.append(np.asarray(K, dtype=float))
         dists.append(np.asarray(D, dtype=float))

@@ -1,4 +1,4 @@
-"""An offline run whose pipeline cannot be built: one line saying why, and no results."""
+"""A run whose pipeline cannot be built: one line saying why, and no results."""
 import argparse
 import importlib.util
 from pathlib import Path
@@ -48,3 +48,34 @@ def test_a_pipeline_that_cannot_be_built_leaves_no_result_files(run):
     module, args, out_dir = run
     module.run_offline(args)
     assert list(out_dir.iterdir()) == []
+
+
+@pytest.mark.parametrize("error", [RuntimeError, FileNotFoundError])
+def test_a_live_run_that_cannot_start_says_why_in_one_line(run, monkeypatch, caplog, error):
+    module, args, _ = run
+    args.cam_params, args.subject, args.replay = None, None, None
+
+    def session(*_, **__):
+        raise error(REASON)
+    monkeypatch.setattr(module, "LiveSession", session)
+    assert module.run_live(args) == 1
+    errors = [record for record in caplog.records if record.levelname == "ERROR"]
+    assert [record.getMessage() for record in errors] == [f"[ERR] {REASON}"]
+    assert errors[0].exc_info is None
+
+
+def test_a_camera_without_calibration_is_told_with_the_command_that_calibrates(tmp_path):
+    from rtcosmik.calibration.files import load_camera_parameters
+    with pytest.raises(FileNotFoundError, match=r"camera 7 is not calibrated.*\./rtcosmik calibrate cameras"):
+        load_camera_parameters(tmp_path, [7])
+
+
+def test_an_offline_trial_that_is_not_there_is_said_in_one_line(run, monkeypatch, caplog):
+    module, args, _ = run
+
+    def missing(_):
+        raise FileNotFoundError("Trial directory does not exist: data/none")
+    monkeypatch.setattr(module, "load_trial", missing)
+    assert module.run_offline(args) == 1
+    assert [record.getMessage() for record in caplog.records if record.levelname == "ERROR"] == [
+        "[ERR] Trial directory does not exist: data/none"]

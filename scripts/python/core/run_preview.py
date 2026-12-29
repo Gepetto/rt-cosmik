@@ -52,7 +52,11 @@ def main(argv=None):
             p.exit(1, "no camera attached (v4l2-ctl --list-devices)\n")
     # Before a calibration, the cameras are their /dev/video numbers.
     cam_params = None if args.show == "cameras" else args.cam_params or settings.cam_calib_path
-    return preview_live(settings, args.show, args.cameras, cam_params, LOGGER)
+    try:
+        return preview_live(settings, args.show, args.cameras, cam_params, LOGGER)
+    except (FileNotFoundError, RuntimeError) as exc:
+        LOGGER.error("[ERR] %s", exc)
+        return 1
 
 
 if __name__ == "__main__":

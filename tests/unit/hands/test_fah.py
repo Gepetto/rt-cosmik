@@ -21,7 +21,7 @@ def test_without_its_tensorrt_engines_fah_is_refused(tmp_path, monkeypatch):
     fah.load = lambda *args, **kwargs: pytest.fail("FAH loaded without its engines")
     monkeypatch.setitem(sys.modules, "fah", fah)
 
-    with pytest.raises(FileNotFoundError, match=r"fah-s-pose-fp16\.engine is not in .*weights/trt.*scripts/bash/fetch_fah\.sh"):
+    with pytest.raises(FileNotFoundError, match=r"fah-s-pose-fp16\.engine is not in .*weights/trt.*./rtcosmik setup"):
         FAHEstimator(str(tmp_path))
 
 
@@ -35,7 +35,7 @@ def test_without_its_contact_head_fah_is_refused(tmp_path, monkeypatch):
     for engine in ("fah-s-pose-fp16.engine", "detector-640-fp16.engine"):
         (engines / engine).touch()
 
-    with pytest.raises(FileNotFoundError, match=r"fah-s/contact\.pt is missing.*fetch_fah\.sh"):
+    with pytest.raises(FileNotFoundError, match=r"fah-s/contact\.pt is missing.*./rtcosmik setup"):
         FAHEstimator(str(tmp_path))
 
 

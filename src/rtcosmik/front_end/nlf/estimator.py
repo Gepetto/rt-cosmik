@@ -85,7 +85,7 @@ class NLFEstimator(PoseEstimator):
             from rtcosmik.front_end.nlf.crop_network import MAX_CROPS
             if engine_path is None or not Path(engine_path).is_file():
                 raise FileNotFoundError(f"no NLF engine at {engine_path}; build it with "
-                                        "scripts/python/core/export_nlf_engine.py")
+                                        "./rtcosmik setup (scripts/python/core/export_nlf_engine.py)")
             if cameras > MAX_CROPS:
                 raise ValueError(f"{cameras} cameras, and the NLF engine takes at most "
                                  f"{MAX_CROPS} crops, one per camera")

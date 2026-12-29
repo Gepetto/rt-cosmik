@@ -62,6 +62,9 @@ def run_live(args):
     except KeyboardInterrupt:
         LOGGER.info("[STOP] stopped while loading")
         return 0
+    except (FileNotFoundError, RuntimeError) as exc:
+        LOGGER.error("[ERR] %s", exc)
+        return 1
     view = start_page(lambda: LiveView(session.calibration, LIVE_IMAGES_PER_S,
                                        worn_matrix=session.worn_matrix), LOGGER)
     keys = {"s": lambda: session.record(True), "q": lambda: session.record(False),
@@ -86,7 +89,11 @@ def run_live(args):
 def run_offline(args):
     """One recorded trial, every frame of it, shown on the viewer's page; returns the
     program's exit status."""
-    trial = load_trial(args)
+    try:
+        trial = load_trial(args)
+    except FileNotFoundError as exc:
+        LOGGER.error("[ERR] %s", exc)
+        return 1
     if settings.worn_camera is not None:
         LOGGER.warning("[WORN] the worn camera %d is used in live runs only (--online, "
                        "--replay): not here", settings.worn_camera)
@@ -100,7 +107,7 @@ def run_offline(args):
     except KeyboardInterrupt:
         LOGGER.info("[STOP] stopped while loading")
         return 130
-    except RuntimeError as exc:
+    except (FileNotFoundError, RuntimeError) as exc:
         LOGGER.error("[ERR] %s", exc)
         return 1
 

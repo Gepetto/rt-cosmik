@@ -394,7 +394,7 @@ def check_manifest(directory, description, backend):
         raise RuntimeError(
             f"No {MANIFEST_NAME} in {directory}: the generated OCP cannot be "
             f"verified against the current configuration.\n"
-            f"  Regenerate with: python3 scripts/python/core/run_ocp_codegen.py "
+            f"  Regenerate with: ./rtcosmik setup, or python3 scripts/python/core/run_ocp_codegen.py "
             f"--backend {backend}")
     libraries, found = built_with(backend), manifest.get("built_with", {})
     if manifest.get("fingerprint") == fingerprint(description) and found == libraries:
@@ -405,7 +405,7 @@ def check_manifest(directory, description, backend):
     raise RuntimeError(
         f"The generated {backend} OCP in {directory} does not match the current "
         f"configuration:\n{detail}\n"
-        f"  Regenerate with: python3 scripts/python/core/run_ocp_codegen.py "
+        f"  Regenerate with: ./rtcosmik setup, or python3 scripts/python/core/run_ocp_codegen.py "
         f"--backend {backend}")
 
 

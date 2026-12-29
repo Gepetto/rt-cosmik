@@ -701,10 +701,15 @@ def main(args=None):
     spinning = threading.Thread(target=executor.spin, daemon=True)
     status = 0
     try:
-        node = RTCosmikMarkerBridge()
-        executor.add_node(node)
-        spinning.start()
-        status = node.run()
+        try:
+            node = RTCosmikMarkerBridge()
+        except (FileNotFoundError, RuntimeError) as exc:    # no calibration, model or camera
+            rclpy.logging.get_logger('rtcosmik').fatal(str(exc))
+            status = 1
+        else:
+            executor.add_node(node)
+            spinning.start()
+            status = node.run()
     except KeyboardInterrupt:       # while loading, or once a replay has ended
         pass
     finally:

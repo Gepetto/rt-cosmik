@@ -67,7 +67,7 @@ def _check_image_size(engine, imgsz):
     if imgsz is not None and recorded not in (None, imgsz):
         raise RuntimeError(
             f"{engine} was built for {recorded}-pixel detector images, but settings.yolo_imgsz "
-            f"is {imgsz}. Rebuild it with: bash scripts/bash/fetch_models.sh "
+            f"is {imgsz}. Rebuild it with: ./rtcosmik setup, or bash scripts/bash/fetch_models.sh "
             f"(it builds the engines at yolo_imgsz)")
 
 
@@ -144,7 +144,7 @@ def tiled_detector_engine(base_path, imgsz):
     """
     engine = tiled_engine_path(base_path, imgsz)
     size = f"{imgsz[0]}x{imgsz[1]}"
-    rebuild = ("Build it with: bash scripts/bash/fetch_models.sh "
+    rebuild = ("Build it with: ./rtcosmik setup, or bash scripts/bash/fetch_models.sh "
                f"(it builds the tiled engine for yolo_tiled_imgsz = {tuple(imgsz)})")
     if not engine.is_file():
         raise FileNotFoundError(f"No detector engine for tiled detection at {size} ({engine}).\n"

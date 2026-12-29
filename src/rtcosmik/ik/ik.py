@@ -529,13 +529,13 @@ class RT_SWIKA_FATROP:
             if not os.path.isfile(library):
                 raise FileNotFoundError(
                     f"No compiled fatrop OCP at {library}. Generate it with:\n"
-                    "  python3 scripts/python/core/run_ocp_codegen.py --backend fatrop")
+                    "  ./rtcosmik setup, or python3 scripts/python/core/run_ocp_codegen.py --backend fatrop")
             compiled = casadi.external('ocp', library)
             if list(compiled.name_in()) != self.input_names:
                 raise RuntimeError(
                     f"the compiled fatrop OCP at {library} takes {list(compiled.name_in())} "
                     f"but this code passes {self.input_names}. Regenerate it with:\n"
-                    "  python3 scripts/python/core/run_ocp_codegen.py --backend fatrop")
+                    "  ./rtcosmik setup, or python3 scripts/python/core/run_ocp_codegen.py --backend fatrop")
             self._compiled = compiled
         return self._compiled
 
