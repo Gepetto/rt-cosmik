@@ -73,7 +73,8 @@ class OfflineRun:
                 to keep, and the images it was computed from.
 
         Returns:
-            int: the program's exit status: 0, or 130 after a Ctrl-C.
+            int: the program's exit status: 0, 1 when no image could be read, or 130 after
+            a Ctrl-C.
         """
         self._logger.info(f"Processing {len(self._videos)} camera(s): {', '.join(self._videos)}")
         source = OfflineVideoSource(paths=self._videos,
@@ -102,6 +103,9 @@ class OfflineRun:
             source.release()
             if not stop:
                 signal.signal(signal.SIGINT, before)
+        if not frames and not stop:
+            self._logger.error("[ERR] no image could be read from the videos (ffmpeg's messages are above)")
+            return 1
         return 130 if stop else 0
 
     def _process(self, source, show, stop):

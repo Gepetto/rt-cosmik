@@ -144,3 +144,9 @@ def test_the_frames_with_joint_angles_are_timed(make_run, caplog):
     run.run(nothing)
     assert "[TIME] over 2 turns" in caplog.text
     assert "of frames processed" not in caplog.text         # offline, all of them are
+
+
+def test_videos_no_image_can_be_read_from_are_a_failure(make_run, caplog):
+    run, _ = make_run([])
+    assert run.run(nothing) == 1
+    assert "no image could be read" in caplog.text
