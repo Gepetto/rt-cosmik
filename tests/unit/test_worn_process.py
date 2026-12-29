@@ -106,6 +106,13 @@ def test_ctrl_c_is_not_its_to_handle(process):
     assert process.view() is not None
 
 
+def test_closed_it_is_over_even_when_it_had_to_be_killed(process, monkeypatch):
+    os.kill(process._process.pid, signal.SIGSTOP)                    # it cannot end by itself
+    monkeypatch.setattr(process, "_connection", None)
+    process.close()
+    assert process._process.exitcode is not None
+
+
 def test_the_run_goes_on_without_it(process, caplog):
     process.start(fixed_images(), photo(looking(AT, MARKER_T)))
     process._process.kill()

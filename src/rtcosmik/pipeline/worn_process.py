@@ -174,3 +174,4 @@ class WornProcess:
         self._process.join(2.0)
         if self._process.is_alive():
             self._process.kill()
+            self._process.join()

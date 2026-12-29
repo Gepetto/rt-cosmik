@@ -36,10 +36,10 @@ def run_variant(cameras, landmarks=None):
     """Short tag naming the settings that distinguish one run from another.
 
     Offline results are indexed by it, so changing the IK method, the camera
-    count, the pose estimator or the preset writes to a new directory instead
+    count, the pose estimator, the preset or the hands writes to a new directory instead
     of overwriting the previous run, and the variants stay directly comparable.
-    The camera count and the IK are always named; the pose estimator and the
-    preset only when they are not the defaults, so a default run keeps its
+    The camera count and the IK are always named; the pose estimator, the
+    preset and the hands only when they are not the defaults, so a default run keeps its
     name. A run replaying ``landmarks`` (a folder of landmark files, as
     ``run_pipeline.py --landmarks`` takes) is named by that folder instead of
     the estimator. The full configuration is recorded in each run's
@@ -54,6 +54,8 @@ def run_variant(cameras, landmarks=None):
         parts.append(settings.pose_estimator)
     if settings.preset != DefaultSettings.preset:
         parts.append(settings.preset)
+    if settings.hand_estimator != DefaultSettings.hand_estimator:
+        parts.append("nohands" if settings.hand_estimator is None else "hands")
     return "_".join(parts)
 
 

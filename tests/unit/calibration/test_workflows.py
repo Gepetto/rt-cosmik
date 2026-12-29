@@ -311,6 +311,16 @@ def test_robot_frame_anchors_the_reference_camera_only(rig, calibrated, tmp_path
     assert np.linalg.norm(translations[1]) == pytest.approx(BASELINE, abs=1e-9)
 
 
+def test_a_robot_base_pointed_askew_is_warned_about(rig, calibrated, tmp_path, capsys):
+    askew = np.array(ROBOT_POSITIONS, dtype=float)
+    askew[0] += 0.4 * (askew[0] - askew[2])
+    images = write_wand_shots(tmp_path / "images", askew)
+
+    run_script("set_world_frame", "--cameras", "0", "2", "--robot",
+               "--cam-params", calibrated, "--images", images)
+    assert "deg from square" in capsys.readouterr().out
+
+
 def test_both_cameras_place_the_world_frame(rig, calibrated, tmp_path):
     # From camera 0 alone the same images put it 42 mm off (assert_camera_0_placed).
     images = write_wand_shots(tmp_path / "images", ROBOT_POSITIONS)

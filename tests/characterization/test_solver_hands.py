@@ -221,6 +221,16 @@ def test_tips_seen_to_touch_meet_on_the_model(subject_and_frame, request):
     assert np.degrees(np.abs(touched.fingers - alone.fingers)).max() < request.node.tolerance
 
 
+def test_the_fit_is_not_judged_on_the_bodys_landmarks_of_the_hands(subject_and_frame):
+    # They weigh little once the hands are fitted: far from the model, they say nothing of it.
+    subject, frame = subject_and_frame
+    far = {name: np.add(at, 0.2) if name[1:] in ("THU", "MID", "PIN") else at for name, at in frame.items()}
+    hands, alone = _solver(subject, hands=True), _solver(subject, hands=False)
+    q = hands.solve(frame), alone.solve(frame)
+    assert hands.fit_residual(q[0], far) == pytest.approx(hands.fit_residual(q[0], frame))
+    assert alone.fit_residual(q[1], far) > alone.fit_residual(q[1], frame) + 0.05
+
+
 def test_the_body_is_moved_onto_a_hand_as_the_model_has_it(subject_and_frame):
     # BodyPlacement puts the wrist landmarks where the model has them on its hand:
     # elsewhere, the model's hands were 2 to 3 cm behind the person's.

@@ -14,6 +14,9 @@ HANDS_RGB, HANDS_SIZE = (38, 120, 230), 0.01
 CLOSE_UP, FOLLOWS = 0.4, 0.3
 #: A worn camera and the marker that locates it.
 WORN_RGB = (255, 130, 0)
+#: Shown until the marker is placed: often it is in a fixed camera's image, but cut.
+PLACE_MARKER = ("**The worn camera is not used yet.** Lay the marker where a fixed camera sees it "
+                "whole, its white border too, and leave it still.")
 
 
 def hand_points(hands):
@@ -106,6 +109,7 @@ class LiveView(LivePage):
         if worn_matrix is not None:
             self.camera_ids.append("worn")       # its image's label; it is no fixed camera
             self._worn_status = self.server.gui.add_text("worn camera", "", disabled=True)
+            self._worn_help = self.server.gui.add_markdown(PLACE_MARKER)
             self._worn = self.server.scene.add_camera_frustum(
                 "/cameras/worn", fov=2 * np.arctan2(worn_matrix[1, 2], worn_matrix[1, 1]),
                 aspect=worn_matrix[0, 2] / worn_matrix[1, 2], scale=0.10, thickness=0.004,
@@ -203,6 +207,7 @@ class LiveView(LivePage):
             else "marker not placed yet" if marker is None else "lost: show it the marker")
         self._worn.visible = pose is not None and not self._close_up.value     # not from inside it
         self._marker.visible = marker is not None
+        self._worn_help.visible = marker is None
         if pose is not None:
             self._worn.wxyz, self._worn.position = wxyz(pose[:, :3].T), -pose[:, :3].T @ pose[:, 3]
         scene = None if worn is None else worn.scene

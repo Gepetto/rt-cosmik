@@ -96,7 +96,7 @@ class HumanSolver:
         self._seed_markers = None
         # For fit_residual: its own data, so callers' self.data is left alone.
         self._fit_data = None
-        self._tracked_frames = None
+        self._judged = self._tracked_frames = None
 
     # -- properties -------------------------------------------------------
 
@@ -188,8 +188,11 @@ class HumanSolver:
 
         self.data = self.model.createData()
         self._fit_data = self.model.createData()
-        self._tracked_frames = [self.model.getFrameId(marker)
-                                for marker in self.settings.keys_to_track_list]
+        # With hands, the body's landmarks of them weigh little in the fit (HandFit), which
+        # leaves them far, 6 to 11 cm on lab recordings: they would hide how well it fits.
+        self._judged = [marker for marker in self.settings.keys_to_track_list
+                        if self._hand_fit is None or marker[1:] not in ("THU", "MID", "PIN")]
+        self._tracked_frames = [self.model.getFrameId(marker) for marker in self._judged]
         self.calibrated = True
         self.logger.info("[INFO] Model calibration finished, ready to process...")
         return q
@@ -242,7 +245,8 @@ class HumanSolver:
         """How far the model in posture ``q`` is from this frame's tracked markers.
 
         Returns:
-            float: the root mean square, over ``settings.keys_to_track_list``, of
+            float: the root mean square, over ``settings.keys_to_track_list`` (without
+            the body's three landmarks of each hand when the hands are fitted), of
             the distance in metres between each marker of the model and its
             measurement in ``mks_dict``.
         """
@@ -251,7 +255,7 @@ class HumanSolver:
         pin.framesForwardKinematics(self.model, self._fit_data, np.asarray(q, dtype=float))
         model = np.array([self._fit_data.oMf[frame].translation
                           for frame in self._tracked_frames])
-        measured = np.array([mks_dict[marker] for marker in self.settings.keys_to_track_list])
+        measured = np.array([mks_dict[marker] for marker in self._judged])
         return float(np.sqrt(np.mean(np.sum((model - measured) ** 2, axis=1))))
 
     def step(self, mks_dict, advance=1, touches=None):

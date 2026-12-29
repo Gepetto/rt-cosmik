@@ -255,6 +255,17 @@ def robot_frame(points):
     return frame_from_directions(origin, origin - (second_a + second_b) / 2, first_a - origin)
 
 
+def off_square(points):
+    """How far from square the 4 pointed positions of :func:`robot_frame` are (deg): the
+    worst angle, less 90, between a pair's line and the line joining the two pairs' middles,
+    which is x. 0 on a base pointed right; x turns with a point pointed wrong."""
+    first_a, first_b, second_a, second_b = np.asarray(points, dtype=float)
+    x = (first_a + first_b) / 2 - (second_a + second_b) / 2
+    cosines = [abs(line @ x) / (np.linalg.norm(line) * np.linalg.norm(x))
+               for line in (first_a - first_b, second_a - second_b)]
+    return float(np.degrees(np.arcsin(min(max(cosines), 1.0))))
+
+
 def invert_pose(R, T):
     """Given ``p_b = R @ p_a + T``, the ``(R, T)`` of ``p_a = R @ p_b + T``."""
     R = np.asarray(R, dtype=float).reshape(3, 3)

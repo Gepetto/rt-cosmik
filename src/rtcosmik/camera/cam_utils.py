@@ -3,6 +3,7 @@ calibration (``cameras.yaml``, by USB port), and their recordings.
 
 The calibration's own files are :mod:`rtcosmik.calibration.files`'s.
 """
+import glob
 import logging
 import os
 import subprocess
@@ -277,7 +278,9 @@ def select_live_cameras(config_path, camera_ids):
 
 def recorded_videos(folder, camera_ids):
     """Each camera's recording in ``folder``: ``camera_<id>.mp4``, as datasets
-    have them, or else ``camera_<id>.mkv``, as a live session records them.
+    have them, or else ``camera_<id>.mkv``, as a live session records them. What a camera
+    recorded after it was unplugged and plugged back (``camera_<id>.2.mkv``, ...) is not
+    read, and the log says so.
 
     Raises:
         FileNotFoundError: a camera has neither; they are all listed.
@@ -289,4 +292,10 @@ def recorded_videos(folder, camera_ids):
     if missing:
         raise FileNotFoundError(f"missing recordings in {folder}: " + ", ".join(
             f"camera_{camera}.mp4 (or .mkv)" for camera in missing))
+    for camera, path in zip(camera_ids, found):
+        later = sorted(glob.glob(os.path.join(glob.escape(str(folder)), f"camera_{camera}.[0-9]*.mkv")))
+        if later and path.endswith(".mkv"):
+            LOGGER.warning("[CAP] camera %s was unplugged during this recording: what it recorded "
+                           "afterwards (%s) is not read, and all cameras stop where its first part "
+                           "ends", camera, ", ".join(map(os.path.basename, later)))
     return found

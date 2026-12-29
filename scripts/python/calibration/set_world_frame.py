@@ -34,13 +34,15 @@ from rtcosmik.calibration.files import (
     chain_relative_poses, foreign_world_poses, foreign_world_poses_message, intrinsics_path,
     load_cam_params, save_world_pose)
 from rtcosmik.calibration.world_frame import (
-    HOLD, WandHold, expected_marker, ground_frame, invert_pose, robot_frame, several_markers,
+    HOLD, WandHold, expected_marker, ground_frame, invert_pose, off_square, robot_frame, several_markers,
     wand_corners, wand_corners_in_images, wand_detector, wand_pose_in_camera, wand_positions)
 
 CHECK_AXIS_LENGTH = 0.1  # m, axes drawn on the check image
 # px rms between the corners a camera saw and the marker all of them agree on:
 # a few tenths on a sound rig, over 1 with a camera turned by a degree.
 DISAGREEMENT_WARN_PX = 1.0
+# deg from square, for the robot's 4 positions: 1 cm off on lines 20 cm long is 3.
+OFF_SQUARE_WARN = 5.0
 
 # frame -> (construction, what to point at in turn, description)
 FRAMES = {
@@ -177,6 +179,10 @@ def capture(root, camera_ids, images_root, positions, intrinsics):
                 following = (f"; next, {saved + 1}: {positions[saved]}"
                              if saved < len(positions) else "")
                 print(f"\a  saved position {saved} of {len(positions)}{following}")
+                blind = [f"camera_{camera_id}" for camera_id, found in markers.items() if found is None]
+                if blind:
+                    print(f"  warning: {', '.join(blind)} did not see the wand there, and will not "
+                          f"count for any position: press u and hold it where every camera sees it")
             cv2.imshow("world frame", draw_capture(frames, camera_ids, detections, intrinsics,
                                                    positions, saved, hold.progress(now),
                                                    now < flash_until))
@@ -308,6 +314,10 @@ def main():
     if max(errors.values()) > DISAGREEMENT_WARN_PX:
         print("  warning: the cameras disagree on where the wand is. Either a camera moved since "
               "it was calibrated, or wand_marker_size is not the marker's.")
+
+    if args.robot and off_square(points) > OFF_SQUARE_WARN:
+        print(f"  warning: the 4 positions are {off_square(points):.0f} deg from square, and turn the "
+              f"frame as much: point 1 and 2, then 3 and 4, straight across the base, and do it again.")
 
     # The frame is built in the reference camera's coordinates; the camera in
     # the world is its inverse.
