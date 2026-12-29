@@ -10,6 +10,8 @@ LANDMARKS_RGB = (230, 38, 38)
 #: The hands' joints (FrameResult.hands): smaller than the landmarks, being a
 #: few centimetres apart.
 HANDS_RGB, HANDS_SIZE = (38, 120, 230), 0.01
+#: The close-up of the hands: from how far (m), and how long it takes to follow them (s).
+CLOSE_UP, FOLLOWS = 0.4, 0.3
 #: A worn camera and the marker that locates it.
 WORN_RGB = (255, 130, 0)
 
@@ -17,6 +19,17 @@ WORN_RGB = (255, 130, 0)
 def hand_points(hands):
     """A frame's hand joints, (42, 3) in the world frame, or None without hands."""
     return None if hands is None else hands.points
+
+
+#: What makes a browser's point of view, in the order it is set: moving it moves ``look_at``.
+_VIEW = ("fov", "up_direction", "position", "look_at")
+
+
+def _look(camera, **view):
+    """Give a browser's ``camera`` the point of view ``view`` (:data:`_VIEW`)."""
+    for name in _VIEW:
+        if name in view:
+            setattr(camera, name, view[name])
 
 
 class LivePage(Page):
@@ -73,6 +86,9 @@ class LiveView(LivePage):
         self._fingers = None    # its finger angles drawn, with hands (held_fingers)
         self._status = self.server.gui.add_text("status", "waiting for a person", disabled=True)
         self._reba = self.server.gui.add_text("REBA", "", disabled=True)
+        self._close_up = None   # the box that asks for it: from the worn camera, or once a frame had hands
+        self._looked_at = None  # what it looks at, and when that was
+        self._before = {}       # client id -> its point of view before (_VIEW)
         self._worn = None       # the worn camera, with one
         if worn_matrix is not None:
             self.camera_ids.append("worn")       # its image's label; it is no fixed camera
@@ -81,6 +97,8 @@ class LiveView(LivePage):
                 "/cameras/worn", fov=2 * np.arctan2(worn_matrix[1, 2], worn_matrix[1, 1]),
                 aspect=worn_matrix[0, 2] / worn_matrix[1, 2], scale=0.10, thickness=0.004,
                 color=WORN_RGB, visible=False)
+            self._worn_matrix = worn_matrix
+            self._close_up = self.server.gui.add_checkbox("seen from the worn camera", False)
             self._show_scene = self.server.gui.add_checkbox("worn camera's scene", True)
             self._scene = self.server.scene.add_point_cloud(
                 "/scene", np.zeros((0, 3), np.float32), WORN_RGB, point_size=0.004,
@@ -116,7 +134,50 @@ class LiveView(LivePage):
                 self.set_points("hands", hand_points(result.hands), HANDS_RGB, HANDS_SIZE)
             if self._worn is not None:
                 self._place_worn(worn, marker)
+        self._look_closer(hand_points(result.hands), None if worn is None else worn.pose, captured)
         self.show_images(images, captured, worn)
+
+    def _look_closer(self, points, worn_pose, captured):
+        """With its box ticked, every browser's point of view is the worn camera's, or
+        without one a close-up that follows the hands (``points``, :func:`hand_points`)
+        and turns and zooms with the mouse. Unticked, it goes back to where it was."""
+        if self._close_up is None:
+            if points is None:
+                return
+            self._close_up = self.server.gui.add_checkbox("close-up of the hands", False,
+                                                          order=self._reba.order + 0.5)
+        clients = self.server.get_clients()
+        if not self._close_up.value:
+            for client, before in self._before.items():
+                if client in clients:
+                    _look(clients[client].camera, **before)
+            self._before, self._looked_at = {}, None
+            return
+        new = [client for client in clients if client not in self._before]
+        self._before.update({client: {name: np.copy(getattr(clients[client].camera, name)) for name in _VIEW}
+                             for client in new})
+        if self._worn is not None:
+            if worn_pose is not None:
+                R, centre, K = worn_pose[:, :3], -worn_pose[:, :3].T @ worn_pose[:, 3], self._worn_matrix
+                for handle in clients.values():
+                    _look(handle.camera, fov=2 * np.arctan2(K[1, 2], K[1, 1]), up_direction=-R[1],
+                          position=centre, look_at=centre + CLOSE_UP * R[2])
+            return
+        seen = [] if points is None else [hand.mean(axis=0) for hand in (points[:21], points[21:])
+                                          if np.isfinite(hand).all()]
+        if seen:
+            middle = np.mean(seen, axis=0)
+            if self._looked_at is not None:
+                last, then = self._looked_at
+                middle = last + (middle - last) * (1 - np.exp(-max(captured - then, 0.0) / FOLLOWS))
+            self._looked_at = middle, captured
+        if self._looked_at is None:
+            return
+        for client, handle in clients.items():
+            away = np.subtract(handle.camera.position, handle.camera.look_at)    # as the mouse left it
+            if client in new:
+                away *= CLOSE_UP / np.linalg.norm(away)
+            _look(handle.camera, position=self._looked_at[0] + away, look_at=self._looked_at[0])
 
     def _place_worn(self, worn, marker):
         """The worn camera, the scene it is followed by and the marker where they are;
@@ -127,7 +188,8 @@ class LiveView(LivePage):
             else {"marker": "located by the marker", "scene": "followed by the scene"}[worn.by]
             if pose is not None
             else "marker not placed yet" if marker is None else "lost: show it the marker")
-        self._worn.visible, self._marker.visible = pose is not None, marker is not None
+        self._worn.visible = pose is not None and not self._close_up.value     # not from inside it
+        self._marker.visible = marker is not None
         if pose is not None:
             self._worn.wxyz, self._worn.position = wxyz(pose[:, :3].T), -pose[:, :3].T @ pose[:, 3]
         scene = None if worn is None else worn.scene
