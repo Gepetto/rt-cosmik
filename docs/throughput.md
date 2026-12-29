@@ -86,11 +86,12 @@ medians after the first 10 s:
 
 | Recording | Preset | Turns/s | Camera frames processed | Hands ms | IK ms |
 |---|---|---|---|---|---|
-| lab, 2 cameras | `"budget"` | 63 | 100 % | 7.7 | 3.5 |
+| lab, 2 cameras | `"budget"` | 51 | 100 % | 8.3 | 4.5 |
+| lab, 1 camera and a worn one | `"budget"` | 50 | 99 % | 8.7 | 4.7 |
 | lab, 2 cameras | `"standard"` | 21 | 50 % | 11.8 | 25 |
-| the sample, 4 cameras | `"budget"` | 28 | 70 % | 22 | 4.0 |
+| the sample, 4 cameras | `"budget"` | 26 | 62 % | 23 | 5.3 |
 
-With four cameras the hands take more than half of a turn (22 of 36 ms), and the
+With four cameras the hands take more than half of a turn (23 of 38 ms), and the
 pipeline falls below the cameras' 40 fps: with four cameras, set `hand_estimator = None`
 to keep every image. With hands, keep `"budget"`, or at least `N = 2`.
 
