@@ -1,11 +1,13 @@
 """The hand stream: FAH's hands in each view, as the tracked person's hands in the world."""
+from types import SimpleNamespace
+
 import cv2
 import numpy as np
 import pytest
 
 from rtcosmik.calibration import Calibration
 from rtcosmik.front_end import Views
-from rtcosmik.hands.stream import HAND_MARKERS, HandStream
+from rtcosmik.hands.stream import HAND_MARKERS, HandFilter, Hands, HandStream
 
 K = np.array([[700.0, 0.0, 640.0], [0.0, 700.0, 360.0], [0.0, 0.0, 1.0]])
 QUARTER = np.array([[0.0, -1.0, 0.0], [1.0, 0.0, 0.0], [0.0, 0.0, 1.0]])
@@ -521,3 +523,29 @@ def test_hands_seen_through_a_lens_land_where_they_are():
 
     np.testing.assert_allclose(hands.points, np.vstack([right, left]), atol=1e-6)
     assert (hands.err_px < 1e-3).all()
+
+
+def test_a_finger_that_bends_fast_is_not_smoothed_away():
+    # The index's middle joint, to and fro three times a second: its bend, once smoothed
+    # with the default filter, is one camera frame late at most and keeps most of its size.
+    settings = SimpleNamespace(fs=40, filter_type="one_euro", one_euro_min_cutoff=1.0,
+                               one_euro_beta=5.0, marker_names=BODY)
+    smooth, body, t = HandFilter(BODY, settings), np.zeros((len(BODY), 3)), np.arange(160) / 40
+    bend = np.radians(45 - 35 * np.cos(2 * np.pi * 3 * t))
+    knuckle, middle = SHAPE[5], SHAPE[6]
+    along = (middle - knuckle) / np.linalg.norm(middle - knuckle)
+    smoothed = []
+    for angle in bend:
+        joints = SHAPE.copy()
+        for k, length in ((7, 0.025), (8, 0.045)):
+            joints[k] = middle + length * (np.cos(angle) * along + np.sin(angle) * np.array([0.0, 0.0, 1.0]))
+        hands = Hands(points=np.vstack([joints, np.full((21, 3), np.nan)]), views=np.array([1, 0]),
+                      err_px=np.full(2, np.nan))
+        p = smooth(hands, body, body).points
+        a, b = p[6] - p[5], p[7] - p[6]
+        smoothed.append(np.arccos(a @ b / np.linalg.norm(a) / np.linalg.norm(b)))
+    smoothed = np.array(smoothed)
+
+    late = {k: np.sqrt(np.mean((smoothed[80 + k:150 + k] - bend[80:150]) ** 2)) for k in range(5)}
+    assert min(late, key=late.get) <= 1
+    assert np.ptp(smoothed[80:]) > 0.8 * np.ptp(bend[80:])

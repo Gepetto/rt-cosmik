@@ -102,6 +102,9 @@ class MarkerFilter:
     the One-Euro filter of ``settings.one_euro_min_cutoff`` and
     ``settings.one_euro_beta`` (:class:`~rtcosmik.filtering.one_euro.OneEuro`).
 
+    ``together``: the One-Euro filter gives every marker the fastest one's cutoff,
+    and they keep their shape.
+
     :class:`IIR` is stateful -- every call advances ``past_zi`` by as many
     samples as it is handed -- so it must be fed exactly one new sample per
     frame. Handing it a buffer of the last N frames instead re-feeds N-1
@@ -125,7 +128,7 @@ class MarkerFilter:
     Butterworth lagged 80 ms instead of 33.
     """
 
-    def __init__(self, marker_count, settings):
+    def __init__(self, marker_count, settings, together=False):
         self.marker_count = marker_count
         self.channels = 3 * marker_count
         names = list(getattr(settings, "marker_names", ()))
@@ -134,7 +137,7 @@ class MarkerFilter:
         self._last = None
         if settings.filter_type == "one_euro":
             self.one_euro = OneEuro(settings.fs, settings.one_euro_min_cutoff,
-                                    settings.one_euro_beta)
+                                    settings.one_euro_beta, together)
             return
         self.iir = IIR(num_channel=self.channels,
                        sampling_frequency=settings.fs)

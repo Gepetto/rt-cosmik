@@ -155,7 +155,9 @@ motion capture (10.7° RMSE either way), 42 % less jitter from frame to frame,
 and the same alignment in time to the motion capture. Behind the fused
 landmarks it lags about 15 ms, the Butterworth about 35 ms. With
 `one_euro_beta = 0` instead, the person lagged three frames more. The hands
-(`hand_estimator`) take the same filter as the body.
+(`hand_estimator`) take the same filter as the body; with the One-Euro filter,
+all of a hand's joints get the cutoff of the fastest, with twice `one_euro_beta`,
+since fingers move fast over short distances.
 
 Both filters step once per camera frame, at `fs`. When a live run falls behind
 the cameras and processes only one frame in two or three, they still step

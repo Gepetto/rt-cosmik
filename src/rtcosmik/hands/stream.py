@@ -6,6 +6,7 @@ joints each (:data:`HAND_MARKERS`), with how many views saw each hand and how
 well those views agree. :class:`HandFilter` low-passes them as the body's
 landmarks are, in step with them.
 """
+import copy
 import logging
 from typing import NamedTuple, Optional
 
@@ -23,6 +24,12 @@ HAND_MARKERS = tuple(name for side in "RL" for name in
                      [f"{side}HAND_WRIST"] + [f"{side}{finger}{k}" for finger in FINGERS
                                               for k in range(1, 5)])
 JOINTS = 21
+#: How much more the hands' One-Euro cutoff rises with speed than the body's
+#: (``one_euro_beta``): a finger travels little, so slowly even when it bends fast. Of a
+#: finger to and fro three times a second it keeps 85 %, against 75 % at the body's and
+#: 41 % each joint on its own; a still fingertip trembles by 1.0 mm, against 0.8 and 0.6
+#: (a lab recording).
+HAND_BETA = 2.0
 #: The joints a hand's length is measured along: the wrist, the middle finger's.
 _LENGTH = [0, 9, 10, 11, 12]
 #: How far a hand's wrist may be from the tracked person's wrist, to be theirs:
@@ -425,8 +432,10 @@ class HandFilter:
     own offset from the fused wrist through a filter of the same settings,
     started on the frame the hand is seen again. With the Butterworth filter,
     linear, that is the hand filtered as the body is; the One-Euro filter (the
-    default) smooths the offset, slower than the body, harder. Either way a
-    hand seen again is in step with the body from its first frame back.
+    default) smooths the offset, slower than the body, harder, and all of a hand's
+    joints alike, by the fastest (:data:`HAND_BETA`): a finger keeps up when it
+    moves fast. Either way a hand seen again is in step with the body from its first
+    frame back.
 
     Args:
         marker_names: the body landmarks, in order, the wrists among them.
@@ -435,7 +444,9 @@ class HandFilter:
 
     def __init__(self, marker_names, settings):
         self._wrists = _side_landmarks(marker_names)
-        self._settings = settings
+        self._settings = copy.copy(settings)
+        if settings.filter_type == "one_euro":
+            self._settings.one_euro_beta = HAND_BETA * settings.one_euro_beta
         self.restart()
 
     def restart(self):
@@ -459,7 +470,7 @@ class HandFilter:
                 self._filters[side] = None
                 continue
             if self._filters[side] is None:
-                self._filters[side] = MarkerFilter(JOINTS, self._settings)
+                self._filters[side] = MarkerFilter(JOINTS, self._settings, together=True)
             joints[:] = markers[wrist].mean(axis=0) + self._filters[side](
                 joints - fused[wrist].mean(axis=0), advance)
         return hands._replace(points=points)
