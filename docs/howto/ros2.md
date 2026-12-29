@@ -51,8 +51,8 @@ ros2 launch rtcosmik_ros start.launch.py cameras:='0 2' subject:=/path/to/person
 
 ([Download the video](../assets/hands/rviz.mp4) if it does not play here. A recording
 of two webcams replayed through the node, with the hands on, and RViz filmed at real
-speed: its 3D view only, turned towards the person. Left, all that is drawn; right, a
-second RViz close to the hands, the capsules unticked.)
+speed, its 3D view only. Left, as it opens; right, a second RViz close to the hands, the
+capsules unticked.)
 
 - **The model**: the URDF scaled to the person, right side red, left side green, trunk and head
   dark blue, with its fingers when the hands are on.
@@ -63,9 +63,9 @@ second RViz close to the hands, the capsules unticked.)
   a few seconds after the person is calibrated. They hide most of the model: untick
   `Collision Capsules` in the `Displays` panel to see it.
 
-RViz opens looking at the world's origin. Turn the view with the left button, move it with
-the middle one and zoom with the wheel; to follow the person, set the view's
-`Target Frame` to `middle_pelvis` in the `Views` panel, or to `right_hand` for a hand.
+RViz opens on the person and follows them. The `Views` panel has three saved views, `The
+person`, `The right hand` and `The left hand`: double-click one to take it. Turn the view
+with the left button, move it with the middle one and zoom with the wheel.
 
 ## Published topics
 

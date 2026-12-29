@@ -10,18 +10,11 @@ Panels:
         - /Collision Poses (Debug)1
       Splitter Ratio: 0.55
     Tree Height: 720
-  - Class: rviz_common/Selection
-    Name: Selection
-  - Class: rviz_common/Tool Properties
-    Name: Tool Properties
-    Splitter Ratio: 0.58
   - Class: rviz_common/Views
     Name: Views
     Expanded:
       - /Current View1
     Splitter Ratio: 0.5
-  - Class: rviz_common/Time
-    Name: Time
 Visualization Manager:
   Class: ""
   Displays:
@@ -130,16 +123,53 @@ Visualization Manager:
       Focal Point:
         X: 0
         Y: 0
-        Z: 1
+        Z: 0
       Focal Shape Fixed Size: true
       Focal Shape Size: 0.05
       Invert Z Axis: false
       Name: Current View
       Near Clip Distance: 0.01
-      Pitch: 0.6
-      Target Frame: <Fixed Frame>
+      Pitch: 0.3
+      Target Frame: middle_pelvis
       Value: Orbit (rviz_default_plugins)
       Yaw: 0.8
+    Saved:
+      - Class: rviz_default_plugins/Orbit
+        Distance: 3
+        Focal Point:
+          X: 0
+          Y: 0
+          Z: 0
+        Name: The person
+        Near Clip Distance: 0.01
+        Pitch: 0.3
+        Target Frame: middle_pelvis
+        Value: Orbit (rviz_default_plugins)
+        Yaw: 0.8
+      - Class: rviz_default_plugins/Orbit
+        Distance: 0.6
+        Focal Point:
+          X: 0
+          Y: 0
+          Z: 0
+        Name: The right hand
+        Near Clip Distance: 0.01
+        Pitch: 0.3
+        Target Frame: right_hand
+        Value: Orbit (rviz_default_plugins)
+        Yaw: 0.8
+      - Class: rviz_default_plugins/Orbit
+        Distance: 0.6
+        Focal Point:
+          X: 0
+          Y: 0
+          Z: 0
+        Name: The left hand
+        Near Clip Distance: 0.01
+        Pitch: 0.3
+        Target Frame: left_hand
+        Value: Orbit (rviz_default_plugins)
+        Yaw: 0.8
 Window Geometry:
   Height: 900
   Width: 1400
