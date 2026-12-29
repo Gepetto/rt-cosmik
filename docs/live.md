@@ -27,7 +27,8 @@ image ten times a second, with the landmarks (red) drawn on it: they should
 stay on the person in **every** image. If they are off in one image only, that
 camera's calibration is wrong or it has moved. While nobody is tracked, the
 status is `lost` and the body is not drawn. Drag with the mouse to turn the 3D
-view, and scroll to zoom. With the hands, tick `close-up of the hands`: the view
+view, and scroll to zoom. With the hands, each hand's joints are in blue, and the
+body's three landmarks of a hand that is seen are not drawn; tick `close-up of the hands`: the view
 then follows them. With a [worn camera](#a-worn-camera), tick `seen from the worn
 camera`: the view is then the camera's own, to compare with its image.
 

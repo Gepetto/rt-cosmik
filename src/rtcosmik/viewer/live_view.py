@@ -21,6 +21,19 @@ def hand_points(hands):
     return None if hands is None else hands.points
 
 
+def body_points(markers, hands):
+    """The landmarks to draw, (J, 3) in the world frame, or None: without the body's
+    three of a hand whose own joints are seen (``hands``), which they would cover."""
+    points = hand_points(hands)
+    if markers is None or points is None:
+        return markers
+    shown = np.array(markers, dtype=float)
+    for side, joints in (("R", points[:21]), ("L", points[21:])):
+        if np.isfinite(joints).all():
+            shown[[settings.marker_names.index(side + name) for name in ("THU", "MID", "PIN")]] = np.nan
+    return shown
+
+
 #: What makes a browser's point of view, in the order it is set: moving it moves ``look_at``.
 _VIEW = ("fov", "up_direction", "position", "look_at")
 
@@ -128,7 +141,7 @@ class LiveView(LivePage):
             # A lost frame: the last person is not left on the page as if measured.
             if self.person is not None:
                 self.person.pose(result.q, self._fingers)
-            self.set_points("landmarks", result.markers, LANDMARKS_RGB)
+            self.set_points("landmarks", body_points(result.markers, result.hands), LANDMARKS_RGB)
             # Once a frame had hands; a run without them shows what it did before.
             if result.hands is not None or "hands" in self._points:
                 self.set_points("hands", hand_points(result.hands), HANDS_RGB, HANDS_SIZE)

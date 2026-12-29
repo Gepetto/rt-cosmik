@@ -10,7 +10,7 @@ import numpy as np
 from viser import uplot
 
 from rtcosmik.viewer.comfi_scene import Room
-from rtcosmik.viewer.live_view import HANDS_RGB, HANDS_SIZE, LANDMARKS_RGB, hand_points
+from rtcosmik.viewer.live_view import HANDS_RGB, HANDS_SIZE, LANDMARKS_RGB, body_points, hand_points
 from rtcosmik.viewer.page import JPEG_QUALITY, Page, calibrated_body, finite_points, held_fingers
 from rtcosmik.viewer.timeline import Timeline
 
@@ -114,10 +114,10 @@ class RunView(Page):
             self._fingers = None if result.calibrated_model.hand_model is None else held_fingers(None, None)
         if self._fingers is not None:
             self._fingers = held_fingers(result.fingers, self._fingers)
-        seconds = frame / self.fs
+        seconds, landmarks = frame / self.fs, body_points(result.markers, result.hands)
         if images is not None and seconds >= self._images_due:
             self._images_due = seconds + 1.0 / IMAGES_PER_S - 0.5 / self.fs
-            points = [finite_points(result.markers, LANDMARKS_RGB),
+            points = [finite_points(landmarks, LANDMARKS_RGB),
                       finite_points(hand_points(result.hands), HANDS_RGB)]
             self._newest = {index: _jpeg(self.with_points(index, image, points))
                             for index, image in enumerate(images) if image is not None}
@@ -127,7 +127,7 @@ class RunView(Page):
         self._scores.append(reba)
         self._angles.append(np.full(self._joints, np.nan) if result.q is None
                             else np.degrees(np.asarray(result.q[7:], dtype=float)))
-        self.timeline.add(frame, _State(result.status.name.lower(), result.q, result.markers,
+        self.timeline.add(frame, _State(result.status.name.lower(), result.q, landmarks,
                                         reba, self._newest, hand_points(result.hands),
                                         self._fingers))
         if time.monotonic() - self._plotted > PLOT_PERIOD:

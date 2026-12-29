@@ -99,6 +99,8 @@ def test_the_hands_seen_are_drawn_beside_the_landmarks(view):
                           hands=Hands(hands, np.array([2, 0]), np.array([0.5, np.nan]))),
               [IMAGE, IMAGE], START + 0.025)
     np.testing.assert_allclose(view._points["hands"][0].points, hands[:21], atol=1e-6)
+    # The body's three landmarks of that hand would cover it; the left hand's stay.
+    assert len(view._points["landmarks"][0].points) == len(MARKERS) - 3
 
     view.show(FrameResult(FrameStatus.LOST), [IMAGE, IMAGE], START + 0.05)
     assert len(view._points["hands"][0].points) == 0
