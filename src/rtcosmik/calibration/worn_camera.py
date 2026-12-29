@@ -29,6 +29,9 @@ SAME_DEG = 1.0
 #: The marker's corners are found to a fraction of a pixel: past this error (rms, px),
 #: something else was taken for one, or hides it.
 MAX_PX = 3.0
+#: In the worn camera's image, close by, they fit a square to 0.1 % of its side. Past this
+#: share of it, and this error (rms, px), a hand covers one: the camera would be centimetres off.
+MISFIT, MISFIT_PX = 0.006, 0.9
 #: How long after a pose (s) it still tells two tilts apart. A head turns at some
 #: 40 deg/s (95th percentile on COMFI), and the two tilts are often 30 deg apart.
 RECENT = 0.2
@@ -118,7 +121,8 @@ class WornCamera:
 
     A square seen alone has two likely tilts, mirrored; close by, its
     perspective tells them apart. Where it does not, the one nearer to the last
-    pose is taken, if that is recent, and otherwise neither.
+    pose is taken, if that is recent, and otherwise neither. Corners that make
+    no square give none (:data:`MISFIT`): a hand covers one.
 
     Args:
         camera_matrix, dist_coeffs: its calibration (``dist_coeffs`` or None).
@@ -145,6 +149,9 @@ class WornCamera:
         corners = np.asarray(corners, dtype=float).reshape(4, 2)
         likely = _likely(marker_fits([(corners, self._camera, (np.eye(3), np.zeros(3)))],
                                      iterations=FITTED))
+        side = np.linalg.norm(corners - np.roll(corners, 1, axis=0), axis=1).mean()
+        if likely and likely[0][2] > max(MISFIT * side, MISFIT_PX):
+            return None
         poses = [np.c_[R @ marker.R.T, t - R @ marker.R.T @ marker.t] for R, t, _ in likely]
         if len(poses) > 1:
             poses = ([min(poses, key=lambda pose: _turn(pose[:, :3], self._last[:, :3]))]

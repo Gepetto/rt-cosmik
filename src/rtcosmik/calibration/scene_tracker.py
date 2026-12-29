@@ -10,7 +10,7 @@ the map refined over the last keyframes (bundle adjustment). The person's hands 
 arms are hidden from it, and what moves in the scene drops out of the map.
 
 On OakInk2 (8 people seated, hands at work, 848 x 480 at 30 fps), the marker seen in
-the first 3 s only, the camera is 0.8 deg and 9 mm off (median) more than 10 s after it.
+the first 3 s only, the camera is 0.8 deg and 7 mm off (median) more than 10 s after it.
 """
 from concurrent.futures import Future, ThreadPoolExecutor
 from typing import NamedTuple, Optional
@@ -33,9 +33,10 @@ MARKER_WEIGHT = 50.0
 #: at least ``FEW`` points of the scene surely do, but once it has so this long (s): a corner
 #: hidden, or the marker pushed, and one image would move the whole map.
 DOUBT_TURN, DOUBT_MOVE, DOUBT = 2.0, 0.02, 0.25
-#: A new point is first put on the marker's plane, the work surface, this sure of it
-#: (m); out of its reach (m along the ray), at ``FAR``, sure of nothing.
-SURFACE, REACH, FAR, FAR_SURE = 0.05, (0.15, 1.6), 1.8, 0.8
+#: A new point is first put on the marker's plane, the work surface, this sure of it (m)
+#: up to ``AROUND`` it (m), and less and less farther, where the table may end and the
+#: floor be seen; out of its reach (m along the ray), at ``FAR``, sure of nothing.
+SURFACE, AROUND, REACH, FAR, FAR_SURE = 0.05, 0.2, (0.15, 1.6), 1.8, 0.8
 #: A point agrees with a pose within this many standard deviations of where it lands.
 AGREES = 3.0
 #: No pose from fewer points than this, nor from points all along a line (px, their
@@ -583,7 +584,9 @@ class SceneTracker:
         depth = (marker.t - eye) @ up / np.where(np.abs(slope) < 1e-6, 1e-6, slope)
         far = ~((depth > REACH[0]) & (depth < REACH[1]))
         depth = np.where(far, FAR, depth)
-        sure = np.where(far, FAR_SURE, SURFACE / np.maximum(np.abs(slope) / length, 0.25))
+        away = np.linalg.norm(eye + rays * depth[:, None] - marker.t, axis=1)
+        surface = np.minimum(SURFACE * np.maximum(away / AROUND, 1) ** 2, FAR_SURE)
+        sure = np.where(far, FAR_SURE, surface / np.maximum(np.abs(slope) / length, 0.25))
         rays = rays / length[:, None]
         along = rays[:, :, None] * rays[:, None]
         at, fresh = eye + rays * (depth * length)[:, None], np.zeros(len(new))

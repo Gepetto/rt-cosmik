@@ -39,11 +39,14 @@ def paint(image, picture, centre, side, pose):
     image[there > 127] = cv2.warpPerspective(picture, H, SIZE, flags=cv2.INTER_AREA)[there > 127]
 
 
-def photo(pose, mat=MAT, book=None, distortion=None):
-    """What the camera sees: a mat on the table, None without, and something at ``book``."""
+def photo(pose, mat=MAT, book=None, floor=None, distortion=None):
+    """What the camera sees: a mat on the table, None without, and something at ``book``;
+    with a ``floor`` around it, a table half as wide."""
     image = np.full(SIZE[::-1], GREY, np.uint8)
+    if floor is not None:
+        paint(image, floor, WORK * [1, 1, 0], 3.0, pose)
     if mat is not None:
-        paint(image, mat, WORK, 0.9, pose)
+        paint(image, mat, WORK, 0.9 if floor is None else 0.45, pose)
     if book is not None:
         paint(image, BOOK, np.asarray(book), 0.22, pose)
     if distortion is not None:                          # through the lens: where each pixel's ray lands
@@ -81,6 +84,16 @@ def test_the_camera_is_followed_after_the_marker_is_gone(distortion):
               zip(AFTER, follow(scene, AFTER, distortion=distortion))]
 
     assert np.max(errors, axis=0)[0] < 1.0 and np.max(errors, axis=0)[1] < 0.01
+
+
+def test_the_floor_around_a_small_table_is_not_taken_for_its_top():
+    scene, floor = tracker(), texture(2, 2000)
+    follow(scene, START, marker=True, floor=floor)
+
+    errors = [off(pose, head(t)) for t, pose in zip(AFTER, follow(scene, AFTER, floor=floor))]
+
+    assert np.max(errors, axis=0)[1] < 0.03
+    assert np.percentile(scene.points[:, 2], 10) < 0.4      # points of the floor, down there
 
 
 def test_nothing_is_known_before_the_marker():

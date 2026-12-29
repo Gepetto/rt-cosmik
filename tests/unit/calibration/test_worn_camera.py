@@ -110,3 +110,11 @@ def test_something_else_taken_for_the_marker_gives_no_pose(marker):
     corners = seen(looking(MARKER_T + [0.05, -0.55, 0.4], MARKER_T))
     corners[2] += 25.0          # a corner on a finger
     assert WornCamera(K, DISTORTION, fs=40).pose(corners, marker) is None
+
+
+def test_a_marker_with_a_corner_under_a_hand_gives_no_pose(marker):
+    # The detector then puts that corner beside: 6 px here, and the camera would be 2 cm off.
+    corners = seen(looking(MARKER_T + [0.0, -0.45, 0.45], MARKER_T))
+    assert WornCamera(K, DISTORTION, fs=40).pose(corners, marker) is not None
+    corners[1] += [5.0, -3.5]
+    assert WornCamera(K, DISTORTION, fs=40).pose(corners, marker) is None
