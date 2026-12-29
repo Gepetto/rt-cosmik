@@ -273,7 +273,7 @@ def main():
         path = intrinsics_path(root, camera_id)
         if not os.path.isfile(path):
             raise SystemExit(f"missing intrinsics for camera {camera_id}: {path}\n"
-                             f"run scripts/python/calibration/calibrate_cameras.py first")
+                             f"run ./rtcosmik calibrate cameras first")
         intrinsics[camera_id] = load_cam_params(path)
 
     if not args.from_images:

@@ -197,7 +197,7 @@ def test_the_worn_camera_has_its_own_calibration(tmp_path):
 
     np.testing.assert_allclose(matrix, K)
     np.testing.assert_allclose(np.ravel(distortion), DISTORTION)
-    with pytest.raises(FileNotFoundError, match="calibrate_cameras.py --cameras 5 --no-pairs"):
+    with pytest.raises(FileNotFoundError, match="rtcosmik calibrate cameras --cameras 5 --no-pairs"):
         worn_calibration(str(tmp_path), 5)
 
 

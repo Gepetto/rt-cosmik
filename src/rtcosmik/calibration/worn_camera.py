@@ -169,7 +169,7 @@ def worn_calibration(folder, camera_id):
     if not os.path.isfile(path):
         raise FileNotFoundError(
             f"the worn camera {camera_id} is not calibrated: no {path}. Show it the "
-            f"checkerboard: calibrate_cameras.py --cameras {camera_id} --no-pairs")
+            f"checkerboard: ./rtcosmik calibrate cameras --cameras {camera_id} --no-pairs")
     return load_cam_params(path)
 
 

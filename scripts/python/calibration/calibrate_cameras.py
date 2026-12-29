@@ -251,9 +251,9 @@ def main():
 
     print(f"\nWritten under {root}")
     if args.no_pairs and len(cameras) > 1:
-        print("Place the cameras next: scripts/python/calibration/calibrate_from_human.py")
+        print("Place the cameras next: ./rtcosmik calibrate walk")
     else:
-        print("Set the world frame next: scripts/python/calibration/set_world_frame.py")
+        print("Set the world frame next: ./rtcosmik calibrate world")
 
 
 if __name__ == "__main__":
