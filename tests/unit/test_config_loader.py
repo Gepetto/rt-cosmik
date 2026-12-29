@@ -128,6 +128,23 @@ def test_the_documented_defaults_are_the_defaults(doc, least):
     assert documented == {name: defaults[name] for name in documented}
 
 
+@pytest.mark.parametrize("name", sorted(config_loader.CHOICES))
+def test_the_documentation_names_every_choice(name):
+    page = (Path(SETTINGS_PY).parent / "docs" / "configuration.md").read_text(encoding="utf-8")
+    # The Values cell, the third of the setting's row.
+    row = next(line for line in page.splitlines() if line.startswith(f"| `{name}` |"))
+    values = {ast.literal_eval(value) for value in re.findall(r"`([^`]*)`", row.split(" | ")[2])}
+    assert values == set(config_loader.CHOICES[name])
+
+
+def test_the_documentation_names_every_joint_that_can_be_locked():
+    page = (Path(SETTINGS_PY).parent / "docs" / "configuration.md").read_text(encoding="utf-8")
+    section = page.split("### Joints that can be locked")[1].split("\n## ")[0]
+    named = set(re.findall(r"`((?:middle|right)_\w+)`", section))
+    assert named == {joint for joint in config_loader.MODEL_JOINTS if not joint.startswith("left_")}
+    assert {joint.replace("left_", "right_", 1) for joint in config_loader.MODEL_JOINTS} == named
+
+
 def _changes_text(*lines):
     """A settings file written as settings.py is: ``lines`` under ``class Settings``."""
     body = "".join(f"    {line}\n" for line in lines) or "    pass\n"

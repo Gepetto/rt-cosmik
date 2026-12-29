@@ -11,11 +11,11 @@ Offline runs write to `output/<participant>/<task>/<variant>/` (see
 
 | File | Written by | Contents |
 |---|---|---|
-| `joint_angles.csv` | all runs | The model's configuration, one row per processed frame |
-| `markers.csv` | all runs | The fused 3D landmarks, one row per processed frame |
+| `joint_angles.csv` | all runs | The model's configuration, the fingers' with hands, one row per processed frame |
+| `markers.csv` | all runs | The fused 3D landmarks, and with hands each hand's 21 joints, one row per processed frame |
 | `reba.csv` | all runs | The posture REBA score, one row per processed frame |
 | `run_info.json` | offline runs | The configuration of the run, the person's calibrated model, and `"interrupted": true` if Ctrl-C stopped it |
-| `camera_<id>.mkv` | live runs, with `SAVE_VID` | Each camera's video, a copy of the stream the camera sent |
+| `camera_<id>.mkv` | live runs, with `SAVE_VID` | Each camera's video, a worn one's too, a copy of the stream the camera sent |
 | `camera_<id>_times.txt` | with each `camera_<id>.mkv` | The capture time of each image of the video, in milliseconds since 1970-01-01 UTC, one a line. The cameras do not start recording together: keep this file with its video, to read them back in step |
 
 In live runs, the CSV files start with one frame counter per camera, `Frame_0`,
@@ -33,7 +33,7 @@ a recording can be resampled and its gaps measured.
 ## `joint_angles.csv`
 
 43 columns of configuration (the pelvis position and orientation, then 36
-joint angles), then the [frame's status](#frame-status).
+joint angles), with hands 40 finger angles, then the [frame's status](#frame-status).
 
 | Columns | Unit | Meaning |
 |---|---|---|
@@ -78,7 +78,8 @@ left's: `<Side>_<Digit>_<joint>_<motion>[rad]`, such as
 On both hands flexion is positive, a finger's abduction is positive towards the
 little finger, and the thumb's is positive palmarly. All at 0, the hand is flat,
 the fingers parallel, and the thumb in a fixed rest posture, its metacarpal 48°
-out of the palm: a thumb against the palm has a CMC abduction near -48°.
+out of the palm: a thumb against the palm has a CMC abduction near -48°
+([The hand model](#the-hand-model), with a picture).
 A hand's 20 angles are `nan` on a frame where not all of its 21 joints were
 seen, and on `lost` frames: the inverse kinematics holds an unseen hand's
 fingers, but they are not written. The hands also move the body's wrist and
@@ -204,15 +205,17 @@ into account.
 ## The human model
 
 <p align="center">
-  <img src="assets/model.png" width="420" alt="The whole-body model in its neutral posture, with each joint and its number of degrees of freedom: cervical 3, clavicular 1, shoulder 3, thoracic 3, lumbar 2, hip 3, elbow 2, wrist 2, knee 1, ankle 2. Right segments are red, left segments green.">
+  <img src="assets/model.png" width="420" alt="The whole-body model in its neutral posture, with each joint and its number of degrees of freedom: cervical 3, clavicle 1, shoulder 3, thoracic 3, lumbar 2, hip 3, elbow 2, wrist 2, knee 1, ankle 2, and with the hands 20 a hand in the fingers. Right segments are red, left segments green.">
 </p>
 
 RT-COSMIK uses the human model of
 [example-robot-data](https://github.com/Gepetto/example-robot-data/tree/devel/robots/human_description),
 loaded with `example_robot_data.human.HumanLoader`: 16 rigid segments, 36
 revolute joints that follow the recommendations of the International Society of
-Biomechanics, and a free-flyer joint at the pelvis. Right segments are drawn in
-red, left ones in green. In the paper's evaluation the thoracic and wrist joints
+Biomechanics, and a free-flyer joint at the pelvis. With `hand_estimator = "fah"`
+it has fingers too ([The hand model](#the-hand-model)); without, each hand is one
+rigid segment. In the picture, each joint has its number of degrees of freedom and
+its axes: x red, y green, z blue. Right segments are drawn in red, left ones in green. In the paper's evaluation the thoracic and wrist joints
 were frozen to compare with a baseline that cannot estimate them; RT-COSMIK
 estimates them.
 
@@ -221,6 +224,46 @@ from height, mass and sex with anthropometric tables (Dumas et al. 2007, de Leva
 1996). On the first frame, RT-COSMIK then sets the segment lengths and the
 positions of the landmarks on the segments from the measured landmarks, while
 the person stands still.
+
+### The hand model
+
+![The model's right hand, palm towards the reader, in its zero posture. Left: its joints with their axes and degrees of freedom: for each finger MCP 2, PIP 1 and DIP 1, for the thumb CMC 2, MCP 1 and IP 1, and the wrist's 2, which are the body's. Right: the names of its points in markers.csv: RHAND_WRIST, RTHUMB1 to RTHUMB4 and RINDEX1 to RINDEX4 from the palm to the tip, and the other fingers alike.](assets/hands/hand_model.png)
+
+With `hand_estimator = "fah"` ([Hands and fingers](hands.md)), each hand is a chain
+of fingers under the body's wrist, also from example-robot-data
+(`HumanLoader(..., hands=True)`): a rigid palm, and five digits of three segments,
+with 20 degrees of freedom. The full model then has 76 joint angles, 36 for the body
+and 40 for the fingers.
+
+Each angle is a joint of the model, named `<side>_<digit>_<joint>_<axis>`, such as
+`right_index_pip_Z`; the digits are `thumb`, `index`, `middle`, `ring` and `pinky`.
+The angles stay within these limits:
+
+| Digit | Joint | Name in the model | Motion | Range |
+|---|---|---|---|---|
+| Fingers | Metacarpophalangeal (MCP), the knuckle | `mcp_Z` | Flexion | -40° to 95° |
+| | | `mcp_X` | Abduction, positive towards the little finger | -25° to 25° |
+| | Proximal interphalangeal (PIP) | `pip_Z` | Flexion | -5° to 115° |
+| | Distal interphalangeal (DIP) | `dip_Z` | Flexion | -25° to 90° |
+| Thumb | Carpometacarpal (CMC), its base | `cmc_Z` | Flexion | -45° to 50° |
+| | | `cmc_X` | Abduction, positive out of the palm | -58° to 22° |
+| | Metacarpophalangeal (MCP) | `mcp_Z` | Flexion | -15° to 60° |
+| | Interphalangeal (IP) | `ip_Z` | Flexion | -25° to 90° |
+
+- **Axes.** With the hand flat, x points out of the palm, y towards the wrist, and z
+  to the person's right, on both hands. The thumb's axes are turned with it.
+- **Zero posture.** The one of the picture: the fingers straight and parallel, the
+  thumb open, its metacarpal 48° out of the palm. The `cmc_X` of a thumb lying
+  against the palm is therefore near -48°.
+- **Size.** The hand's length comes from the person's height and sex. Its proportions
+  are those of the hands FAH sees, the same for everybody
+  (`rtcosmik.human_model.hand_chain.HAND_SHAPE`). Nothing of it is measured on the
+  person.
+- **Points.** The 21 points of a hand in `markers.csv` are at the wrist, at the centre
+  of each joint (1 to 3 from the palm) and at the tips (4). The files have where the
+  cameras saw them; the model's own are its frames of the same names.
+
+How the fingers are fitted with the body: [Inverse kinematics](inverse-kinematics.md#hands).
 
 ### Rebuilding the calibrated model
 

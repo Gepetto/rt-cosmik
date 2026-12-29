@@ -84,4 +84,5 @@ several runs, and processing of whole datasets, are covered in
 ## Next
 
 - [Your own cameras](own-cameras.md): calibrate a rig and run live.
+- [Hands and fingers](hands.md): follow the fingers too, off by default.
 - [Overview](overview.md): what each stage of the pipeline does.

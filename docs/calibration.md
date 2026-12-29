@@ -11,6 +11,10 @@ commands:
 
 Joint angles need only the first. Calibrate again when a camera has moved.
 
+A camera the person wears ([A worn camera](live.md#a-worn-camera)) needs only its lens
+calibrated, with the checkerboard; the wand, laid in the scene, then tells where it is
+during the run.
+
 ## The checkerboard
 
 ![The recommended checkerboard: 8 by 7 squares of 108 mm, 864 by 756 mm in all, which makes 7 by 6 inner corners, with a white border, on a stiff flat panel](assets/calibration/checkerboard_diagram.svg)

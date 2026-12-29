@@ -27,6 +27,9 @@ weight: 62.0      # kg
 gender: female    # or male
 ```
 
+A camera the person wears has its intrinsics there as the others do, and no extrinsics:
+where it is changes at every image ([A worn camera](live.md#a-worn-camera)).
+
 Camera ids are free integers, the same in every file name: `camera_0`,
 `camera_2`, ... The videos of one trial must be synchronized frame by frame,
 unless each has its capture times beside it (`camera_<i>_times.txt`), as a live

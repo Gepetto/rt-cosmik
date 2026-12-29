@@ -7,9 +7,23 @@ angles defined as the International Society of Biomechanics recommends. It also
 returns the 43 3D landmarks the model was fitted to. Both are produced at the
 camera rate, 40 Hz with four 720p webcams on one workstation.
 
+It can follow the fingers too: with `hand_estimator = "fah"`, each hand's 21 joints
+are estimated in the same images and fitted with the body, 20 more joint angles a
+hand. A webcam worn by the person can join the fixed ones, to see the hands from close
+by. The hands are off by default, and for research and non-commercial use only:
+[Hands and fingers](hands.md) shows them on video.
+
 ![The RT-COSMIK pipeline: synchronized camera images, 3D landmarks estimated in each view, landmarks fused over a sliding window, and the biomechanical model fitted to them.](assets/pipeline.jpg)
 
 ## The pipeline
+
+| Stage | The body | With the hands |
+|---|---|---|
+| 1. In each view | YOLO finds the person, NLF gives 43 landmarks | FAH gives each hand's 21 joints |
+| 2. Across the views | The landmarks are fused | Each hand is fused and placed, and the body moved onto its hands |
+| 3. Filtering | One-Euro filter | The same, one cutoff for a whole hand |
+| 4. Once | The model is fitted to the person | The hands are sized from the person's height and sex |
+| 5. Inverse kinematics | 36 joint angles | 76 joint angles, 40 of them the fingers' |
 
 ### 1. Landmarks in each view
 
@@ -41,6 +55,11 @@ in metres, in that camera's own frame, and each comes with an uncertainty. The
 landmarks are listed in [Outputs](outputs.md#markerscsv); the template points
 they correspond to are the setting `nlf_indices`.
 
+**With the hands**, [FAH](https://github.com/noahcao/FAH) then looks for the person's
+hands in the same images, with its own detector or at the end of each forearm NLF found
+(`hand_boxes`). It gives each hand's 21 joints: where they are in the image, and the
+hand's shape in 3D. A hand is the tracked person's when it is near one of their wrists.
+
 ### 2. Fusion of the views
 
 The landmarks of every view are brought into the frame of the reference camera,
@@ -67,6 +86,14 @@ also available, for pose estimators that only give 2D points (see
 [Use your own pose estimator](howto/pose-estimator.md)), but it is less
 accurate, and ill-conditioned when cameras face each other.
 
+**With the hands**, each hand keeps the 3D shape FAH gave it, averaged over the cameras
+that saw it, and is placed where they saw its wrist. A hand that two or more cameras see
+is located better than the body, so the body's landmarks are moved for its wrists to be
+there ([Inverse kinematics](inverse-kinematics.md#hands)). A
+[worn camera](live.md#a-worn-camera) takes part in this for the hands only. It moves, so
+it is located at each image, from the calibration's wand lying in the scene, then from
+the scene itself.
+
 ### 3. Filtering
 
 The fused landmarks are low-pass filtered, one frame at a time, by the
@@ -76,7 +103,8 @@ filtered at $f_c = f_{\min} + \beta\,|\dot{x}|$, 1 Hz plus 5 Hz per m/s by defau
 a still body is smoothed hard and a fast one followed with little lag.
 `filter_type = "lowpass"` selects a causal Butterworth filter instead: fourth
 order, 10 Hz cutoff (`order`, `cutoff_freq`); a lower cutoff is smoother and
-lags more (see [Configuration](configuration.md#filtering)).
+lags more (see [Configuration](configuration.md#filtering)). The hands' joints take the
+same filter.
 
 ### 4. Fitting the model to the person, once
 
@@ -88,8 +116,10 @@ set from the measured landmarks. The posture of that first frame is then fitted
 by the moving-horizon problem on that frame alone, pulled toward the zero
 posture, and each landmark is moved onto its measurement in that posture. Both
 types of inverse kinematics start from this fit. The person should stand still
-and fully in view for this. The model is described in
-[Outputs](outputs.md#the-human-model).
+and fully in view for this. The hands are not measured: their size follows the
+person's height and sex. The model is described in
+[Outputs](outputs.md#the-human-model), its hands in
+[The hand model](outputs.md#the-hand-model).
 
 ### 5. Inverse kinematics
 
@@ -100,21 +130,27 @@ milliseconds. The newest pose of the window is the result. The solver is
 generated once for everybody; a new person only changes its parameters. See
 [Inverse kinematics](inverse-kinematics.md).
 
+**With the hands**, the fingers are fitted in the same problem as the body, and the
+hands also tell how the wrists and the forearms turn. That problem is larger: use the
+`"budget"` preset, whose window is of 2 frames
+([Throughput](throughput.md#presets)).
+
 ## Live and offline
 
 **Live** (`./rtcosmik live`, in the browser or with `--ros`), the work is split
 across processes. One process per camera reads it through ffmpeg into shared
 memory, keeping only its newest frame, and records its stream as is when
 recording is on. A single pipeline
-process runs the detector and the pose estimator on the GPU and the inverse
-kinematics on the CPU. It always takes the latest image of every camera: when
+process runs the detector, the pose estimator and the hands on the GPU and the inverse
+kinematics on the CPU; one more process locates a worn camera. It always takes the latest image of every camera: when
 processing falls behind, frames are skipped rather than queued, so the delay
 does not grow. The results show in a 3D viewer in the browser or, with ROS 2, in
 RViz. See [Live capture](live.md).
 
 **Offline** (`./rtcosmik offline --dataset ...`), the same stages run one after
 the other over recorded videos, every frame is processed, and results are
-written per trial, ready to be compared with motion capture. See
+written per trial, ready to be compared with motion capture. The hands work there too,
+from the fixed cameras. See
 [Recorded data and evaluation](offline.md).
 
 ## Frames and units
@@ -136,9 +172,12 @@ written per trial, ready to be compared with motion capture. See
 | Cameras | [`rtcosmik.camera`](https://gepetto.github.io/rt-cosmik/api/camera.html) | `CameraRig`, `select_live_cameras`, `Camera` |
 | Calibration | [`rtcosmik.calibration`](https://gepetto.github.io/rt-cosmik/api/calibration.html) | `Calibration.load` |
 | Landmarks in each view | [`rtcosmik.front_end`](https://gepetto.github.io/rt-cosmik/api/front_end.html) | `EstimatorFrontEnd`, `PoseEstimator`, `NLFEstimator`; `Views`, `extract_views`, `PrecomputedFrontEnd` |
+| Hands: in each view, across the views, the body moved onto them | [`rtcosmik.hands`](https://gepetto.github.io/rt-cosmik/api/hands.html) | `FAHEstimator`, `HandStream`, `BodyPlacement` |
+| Worn camera | [`rtcosmik.calibration.worn_camera`](https://gepetto.github.io/rt-cosmik/api/calibration.html) | `WornTracker`, `WornCamera` |
 | Fusion | [`rtcosmik.fusion`](https://gepetto.github.io/rt-cosmik/api/fusion.html) | `Fusion`, `triangulate_points` |
 | Filtering | [`rtcosmik.filtering`](https://gepetto.github.io/rt-cosmik/api/filtering.html) | `MarkerFilter` |
 | Model and inverse kinematics | [`rtcosmik.pipeline.solver`](https://gepetto.github.io/rt-cosmik/api/pipeline.html), [`rtcosmik.ik`](https://gepetto.github.io/rt-cosmik/api/ik.html), [`rtcosmik.human_model`](https://gepetto.github.io/rt-cosmik/api/human_model.html) | `HumanSolver` |
+| The hands' model and their fit | [`rtcosmik.human_model.hand_chain`](https://gepetto.github.io/rt-cosmik/api/human_model.html), [`rtcosmik.pipeline.hand_fit`](https://gepetto.github.io/rt-cosmik/api/pipeline.html) | `with_hands`, `HandFit` |
 | One frame, from the views to the joint angles | [`rtcosmik.pipeline.frame_pipeline`](https://gepetto.github.io/rt-cosmik/api/pipeline.html) | `FramePipeline` |
 | Ergonomics | [`rtcosmik.ergonomics`](https://gepetto.github.io/rt-cosmik/api/ergonomics.html) | `PostureReba` |
 | A live run | [`rtcosmik.pipeline.live_session`](https://gepetto.github.io/rt-cosmik/api/pipeline.html) | `LiveSession` |

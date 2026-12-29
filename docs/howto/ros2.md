@@ -45,6 +45,28 @@ and the person's file (`height`, `weight`, `gender`) in place of the settings':
 ros2 launch rtcosmik_ros start.launch.py cameras:='0 2' subject:=/path/to/person.yaml
 ```
 
+## What RViz shows
+
+<video controls preload="metadata" width="100%" src="../assets/hands/rviz.mp4"></video>
+
+([Download the video](../assets/hands/rviz.mp4) if it does not play here. A recording
+of two webcams replayed through the node, with the hands on, and RViz filmed at real
+speed: its 3D view only, turned towards the person. Left, all that is drawn; right, a
+second RViz close to the hands, the capsules unticked.)
+
+- **The model**: the URDF scaled to the person, right side red, left side green, trunk and head
+  dark blue, with its fingers when the hands are on.
+- **Red points**: the landmarks (`/rtcosmik/markers`).
+- **Yellow points**: the hands' joints as the cameras see them
+  (`/rtcosmik/hand_markers`). They are on the model's fingers when it follows them well.
+- **Light blue shapes**: the collision capsules (`/rtcosmik/collision_markers`), which appear
+  a few seconds after the person is calibrated. They hide most of the model: untick
+  `Collision Capsules` in the `Displays` panel to see it.
+
+RViz opens looking at the world's origin. Turn the view with the left button, move it with
+the middle one and zoom with the wheel; to follow the person, set the view's
+`Target Frame` to `middle_pelvis` in the `Views` panel, or to `right_hand` for a hand.
+
 ## Published topics
 
 | Topic | Type | Contents |
@@ -81,8 +103,8 @@ are unchanged.
   `RHAND_err_px`, `LHAND_err_px`, how well they agree, in pixels.
 
 TF gives the fitted model, `hand_markers` what the cameras measured: the
-fingertips of the two are 2 cm apart (median; 3 cm at the 95th percentile) on
-the sample and on a two-camera recording. `/rtcosmik/q` stays the body's
+fingertips of the two are 4 mm apart (median; 9 mm at the 90th percentile) on
+the sample, and 5 mm (15 mm) on a two-camera recording. `/rtcosmik/q` stays the body's
 configuration, without the fingers, and the collision body its fourteen capsules.
 
 ## The worn camera

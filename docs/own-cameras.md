@@ -15,6 +15,8 @@ and two operators tracked live next to a robot.
 - **One to four USB webcams** streaming 1280×720 MJPEG at 40 fps. Other
   resolutions and rates work after setting `width`, `height` and `fs` in
   `settings.py`, and regenerating the solver (its time step depends on `fs`).
+- **For the hands**, optional: one more of these webcams, worn on the head or the chest
+  ([A worn camera](live.md#a-worn-camera)).
 - **For calibration**, a printed checkerboard, and a wand (an ArUco marker on a
   stick) to set the world frame: [both to print](calibration.md#the-checkerboard).
 
@@ -44,6 +46,9 @@ Then place the cameras for what you measure (from the paper's evaluation; see
 - **Positions in the room**, for distances to a robot: put cameras on opposite
   sides of the workspace. Two facing cameras come close to four, whereas two
   cameras side by side double the position error.
+- **The hands**: two cameras that see them from different sides, or one and a webcam the
+  person wears. A single fixed camera does not tell how far the hands are
+  ([Hands and fingers](hands.md#which-cameras)).
 
 ## 2. Calibrate them
 
@@ -104,7 +109,8 @@ and `q` to stop. The videos cover the whole session either way.
 Recording, replays of recordings through the live path, and the timings the
 pipeline prints are covered in [Live capture](live.md).
 
-To follow the fingers too, see [Hands and fingers](hands.md).
+To follow the fingers too, set `hand_estimator = "fah"` and `preset = "budget"` in
+`settings.py` and run `./rtcosmik setup`: see [Hands and fingers](hands.md).
 
 To publish the results to other robot software, `./rtcosmik live --ros`: see
 [Publish to ROS 2](howto/ros2.md).

@@ -49,6 +49,8 @@ body is.
 - **Moving-horizon inverse kinematics.** Each estimate is fitted over the last
   few frames, under joint limits. The solver is generated once: a new person is
   a parameter update, not a recompilation.
+- **The hands too, as an option.** 20 more joint angles a hand, from the same cameras
+  or with one more webcam worn by the person ([Hands and fingers](#hands-and-fingers)).
 - **Works with your robot.** Cameras are calibrated in the robot's frame, and a
   ROS 2 node publishes joint states, markers and collision capsules.
 - **Open to other pose estimators.** Any network that returns 3D or 2D body
@@ -80,6 +82,10 @@ For every set of synchronized images:
 4. **Solve the inverse kinematics.** The model is fitted to the landmarks of the
    last few frames, and the newest pose is returned: the pelvis position and
    orientation, and 36 joint angles.
+
+With the hands on, [FAH](https://github.com/noahcao/FAH) also finds each hand's 21
+joints in every view, and the fingers are fitted with the body: 20 more joint angles a
+hand.
 
 ## Quick start
 
@@ -153,8 +159,8 @@ average on this trial) and draws them in `output/2112/eval/`.
 
 | File | Contents |
 |---|---|
-| `joint_angles.csv` | One row per frame: pelvis position (m) and orientation (quaternion), then the 36 joint angles (rad), with names such as `Right_Knee_Flexion_Extension[rad]` |
-| `markers.csv` | The fused 3D landmarks (m), in the world frame |
+| `joint_angles.csv` | One row per frame: pelvis position (m) and orientation (quaternion), then the 36 joint angles (rad), with names such as `Right_Knee_Flexion_Extension[rad]`; with hands, 40 finger angles more |
+| `markers.csv` | The fused 3D landmarks (m), in the world frame; with hands, each hand's 21 joints too |
 | `reba.csv` | One row per frame: the posture REBA score and its parts |
 | `run_info.json` | Offline runs only: the configuration of the run and the person's calibrated model |
 | `camera_<id>.mkv` | Live runs only: each camera's video, recorded as the camera streamed it |
@@ -250,17 +256,18 @@ front of its line and edit the value, then run `./rtcosmik setup`, which prepare
 what the settings need. Command-line arguments only say which data
 to process. The settings you are most likely to change:
 
-| Setting | Default | What it does |
-|---|---|---|
-| `preset` | `"standard"` | `"budget"` for a GPU or CPU that cannot keep up: twice the throughput, the same joint angles ([Throughput](docs/throughput.md#presets)). |
-| `cameras` | `(0, 2, 4, 6)` | The calibrated cameras to use, by calibration id. The first with a world pose is the reference. |
-| `human_height`, `human_weight`, `human_gender` | `1.80`, `70.0`, `'m'` | The person, for live runs. Offline runs read it from the dataset. |
-| `no_trial` | `"test"` | Name of the live recording: `output/<no_trial>/`. |
-| `SAVE_VID`, `SAVE_CSV`, `record_on_start` | `True`, `True`, `True` | What a live run records, and whether it starts at once. |
-| `filter_type` | `"one_euro"` | The landmarks' filter: One-Euro, 1 Hz at rest and faster with speed; or `"lowpass"`, a 10 Hz Butterworth (`cutoff_freq`). |
-| `ik_type` | `"mhe"` | Moving-horizon inverse kinematics, or `"sbs"` to solve each frame on its own. |
-| `mhe_backend`, `mhe_profile` | `"acados"`, `"realtime"` | Solver, and its speed/accuracy trade-off. Run `./rtcosmik setup` after changing them. |
-| `yolo_model` | `"yolov10n"` | Person detector. Run `./rtcosmik setup` after changing it. |
+| Setting | Default | Values | What it does |
+|---|---|---|---|
+| `preset` | `"standard"` | `"standard"`, `"budget"` | `"budget"` for a GPU or CPU that cannot keep up: twice the throughput, the same joint angles ([Throughput](docs/throughput.md#presets)). |
+| `cameras` | `(0, 2, 4, 6)` | Ids of calibrated cameras: `(0,)`, `(0, 2)`, ... | The calibrated cameras to use, by calibration id. The first with a world pose is the reference. |
+| `human_height`, `human_weight`, `human_gender` | `1.80`, `70.0`, `'m'` | 0.5 to 2.5 m; kg; `'m'` or `'f'` | The person, for live runs. Offline runs read it from the dataset. |
+| `no_trial` | `"test"` | A folder name | Name of the live recording: `output/<no_trial>/`. |
+| `SAVE_VID`, `SAVE_CSV`, `record_on_start` | `True`, `True`, `True` | `True`, `False` | What a live run records, and whether it starts at once. |
+| `filter_type` | `"one_euro"` | `"one_euro"`, `"lowpass"` | The landmarks' filter: One-Euro, 1 Hz at rest and faster with speed; or `"lowpass"`, a 10 Hz Butterworth (`cutoff_freq`). |
+| `ik_type` | `"mhe"` | `"mhe"`, `"sbs"` | Moving-horizon inverse kinematics, or `"sbs"` to solve each frame on its own. |
+| `mhe_backend`, `mhe_profile` | `"acados"`, `"realtime"` | `"acados"`, `"fatrop"`; `"realtime"`, `"accurate"` | Solver, and its speed/accuracy trade-off. Run `./rtcosmik setup` after changing them. |
+| `hand_estimator` | `None` | `None`, `"fah"` | The fingers, with FAH ([Hands and fingers](docs/hands.md)). Run `./rtcosmik setup` after changing it. |
+| `yolo_model` | `"yolov10n"` | `"yolov10n"`, `"yolo11n"`, `"yolo26n"` | Person detector. Run `./rtcosmik setup` after changing it. |
 
 The solver has to be regenerated after a change to what it is built from (the
 time step `fs`, the horizon `N`, the estimated landmarks): `./rtcosmik setup`

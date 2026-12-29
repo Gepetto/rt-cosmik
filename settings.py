@@ -35,7 +35,7 @@ class Settings(DefaultSettings):
     # no_trial = "test"
     ### The person in front of the cameras, to scale the model. Live runs only:
     ### offline runs read the participant's from the dataset (--subject).
-    # human_height = 1.80               # m
+    # human_height = 1.80               # m, 0.5 to 2.5
     # human_weight = 70.0               # kg
     # human_gender = "m"                # "m" or "f"
 
@@ -48,7 +48,7 @@ class Settings(DefaultSettings):
     ### A camera the person wears on the head, by its calibration id too, not one
     ### of the above: one more view of the hands, in live runs (docs/live.md, "A
     ### worn camera"). Needs hand_estimator, and the wand's marker lying in the scene.
-    # worn_camera = None
+    # worn_camera = None                # None, or its id, such as 4
     ### The frame rate. The moving-horizon solver is generated for it: run
     ### ./rtcosmik setup after changing it.
     # fs = 40                           # Hz
@@ -68,7 +68,7 @@ class Settings(DefaultSettings):
     ### Live runs write the CSV files from the start; with record_on_start =
     ### False, "s" starts and "q" stops them. The videos cover the whole session
     ### either way. With ROS, the service /rtcosmik/record does it.
-    # record_on_start = True
+    # record_on_start = True            # True or False
     ### Where everything is saved, and the live recording's folder in it.
     # output_dir = None                 # None: <checkout>/output
     # SAVE_DIR = None                   # None: output_dir/no_trial
@@ -89,12 +89,12 @@ class Settings(DefaultSettings):
     # wand_tip_offset = (0.0, 0.271, 0.0)  # m, the wand's tip in the marker's frame
     ### The id of the wand's marker, 0 to 49: any other 4x4 marker in view is
     ### ignored. None: the wand is the only one in view, whatever its id.
-    # wand_marker_id = 20
+    # wand_marker_id = 20               # 0 to 49, or None
 
     ### PERSON DETECTION #######################################################
     ### The detector: run ./rtcosmik setup after changing it.
     # yolo_model = "yolov10n"           # or "yolo11n", "yolo26n"
-    # yolo_conf = 0.2                   # minimum detection confidence
+    # yolo_conf = 0.2                   # minimum detection confidence, 0 to 1
     ### The detector's image size, in pixels, a multiple of 32. The engines are
     ### built for it: run ./rtcosmik setup after changing it.
     # yolo_imgsz = 640
@@ -147,7 +147,7 @@ class Settings(DefaultSettings):
     ### "lowpass": a Butterworth filter of order and cutoff_freq; "one_euro": the
     ### One-Euro filter, which ignores them (docs/configuration.md, "Filtering").
     # filter_type = "one_euro"          # "lowpass" or "one_euro"
-    # order = 4
+    # order = 4                         # a whole number, at least 1
     # cutoff_freq = 10                  # Hz: lower is smoother, higher reacts faster
     # one_euro_min_cutoff = 1.0         # Hz, the cutoff at rest
     # one_euro_beta = 5.0               # Hz per m/s, how fast the cutoff rises with speed
@@ -161,7 +161,7 @@ class Settings(DefaultSettings):
     ### ./rtcosmik setup after changing any of the three.
     # mhe_backend = "acados"            # "acados" or "fatrop"
     # mhe_profile = "realtime"          # "realtime" or "accurate"
-    # N = 10                            # frames the horizon fits at once
+    # N = 10                            # frames the horizon fits at once, at least 2
     # cost_weights = [1, 1e-3, 1e-5]    # landmarks, state, acceleration
     ### fatrop only: "c" loads the solver ./rtcosmik setup compiled under the
     ### solvers' folder (acados_export_dir), in fatrop/; "python" runs the CasADi
@@ -169,12 +169,12 @@ class Settings(DefaultSettings):
     # ik_code = "c"                     # "c" or "python"
     ### Move a shoulder pinned on a joint limit to its other, equivalent angle
     ### triple (docs/inverse-kinematics.md, "Shoulder branch").
-    # shoulder_reseed = True            # or False
+    # shoulder_reseed = True            # True or False
     ### After a gap, restart on the returning frame when the stepped pose misses
     ### the tracked landmarks by more than restart_residual (RMS; None never
     ### restarts), at most once per restart_interval
     ### (docs/inverse-kinematics.md, "Recovery after a gap").
-    # restart_residual = 0.020          # m
+    # restart_residual = 0.020          # m, or None
     # restart_interval = 1.0            # s
     ### Where both backends' generated solvers go (None: <checkout>/ocp;
     ### RTCOSMIK_OCP_DIR wins over it), and acados' installation (None:

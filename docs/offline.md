@@ -47,6 +47,10 @@ written: the files keep every frame processed, `run_info.json` has
 directory name; everything else is recorded there. Columns, units and frames are
 detailed in [Outputs and the human model](outputs.md).
 
+With `hand_estimator = "fah"`, offline runs follow the fingers too, from the fixed
+cameras ([Hands and fingers](hands.md)). The folder's name does not say it: use `--out`
+to keep a run with hands beside one without.
+
 Useful flags:
 
 ```bash

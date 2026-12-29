@@ -75,6 +75,8 @@ an ordinary webcam, and the calibration's wand laid on the table.
 
 - **Files.** 40 more angles in `joint_angles.csv`, and 42 more points in
   `markers.csv` ([Outputs](outputs.md#joint_anglescsv)).
+- **A hand model.** A rigid palm and five digits, 20 degrees of freedom a hand
+  ([its joints, axes and limits](outputs.md#the-hand-model)).
 - **ROS 2.** The fingers in the joint states, the URDF and TF, and the measured
   joints on a topic ([The hands](howto/ros2.md#the-hands)).
 - **A better forearm and wrist, but for one angle.** The hands also tell how the
