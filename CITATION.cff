@@ -7,8 +7,8 @@ abstract: >-
   landmarks and inverse kinematics on a 36-DoF human model, offline, live and
   as a ROS 2 node.
 type: software
-version: 1.0.0
-date-released: "2026-12-15"
+version: 1.5.0
+date-released: "2026-12-30"
 license: BSD-2-Clause
 repository-code: "https://github.com/Gepetto/rt-cosmik"
 url: "https://gepetto.github.io/rt-cosmik/"

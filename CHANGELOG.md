@@ -1,6 +1,6 @@
 # Changelog
 
-## 1.5.0 (not released yet)
+## 1.5.0 (30 December 2026)
 
 RT-COSMIK now follows the hands, down to the fingers, and one command, `./rtcosmik`, sets
 up, calibrates and runs everything.
