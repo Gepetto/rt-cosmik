@@ -1,8 +1,8 @@
 # Hands and fingers
 
 RT-COSMIK can follow the fingers with the body: each hand's 21 joints, and 20
-joint angles a hand, fitted together with the 36 of the body. It is off by
-default. This page shows how to turn it on, what to expect, and where it fails.
+joint angles a hand, fitted together with the 36 of the body. It is on by
+default. This page shows what to expect, which cameras to use, and how to turn it off.
 
 <video controls preload="metadata" width="100%" src="assets/hands/two_cameras.mp4"></video>
 
@@ -59,7 +59,8 @@ and one the person wears.
 ([Download the video](assets/hands/worn_camera.mp4) if it does not play here. One
 fixed webcam and one on the chest. Left, the chest camera's image; right, the
 viewer with `seen from the worn camera` ticked: the model from the same place.
-Orange: the marker and the points of the scene that locate the camera.)
+Orange: the marker and the points of the scene that locate the camera. When the worn camera
+sees the thumb touch a finger, the model's thumb meets it too.)
 
 A camera on the head or the chest sees the hands from 20 to 50 cm, where every finger
 is large in the image. [A worn camera](live.md#a-worn-camera) says how to set it up:
