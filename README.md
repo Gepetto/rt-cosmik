@@ -27,17 +27,17 @@
 </p>
 
 <p align="center">
-  <img src="docs/assets/hero.gif" width="100%" alt="Left: a camera view of a person welding with a collaborative robot, with RT-COSMIK's estimated body model drawn over them. Right: the same motion in RT-COSMIK's 3D viewer, with the robot following its recorded joint states.">
+  <img src="docs/assets/hero.gif" width="100%" alt="Left: a webcam's view of a person raising their arms, counting on their fingers and working with a screwdriver, with RT-COSMIK's estimated body and hand model drawn over them. Right: the same model in 3D, seen from the side.">
 </p>
 
 RT-COSMIK estimates the joint angles and the global pose of a whole-body
-biomechanical model from synchronized RGB cameras, live, at the camera rate. It
-was built for the workplace: continuous ergonomic monitoring of operators, and
+biomechanical model, down to the fingers, from synchronized RGB cameras, live,
+at the camera rate. It was built for the workplace: continuous ergonomic monitoring of operators, and
 human–robot collaboration, where the robot needs to know where the operator's
 body is.
 
-- **Real time.** 40 Hz with four 720p webcams on a single workstation, from
-  images to joint angles.
+- **Real time.** 40 Hz on a single workstation, from the images of 720p webcams to
+  joint angles: with two of them, hands included, or with four for the body alone.
 - **Biomechanical.** Joint angles defined as the International Society of
   Biomechanics recommends, on the
   [human model of example-robot-data](https://github.com/Gepetto/example-robot-data/tree/devel/robots/human_description),
