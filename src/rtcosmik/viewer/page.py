@@ -16,6 +16,8 @@ import numpy as np
 import pinocchio as pin
 import viser
 
+from rtcosmik.human_model.hand_chain import HAND_JOINTS, joint_indices
+
 #: The port tried first; the next free one is taken when it is in use.
 PORT = 8080
 #: Camera images are shown this wide (px), as JPEG of this quality.
@@ -46,6 +48,18 @@ def finite_points(positions, rgb):
     return positions[finite], colours
 
 
+def held_fingers(fingers, held):
+    """The finger angles to draw (:data:`~rtcosmik.human_model.hand_chain.HAND_JOINTS`'
+    order), a new array: ``fingers``, a frame's (``FrameResult.fingers``: NaN
+    for a hand not seen, None for none), where they were seen, and elsewhere
+    the ``held`` ones, the last drawn; None for none yet: straight."""
+    held = np.zeros(len(HAND_JOINTS)) if held is None else np.array(held, dtype=float)
+    if fingers is not None:
+        seen = np.isfinite(fingers)
+        held[seen] = np.asarray(fingers, dtype=float)[seen]
+    return held
+
+
 class Body:
     """A pinocchio model on a page under ``root``: each of its meshes once, then
     placed by :meth:`pose`. The meshes are those pinocchio loaded, already
@@ -54,6 +68,10 @@ class Body:
 
     def __init__(self, scene, root, model, visual_model, rgba=None):
         self.model, self.data = model, model.createData()
+        if model.existJointName(HAND_JOINTS[0]):     # a body with its hands' chains
+            body = [name for name in list(model.names)[1:] if name not in HAND_JOINTS]
+            self._body_iq = joint_indices(model, body)[0]
+            self._finger_iq = joint_indices(model, HAND_JOINTS)[0]
         self.visual_model, self.placements = visual_model, pin.GeometryData(visual_model)
         self.meshes = []      # (index, handle) of the geometries that are meshes
         for index, geometry in enumerate(visual_model.geometryObjects):
@@ -68,8 +86,15 @@ class Body:
                 triangles, color=tuple(int(round(255 * c)) for c in colour[:3]),
                 opacity=None if rgba is None or rgba[3] >= 1 else float(rgba[3]))))
 
-    def pose(self, q):
-        """Place the body at the configuration ``q``; None hides it."""
+    def pose(self, q, fingers=None):
+        """Place the body at the configuration ``q``; None hides it. On a model
+        with hands (:func:`~rtcosmik.human_model.hand_chain.with_hands`),
+        with ``fingers``, the finger angles (``HAND_JOINTS``' order): ``q`` is
+        then the body's, without the hands."""
+        if q is not None and fingers is not None:
+            full = pin.neutral(self.model)
+            full[self._body_iq], full[self._finger_iq] = q, fingers
+            q = full
         if q is not None:
             pin.forwardKinematics(self.model, self.data, np.asarray(q, dtype=float))
             pin.updateGeometryPlacements(self.model, self.data, self.visual_model,
@@ -85,6 +110,14 @@ class Body:
         """Take the body off the page."""
         for _, handle in self.meshes:
             handle.remove()
+
+
+def calibrated_body(scene, calibrated_model):
+    """The person a :class:`~rtcosmik.pipeline.frame_pipeline.CalibratedModel`
+    draws, under ``/person``: with their hands' chains when it has them."""
+    if calibrated_model.hand_model is None:
+        return Body(scene, "/person", calibrated_model.model, calibrated_model.visual_model)
+    return Body(scene, "/person", calibrated_model.hand_model, calibrated_model.hand_visual_model)
 
 
 class Page:
@@ -146,26 +179,28 @@ class Page:
                 precision="float32")
         self._points[name] = (handle, colours)
 
-    def with_points(self, index, image, points):
+    def with_points(self, index, image, points, calibration=None):
         """Camera ``index``'s image (BGR) as shown: shrunk, in RGB, with the
         ``points`` it sees drawn on it: (positions, colours) pairs, as
-        :func:`finite_points` gives them."""
+        :func:`finite_points` gives them. ``calibration``: the page's by default."""
+        calibration = calibration or self.calibration
         height, width = image.shape[:2]
         scale = IMAGE_WIDTH / width
         small = cv2.cvtColor(cv2.resize(image, (IMAGE_WIDTH, int(round(height * scale))),
                                         interpolation=cv2.INTER_AREA), cv2.COLOR_BGR2RGB)
-        if self.calibration is not None:
+        if calibration is not None:
             for positions, colours in points:
-                pixels, ahead = self._pixels(index, np.asarray(positions, dtype=float))
+                pixels, ahead = self._pixels(index, np.asarray(positions, dtype=float),
+                                             calibration)
                 for (u, v), colour in zip(pixels * scale, colours[ahead]):
                     if abs(u) < 1e4 and abs(v) < 1e4:
                         cv2.circle(small, (int(round(u)), int(round(v))), 3,
                                    tuple(int(c) for c in colour), -1)
         return small
 
-    def _pixels(self, index, points):
+    def _pixels(self, index, points, calibration=None):
         """The points in front of camera ``index``, in its image (px), and which they are."""
-        calibration = self.calibration
+        calibration = calibration or self.calibration
         reference = (points - calibration.world_T) @ calibration.world_R
         R, T = calibration.projections[index][:, :3], calibration.projections[index][:, 3]
         ahead = (reference @ R.T + T)[:, 2] > 0

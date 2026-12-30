@@ -1,4 +1,4 @@
-"""Shared memory between the camera processes and the pipeline process, and
+"""Shared memory between the camera processes and the pipeline, and
 how the processes of a live session stop.
 
 A session stops in one way, whatever ends it -- Ctrl-C, SIGTERM, or its parent
@@ -161,9 +161,18 @@ def wait_for_stop(processes, stop_event, logger=None):
     interrupting it would leave the processes running.
     """
     logger = logger or LOGGER
-    _stop_on_signals()
+    asked = []
+
+    # Only a flag, as in StopRequest: raised inside stop_event.is_set(), an
+    # exception could leave the event's lock held, and the stop waiting for it.
+    def ask(signum, frame):
+        _answer_signals()
+        asked.append(signum)
+
     try:
-        while not stop_event.is_set():
+        for signum in (signal.SIGINT, signal.SIGTERM):
+            signal.signal(signum, ask)
+        while not (asked or stop_event.is_set()):
             ended = [process for process in processes if not process.is_alive()]
             for process in ended:
                 (logger.info if process.exitcode == 0 else logger.error)(
@@ -178,8 +187,8 @@ def wait_for_stop(processes, stop_event, logger=None):
                 logger.info("[STOP] every recording has ended; stopping the session")
                 break
             time.sleep(0.1)
-    except KeyboardInterrupt:
-        logger.info("[STOP] stopping the session")
+        if asked:
+            logger.info("[STOP] stopping the session")
     finally:
         _answer_signals()
 
@@ -227,6 +236,10 @@ def run_session(processes, stop_event, barrier, while_running=None, logger=None)
     (:func:`stop_processes`).
 
     Args:
+        processes: the session's processes, not started yet.
+        stop_event: set when the session should stop.
+        barrier: the one the cameras start at, broken to stop them.
+        logger: where the messages go.
         while_running: a context manager held while the session runs, such
             as the terminal's hotkeys.
 

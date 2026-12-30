@@ -5,8 +5,10 @@ with an injected front end and compares to ``reference.npz``, which was written
 by today's chain (see replay.py). The behaviour tests use synthetic views and
 stub the solver, so they run without the fixture.
 """
+import dataclasses
 import json
 import logging
+import types
 
 import numpy as np
 import pytest
@@ -17,6 +19,8 @@ from test_pipeline_characterization import Q_ATOL
 from rtcosmik.front_end import Views
 from rtcosmik.fusion import Fusion
 from rtcosmik.calibration import Calibration
+from rtcosmik.hands.stream import Hands
+from rtcosmik.hands.touch import NO_TOUCH, Touch
 from rtcosmik.pipeline.frame_pipeline import CalibratedModel, FramePipeline, FrameStatus
 
 
@@ -67,8 +71,8 @@ def test_frame_pipeline_matches_reference():
     assert set(valid_views) == {frontend["projections"].shape[0]}
     np.testing.assert_array_equal(np.asarray(out["frame"]), reference["frame"])
     # The recorded fused points are in the reference camera's frame.
-    np.testing.assert_array_equal(np.asarray(out["fused"]), fused_in_world(reference["fused"], frontend))
-    np.testing.assert_array_equal(np.asarray(out["markers"]), reference["markers"])
+    np.testing.assert_allclose(np.asarray(out["fused"]), fused_in_world(reference["fused"], frontend), rtol=0, atol=1e-12)
+    np.testing.assert_allclose(np.asarray(out["markers"]), reference["markers"], rtol=0, atol=1e-12)
     np.testing.assert_allclose(np.asarray(out["q"]), reference["q"], rtol=0, atol=Q_ATOL)
 
 
@@ -121,30 +125,34 @@ def _q(value):
 class StubSolver:
     """Records calls instead of solving; every entry of q is the call count.
 
-    ``fit_residual`` returns the class's ``residual``, and counts its calls in
-    ``residual_checks`` rather than in ``calls``.
+    ``fit_residual`` returns the class's ``residual``, and is not in ``calls``.
     """
 
     instances = []
     residual = 0.0
     # A calibration scales these (HumanSolver's); FrameResult.calibrated_model holds them.
-    model = data = visual_model = collision_model = None
+    model = data = visual_model = collision_model = hand_model = hand_visual_model = None
 
-    def __init__(self, *args, **kwargs):
+    def __init__(self, *args, hands=False, **kwargs):
         self.calls = []
-        self.residual_checks = 0
+        # With hands, the markers it was given, and finger angles to give back.
+        self.hands, self.frames, self.advances, self.touches = hands, [], [], []
+        self.fingers = np.arange(40.0) if hands else None
         StubSolver.instances.append(self)
 
     def calibrate(self, mks):
         self.calls.append("calibrate")
+        self.frames.append(mks)
         return _q(0.0)
 
-    def step(self, mks):
+    def step(self, mks, advance=1, touches=None):
         self.calls.append("step")
+        self.frames.append(mks)
+        self.advances.append(advance)
+        self.touches.append(touches)
         return _q(float(len(self.calls)))
 
     def fit_residual(self, q, mks):
-        self.residual_checks += 1
         return StubSolver.residual
 
     def start_trial(self, mks):
@@ -272,7 +280,7 @@ def test_the_filter_never_sees_a_frame_with_a_missing_landmark(stub_solver, monk
         def __init__(self, *args):
             pass
 
-        def __call__(self, frame):
+        def __call__(self, frame, advance=1):
             filtered.append(np.array(frame))
             return np.asarray(frame, dtype=float)
 
@@ -324,7 +332,6 @@ def test_a_gap_that_stepping_on_follows_does_not_restart(stub_solver):
     results = [pipeline.process(None) for _ in range(3)]
 
     assert stub_solver[0].calls == ["calibrate", "step"]
-    assert stub_solver[0].residual_checks == 1
     assert [r.restarted for r in results] == [False, False, False]
 
 
@@ -340,7 +347,7 @@ def test_a_gap_that_stepping_on_misses_restarts_the_ik(stub_solver):
     np.testing.assert_array_equal(results[2].q, _q(-1.0))   # the restart's q
 
 
-def test_without_a_gap_nothing_is_checked(stub_solver):
+def test_without_a_gap_the_ik_never_restarts(stub_solver):
     StubSolver.residual = 1.0
     pipeline = _pipeline([_unseen(), _seen(), _seen(), _seen()])
 
@@ -348,7 +355,6 @@ def test_without_a_gap_nothing_is_checked(stub_solver):
 
     # A gap before the calibration only delays it.
     assert stub_solver[0].calls == ["calibrate", "step", "step"]
-    assert stub_solver[0].residual_checks == 0
     assert not any(r.restarted for r in results)
 
 
@@ -366,7 +372,8 @@ def test_restarts_are_at_least_the_interval_apart(stub_solver, caplog):
     assert [r.restarted for r in results] == [False, False, True, False, False, False,
                                               False, True]
     assert stub_solver[0].calls.count("start_trial") == 2
-    withheld = [r for r in caplog.records if r.levelno == logging.WARNING]
+    withheld = [r for r in caplog.records if r.levelno == logging.WARNING
+                and r.name == "rtcosmik.pipeline.frame_pipeline"]
     assert len(withheld) == 1 and "withheld" in withheld[0].getMessage()
 
 
@@ -413,7 +420,6 @@ def test_a_frame_whose_every_view_is_held_is_lost(stub_solver):
             results[1].consecutive_lost) == ((0, 1), 0, (), 1)
     # The next fresh frame ends a gap: the IK steps on and its fit is checked.
     assert stub_solver[0].calls == ["calibrate", "step"]
-    assert stub_solver[0].residual_checks == 1
 
 
 class ImageFrontEnd(RecordedFrontEnd):
@@ -517,7 +523,7 @@ def test_the_configured_fusion_rule_is_used(stub_solver):
 
 
 def test_default_front_end_uses_the_given_image_size(monkeypatch):
-    """PipelineProcess sizes NLF from its frame shape, not from the settings."""
+    """A caller's images may be of another size than the settings'."""
     import rtcosmik.front_end.nlf.estimator as nlf
     from rtcosmik.config_loader import settings
     from rtcosmik.front_end.estimator import EstimatorFrontEnd
@@ -525,9 +531,12 @@ def test_default_front_end_uses_the_given_image_size(monkeypatch):
     monkeypatch.setattr(nlf, "NLFEstimator", lambda **kwargs: built.update(kwargs))
     monkeypatch.setattr("rtcosmik.model_weights.detector_engine", lambda settings, cameras: "detector.engine")
 
-    EstimatorFrontEnd(settings, [np.eye(3)] * C, image_size=(640, 480))
+    def intrinsics(width, height):
+        return [np.array([[width, 0, width / 2], [0, width, height / 2], [0, 0, 1]])] * C
+
+    EstimatorFrontEnd(settings, intrinsics(640, 480), image_size=(640, 480))
     assert built["image_size"] == (640, 480)
-    EstimatorFrontEnd(settings, [np.eye(3)] * C)
+    EstimatorFrontEnd(settings, intrinsics(settings.width, settings.height))
     assert built["image_size"] == (settings.width, settings.height)
 
 
@@ -550,7 +559,8 @@ def test_the_default_front_end_passes_the_held_views_on(monkeypatch):
     monkeypatch.setattr("rtcosmik.model_weights.detector_engine", lambda settings, cameras: "detector.engine")
     monkeypatch.setattr(front_end, "extract_views",
                         lambda out, cameras, held=(): passed.update(held=held))
-    front_end.EstimatorFrontEnd(settings, [np.eye(3)] * C)(None)
+    matrix = np.array([[900, 0, settings.width / 2], [0, 900, settings.height / 2], [0, 0, 1]])
+    front_end.EstimatorFrontEnd(settings, [matrix] * C)(None)
     assert passed["held"] == (1,)
 
 
@@ -707,6 +717,51 @@ def test_recalibrating_does_not_filter_the_previous_person_in(stub_solver):
     np.testing.assert_allclose(calibrated.markers, _person(scale=1.1).poses3d[0], atol=1e-6)
 
 
+# ---- A bad calibration: the model goes on missing the landmarks ----
+
+MISFIT = "the model misses the landmarks"
+
+
+def _misfits(caplog):
+    return [r.getMessage() for r in caplog.records if MISFIT in r.getMessage()]
+
+
+def test_a_model_that_misses_the_landmarks_is_warned_about(stub_solver, monkeypatch, caplog):
+    """Calibrated on a frame with a wrist 27 cm off, a model missed its landmarks
+    by 66 mm for a whole recording, an arm stuck, and nothing said so."""
+    monkeypatch.setattr(StubSolver, "residual", 0.066)
+    pipeline = _pipeline([_person()] * (40 * FS))
+    with caplog.at_level(logging.WARNING, logger="rtcosmik.pipeline.frame_pipeline"):
+        why = [pipeline.process(None).person_changed for _ in range(40 * FS)]
+
+    # After a second of tracked frames, then 30 s later.
+    assert why[:FS] == [None] * FS
+    assert set(why[FS:]) == {"the model misses the landmarks by 66 mm"}
+    assert len(_misfits(caplog)) == 2
+    assert "66 mm" in _misfits(caplog)[0] and "'c' in a live session" in _misfits(caplog)[0]
+
+
+def test_a_model_that_fits_or_misses_for_a_moment_is_not(stub_solver, monkeypatch, caplog):
+    pipeline = _pipeline([_person()] * (10 * FS))
+    with caplog.at_level(logging.WARNING, logger="rtcosmik.pipeline.frame_pipeline"):
+        for frame in range(10 * FS):                # 34 mm: the worst of the good calibrations
+            monkeypatch.setattr(StubSolver, "residual", 0.2 if frame % (2 * FS) < FS // 3 else 0.034)
+            assert pipeline.process(None).person_changed is None
+
+    assert _misfits(caplog) == []
+
+
+def test_recalibrating_clears_the_misfit(stub_solver, monkeypatch, caplog):
+    monkeypatch.setattr(StubSolver, "residual", 0.066)
+    pipeline = _pipeline([_person()] * (6 * FS))
+    assert [pipeline.process(None).person_changed for _ in range(2 * FS)][-1]
+
+    pipeline.recalibrate()
+    monkeypatch.setattr(StubSolver, "residual", 0.015)
+
+    assert [pipeline.process(None).person_changed for _ in range(4 * FS)] == [None] * (4 * FS)
+
+
 # ---- The person's collision body: their surface sampled after
 # ---- calibration, then the body fitted to it ----
 
@@ -729,7 +784,6 @@ class SurfaceFrontEnd(RecordedFrontEnd):
 @pytest.fixture
 def fake_fit(monkeypatch):
     """Replace the fit; yields how many samples each fit was given."""
-    import types
     import rtcosmik.pipeline.frame_pipeline as module
     fits = []
 
@@ -792,6 +846,7 @@ def test_a_calibration_frame_carries_the_calibrated_model(stub_solver):
     solver = StubSolver.instances[-1]
     solver.model, solver.data, solver.visual_model, solver.collision_model = (
         object(), object(), object(), object())
+    solver.hand_model, solver.hand_visual_model = object(), object()     # with hands
     results = [pipeline.process(None) for _ in range(2)]
     pipeline.recalibrate()
     again = pipeline.process(None)
@@ -799,7 +854,8 @@ def test_a_calibration_frame_carries_the_calibrated_model(stub_solver):
     for calibrated in (results[0], again):
         assert calibrated.status is FrameStatus.CALIBRATING
         assert calibrated.calibrated_model == CalibratedModel(
-            solver.model, solver.data, solver.visual_model, solver.collision_model)
+            solver.model, solver.data, solver.visual_model, solver.collision_model,
+            solver.hand_model, solver.hand_visual_model)
     assert results[1].calibrated_model is None
 
 
@@ -825,3 +881,240 @@ def test_a_posture_reba_follows_each_neutral_posture(stub_solver):
                                         "wrist", "score_a", "score_b", "reba", "risk"}
     assert again[0].status is FrameStatus.CALIBRATING
     assert [r.reba is None for r in again] == [True] * neutral + [False]
+
+
+# The hands (rtcosmik.hands): estimated after the fusion, from the views it used.
+
+class StubHands:
+    """Stands in for the hand stream: records what it is given; the hands of
+    its n-th call, unseen, say n in ``views``."""
+
+    def __init__(self):
+        self.calls = []
+
+    def __call__(self, frames, views, fused_points, offline=(), advance=1, worn=None, locate=None):
+        self.calls.append({"frames": frames, "views": views, "fused": fused_points,
+                           "offline": offline, "worn": worn, "locate": locate})
+        return Hands(np.full((42, 3), np.nan), np.array([len(self.calls), 0]), np.full(2, np.nan))
+
+
+def test_the_hands_are_estimated_in_the_views_the_person_was_fused_from(stub_solver):
+    from rtcosmik.config_loader import settings
+    hands = StubHands()
+    views = [_seen(), _unseen(), _seen_by_one(), _seen_without(5)]
+    pipeline = FramePipeline(settings, _calibration(), front_end=RecordedFrontEnd(views),
+                             hands=hands)
+    images = [_image(), _image()]
+
+    worn, locate = object(), object()
+    results = [pipeline.process(images, worn=worn, locate=locate) for _ in views]
+
+    # Not when nobody was seen; on a LOST frame that saw the person, yes.
+    assert [None if r.hands is None else r.hands.views[0] for r in results] == [1, None, 2, 3]
+    assert [c["offline"] for c in hands.calls] == [(), (1,), ()]
+    assert all(c["worn"] is worn and c["locate"] is locate for c in hands.calls)
+    assert hands.calls[0]["frames"] == images and hands.calls[1]["views"] is views[2]
+    np.testing.assert_array_equal(hands.calls[2]["fused"], results[3].fused)
+    assert ["hands" in r.timings_ms for r in results] == [True, False, True, True]
+
+
+class HandsOnTheWrist:
+    """A right hand on the body's fused wrist, its joints a fixed shape around
+    it; unseen on the calls in ``unseen`` (counted from 1). No left hand."""
+    SHAPE = np.arange(21 * 3, dtype=float).reshape(21, 3) * 1e-3
+
+    def __init__(self, marker_names, unseen=()):
+        self._wrist = [list(marker_names).index(name) for name in ("RWRI", "RMWRI")]
+        self._unseen, self._calls = set(unseen), 0
+
+    def __call__(self, frames, views, fused_points, offline=(), advance=1, worn=None,
+                 locate=None):
+        self._calls += 1
+        points = np.full((42, 3), np.nan)
+        if self._calls not in self._unseen:
+            points[:21] = fused_points[self._wrist].mean(axis=0) + self.SHAPE
+        return Hands(points, np.array([2, 0]), np.array([0.5, np.nan]),
+                     touches=(Touch(0, 0.1 * self._calls), NO_TOUCH))
+
+
+def test_the_hands_move_in_step_with_the_body(stub_solver):
+    # The body's landmarks are low-passed: hands that were not would lead it.
+    from rtcosmik.config_loader import settings
+    offsets = [0.0, 0.05, 0.2, 0.45, 0.8, 1.2, 1.6, 2.0]           # speeding up
+    hands = HandsOnTheWrist(settings.marker_names, unseen={4})     # back on frame 5
+    pipeline = FramePipeline(settings, _calibration(), hands=hands,
+                             front_end=RecordedFrontEnd([_seen_at(o) for o in offsets]))
+    wrist = [settings.marker_names.index(name) for name in ("RWRI", "RMWRI")]
+
+    results = [pipeline.process(None) for _ in offsets]
+
+    for frame, result in enumerate(results, start=1):
+        right, left = result.hands.points[:21], result.hands.points[21:]
+        assert np.isnan(left).all()
+        if frame == 4:
+            assert np.isnan(right).all()
+        else:
+            np.testing.assert_allclose(right, result.markers[wrist].mean(axis=0) + HandsOnTheWrist.SHAPE,
+                                       rtol=0, atol=1e-9, err_msg=f"frame {frame}")
+    # The body's filter lags the moving person: on it is not on the fused wrist
+    # (5 cm here with the default One-Euro filter, 10 cm and more with the Butterworth).
+    assert np.abs(results[-1].markers - results[-1].fused).max() > 0.02
+
+
+def test_a_loop_that_processes_one_camera_frame_in_three_lags_no_more(stub_solver):
+    # Live, the loop falls behind the cameras: stepping once per processed
+    # frame, the landmark filter lagged 2.4x longer at 16.4 Hz.
+    from rtcosmik.config_loader import settings
+    offsets = np.arange(30) / FS                                    # 1 m/s
+    every = FramePipeline(settings, _calibration(), hands=HandsOnTheWrist(settings.marker_names),
+                          front_end=RecordedFrontEnd([_seen_at(o) for o in offsets]))
+    thirds = FramePipeline(settings, _calibration(), hands=HandsOnTheWrist(settings.marker_names),
+                           front_end=RecordedFrontEnd([_seen_at(o) for o in offsets[::3]]))
+    wrist = [settings.marker_names.index(name) for name in ("RWRI", "RMWRI")]
+
+    expected = [every.process(None) for _ in offsets][::3]
+    results = [thirds.process(None, advance=1 if k == 0 else 3) for k in range(len(expected))]
+
+    for frame, (result, reference) in enumerate(zip(results, expected)):
+        np.testing.assert_allclose(result.markers, reference.markers, rtol=0, atol=1e-6,
+                                   err_msg=f"frame {frame}")
+        np.testing.assert_allclose(result.hands.points[:21],
+                                   result.markers[wrist].mean(axis=0) + HandsOnTheWrist.SHAPE,
+                                   rtol=0, atol=1e-9, err_msg=f"frame {frame}")
+
+
+class HandsBesideTheBody(HandsOnTheWrist):
+    """Hands that ask the body to move by SHIFT, itself moved there."""
+    SHIFT = np.array([0.05, -0.02, 0.1])
+
+    def __init__(self, marker_names):
+        super().__init__(marker_names)
+        self.advances = []
+
+    def __call__(self, frames, views, fused_points, offline=(), advance=1, worn=None,
+                 locate=None):
+        self.advances.append(advance)
+        shift = np.tile(self.SHIFT, (len(fused_points), 1))
+        return super().__call__(frames, views, fused_points + shift)._replace(shift=shift)
+
+
+def test_the_body_is_moved_onto_the_hands_before_anything_reads_it(stub_solver):
+    from rtcosmik.config_loader import settings
+    offsets = [0.0, 0.05, 0.2]
+    hands = HandsBesideTheBody(settings.marker_names)
+    moved = FramePipeline(settings, _calibration(), hands=hands,
+                          front_end=RecordedFrontEnd([_seen_at(o) for o in offsets]))
+    apart = FramePipeline(settings, _calibration(), hands=HandsOnTheWrist(settings.marker_names),
+                          front_end=RecordedFrontEnd([_seen_at(o) for o in offsets]))
+
+    for advance in (1, 2, 1):
+        result, reference = moved.process(None, advance), apart.process(None, advance)
+        for name in ("fused", "markers"):
+            np.testing.assert_allclose(getattr(result, name), getattr(reference, name) + hands.SHIFT,
+                                       rtol=0, atol=1e-6)
+        np.testing.assert_allclose(result.hands.points[:21], reference.hands.points[:21] + hands.SHIFT,
+                                   rtol=0, atol=1e-6)
+    assert hands.advances == [1, 2, 1]
+    assert stub_solver[0].advances == [2, 1]             # after the calibration
+
+
+def test_the_hands_are_told_how_long_nobody_was_seen(stub_solver):
+    # What they remember fades with time (the body's shift, a hand's shape): the
+    # frames nobody was seen in, or no camera gave an image for, count too.
+    from rtcosmik.config_loader import settings
+    hands = HandsBesideTheBody(settings.marker_names)
+    pipeline = FramePipeline(settings, _calibration(), hands=hands, front_end=RecordedFrontEnd(
+        [_seen(), _unseen(), _unseen(), _seen(), _seen()]))
+
+    for frames, advance in ((None, 1), (None, 1), (None, 3), ([None] * C, 2), (None, 1), (None, 1)):
+        pipeline.process(frames, advance)
+    assert hands.advances == [1, 7, 1]
+
+
+def test_the_surface_sampled_moves_with_the_body(stub_solver, monkeypatch):
+    from rtcosmik.config_loader import settings
+    import rtcosmik.pipeline.frame_pipeline as module
+    given = []
+    monkeypatch.setattr(module, "fit_collision_body", lambda model, samples, owner: (
+        given.append(samples), types.SimpleNamespace(capsules=()))[1])
+    for hands in (HandsOnTheWrist, HandsBesideTheBody):
+        pipeline = FramePipeline(settings, _calibration(), front_end=SurfaceFrontEnd([_seen()] * 80),
+                                 collision_body=True, hands=hands(settings.marker_names))
+        for _ in range(80):
+            pipeline.process(None)
+
+    (reference, moved) = given
+    for (_, still), (_, points) in zip(reference, moved):
+        np.testing.assert_allclose(points, still + HandsBesideTheBody.SHIFT, rtol=0, atol=1e-6)
+
+
+def test_without_a_hand_stream_there_are_no_hands(stub_solver):
+    pipeline = _pipeline([_seen()], _settings_with(hand_estimator=None))
+    result = pipeline.process(None)
+    assert result.hands is None and "hands" not in result.timings_ms
+
+
+def test_fah_hands_without_fah_are_refused_before_the_front_end_loads(stub_solver, monkeypatch):
+    import sys
+    monkeypatch.setitem(sys.modules, "fah", None)       # not installed
+    import rtcosmik.front_end.estimator as estimator
+    monkeypatch.setattr(estimator, "EstimatorFrontEnd", lambda *a, **k: pytest.fail("loaded"))
+    with pytest.raises(RuntimeError, match="hand_estimator = 'fah' needs FAH"):
+        FramePipeline(_settings_with(hand_estimator="fah"), _calibration())
+
+
+@pytest.mark.parametrize("subject, person", [((1.60, 55.0, "f"), (1.60, "f")), (None, None),
+                                             ((None, None, None), None)])
+def test_fahs_small_hands_are_given_the_size_of_the_persons_model(stub_solver, monkeypatch, subject, person):
+    from rtcosmik.config_loader import settings
+    from rtcosmik.human_model.hand_chain import hand_length
+    import rtcosmik.hands.fah as fah
+    K = np.array([[700.0, 0.0, 640.0], [0.0, 700.0, 360.0], [0.0, 0.0, 1.0]])
+    joints = np.array([0.0, 0.0, 3.0]) + np.random.default_rng(1).normal(scale=0.01, size=(21, 3))
+    pixels = joints[:, :2] / joints[:, 2:] * 700.0 + [640.0, 360.0]
+    hand = {"is_right": True, "score": 0.9, "joints2d": pixels, "joints3d": joints,
+            "bbox": np.concatenate([pixels.min(axis=0), pixels.max(axis=0)])}
+    monkeypatch.setattr(fah, "FAHEstimator", lambda *a, **k: lambda image, K, arms: [hand])
+    body = _seen()
+    body = body._replace(keypoints=[np.tile(pixels[0], (J, 1))] * C,
+                         poses3d=[pose + [0.0, 0.0, 3.0] for pose in body.poses3d])
+    pipeline = FramePipeline(_settings_with(hand_estimator="fah"),
+                             dataclasses.replace(_calibration(), intrinsics=[K] * C), subject=subject,
+                             front_end=RecordedFrontEnd([body]))
+
+    # _calibration's cameras are all at one place: only one sees the hand.
+    points = pipeline.process([np.full((2, 2, 3), 9, np.uint8)] + [None] * (C - 1)).hands.points
+    drawn = points[:21] if np.isfinite(points[:21]).all() else points[21:]
+
+    height, gender = person or (settings.human_height, settings.human_gender)
+    assert np.linalg.norm(np.diff(drawn[[0, 9, 10, 11, 12]], axis=0), axis=1).sum() == pytest.approx(
+        hand_length(height, gender))
+
+
+def test_the_ik_fits_the_hands_it_is_given(stub_solver):
+    # With the body's landmarks, by name, NaN for a hand not seen; the angles
+    # of its fingers come back NaN.
+    import copy
+    from rtcosmik.config_loader import settings
+    from rtcosmik.hands.stream import HAND_MARKERS
+    pipeline = FramePipeline(settings, _calibration(),
+                             hands=HandsOnTheWrist(settings.marker_names, unseen={3}),
+                             front_end=RecordedFrontEnd([_seen()] * 3))
+
+    results = [pipeline.process(None) for _ in range(3)]
+
+    solver = stub_solver[0]
+    assert solver.hands is True and solver.calls == ["calibrate", "step", "step"]
+    for given, result in zip(solver.frames, results):
+        np.testing.assert_array_equal([given[name] for name in HAND_MARKERS], result.hands.points)
+        np.testing.assert_array_equal([given[name] for name in settings.marker_names], result.markers)
+    assert solver.touches == [(Touch(0, 0.1 * call), NO_TOUCH) for call in (2, 3)]
+    for result in results[:2]:                           # the right hand seen, never the left
+        np.testing.assert_array_equal(result.fingers[:20], np.arange(20.0))
+        assert np.isnan(result.fingers[20:]).all()
+    assert np.isnan(results[2].fingers).all()
+
+    without = copy.copy(settings)
+    without.hand_estimator = None
+    result = _pipeline([_seen()], without).process(None)
+    assert stub_solver[1].hands is False and result.fingers is None

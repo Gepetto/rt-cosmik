@@ -10,16 +10,17 @@
 # https://doi.org/10.5281/zenodo.17223909
 set -euo pipefail
 
-TAG="sample-data-v1"
-ASSET="comfi_sample_2112_RobotWelding.tar.gz"
-SHA256="e21d5ad3adc0d6d9eb4bc08d4ef279c55ce11cd2839e48e789ca342c0d36ed65"
+TAG="sample-data-v2"
+ASSET="comfi_sample_2112_RobotWelding_v2.tar.gz"
+SHA256="9102357ecf069518d48c732eeee8655ee230d005359485f6b63a0fb4b1441c77"
 URL="https://github.com/Gepetto/rt-cosmik/releases/download/${TAG}/${ASSET}"
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 DEST="${1:-${ROOT_DIR}/data}"
 SAMPLE="${DEST}/comfi_sample"
 
-if [[ -d "${SAMPLE}/videos" ]]; then
+# The first version had cameras' poses 2 to 4 cm off at the person: it is written over.
+if [[ -d "${SAMPLE}/videos" ]] && grep -qs "In version 2" "${SAMPLE}/README.md"; then
   echo "[OK] sample already in ${SAMPLE}"
 else
   mkdir -p "${DEST}"
@@ -40,5 +41,5 @@ SHOWN="${SAMPLE#"${ROOT_DIR}/"}"
 cat <<EOF
 
 Run RT-COSMIK on it:
-  python3 scripts/python/core/run_pipeline.py --dataset ${SHOWN} --participant 2112 --task RobotWelding
+  ./rtcosmik offline --dataset ${SHOWN} --participant 2112 --task RobotWelding
 EOF

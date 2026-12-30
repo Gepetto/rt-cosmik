@@ -11,49 +11,61 @@
 FROM scratch AS sources
 
 ARG ROS_APT_SOURCE_VERSION=1.3.0
-ADD --checksum=sha256:110b9a462d55252decb8b7c816f61c2ba0d9890ce5fb93ac504e97cae5860d76 \
-    https://github.com/ros-infrastructure/ros-apt-source/releases/download/${ROS_APT_SOURCE_VERSION}/ros2-apt-source_${ROS_APT_SOURCE_VERSION}.jammy_all.deb /ros2-apt-source.deb
+ADD --checksum=sha256:f31d84adf5054c7d60ded0e82c0f776a77ea33af53d08f40b9ad7c94cca55296 \
+    https://github.com/ros-infrastructure/ros-apt-source/releases/download/${ROS_APT_SOURCE_VERSION}/ros2-apt-source_${ROS_APT_SOURCE_VERSION}.noble_all.deb /ros2-apt-source.deb
 
-ARG BLASFEO_REV=9923ac8a63d710d894a3d2987d885002df69db74
+ARG BLASFEO_REV=5cb0a065895479e7dc54c1771fec48548aec0746
 ADD https://github.com/giaf/blasfeo/archive/${BLASFEO_REV}.tar.gz /blasfeo.tar.gz
-ARG FATROP_REV=45ee388750ba2b4cf7ba603203d4c12431e485fe
+ARG FATROP_REV=86929bad166f49109133a1bf7a5ae6ecb343b2a3
 ADD https://github.com/meco-group/fatrop/archive/${FATROP_REV}.tar.gz /fatrop.tar.gz
-ARG CASADI_VERSION=3.7.2
+ARG CASADI_VERSION=3.8.2
 ADD https://github.com/casadi/casadi/archive/refs/tags/${CASADI_VERSION}.tar.gz /casadi.tar.gz
 
-ARG PINOCCHIO_VERSION=3.9.0
-ADD --checksum=sha256:60553630d83de492bc0cf1126add2acc591c87f1bc8ea7f70693e7563fc103a3 \
+# ROS's own eigenpy and coal are built for NumPy 1 and crash with NumPy 2.
+ARG EIGENPY_VERSION=3.13.0
+ADD --checksum=sha256:4e5f05ffa68a299732c6284348486d1f0c364e7f2a2bce0f14afa93780226d0b \
+    https://github.com/stack-of-tasks/eigenpy/releases/download/v${EIGENPY_VERSION}/eigenpy-${EIGENPY_VERSION}.tar.gz /eigenpy.tar.gz
+ARG COAL_VERSION=3.0.3
+ADD --checksum=sha256:d1afcc0c22477a61e93e070a01cc8ed1d256a96ec65d308844d24b9caf771d36 \
+    https://github.com/coal-library/coal/releases/download/v${COAL_VERSION}/coal-${COAL_VERSION}.tar.gz /coal.tar.gz
+
+ARG PINOCCHIO_VERSION=4.2.0
+ADD --checksum=sha256:2c365a54e800238c8696fd95a7f9a336dd409f1fb418e16817add7842e0b7afe \
     https://github.com/stack-of-tasks/pinocchio/releases/download/v${PINOCCHIO_VERSION}/pinocchio-${PINOCCHIO_VERSION}.tar.gz /pinocchio.tar.gz
 
-# Includes the human model's trunk fix (PR #387), before loader changes that
-# require a newer Pinocchio. Keep its CMake submodule at the matching revision.
-ARG EXAMPLE_ROBOT_DATA_REV=9c202b1f38ba38b02e2c70e19364ea9e3f4407d5
+# The human model with hands and toes, after example-robot-data 4.4.0. Its build
+# would fetch the CMake modules itself: they are pinned here.
+ARG EXAMPLE_ROBOT_DATA_REV=d40d936be95e6563912b20202dfd7e0173536513
 ADD https://github.com/Gepetto/example-robot-data/archive/${EXAMPLE_ROBOT_DATA_REV}.tar.gz /example-robot-data.tar.gz
 ARG EXAMPLE_ROBOT_DATA_CMAKE_REV=330567ca8c9b342952222a1311a54dbb7ed6608f
 ADD https://github.com/jrl-umi3218/jrl-cmakemodules/archive/${EXAMPLE_ROBOT_DATA_CMAKE_REV}.tar.gz /example-robot-data-cmake.tar.gz
 
 # acados uses its own BLASFEO/HPIPM revisions; these are the gitlinks from the
 # pinned acados commit, rather than the standalone BLASFEO used by fatrop.
-ARG ACADOS_REV=8e1a6f856e063c423de583e03c691e3b2b7fc0a0
+ARG ACADOS_REV=94e3cd8457e4a83c3346897e712ed4f5df52407b
 ADD https://github.com/acados/acados/archive/${ACADOS_REV}.tar.gz /acados.tar.gz
-ARG ACADOS_BLASFEO_REV=d6251233923c9b475fe894fb729fb63ab693e301
+ARG ACADOS_BLASFEO_REV=1fe2654d7a1c645b8c0bca4c20c4cc32267c2212
 ADD https://github.com/giaf/blasfeo/archive/${ACADOS_BLASFEO_REV}.tar.gz /acados-blasfeo.tar.gz
-ARG ACADOS_HPIPM_REV=e3a56c1caddd7f12d125d84f337b9a9e5c186271
+ARG ACADOS_HPIPM_REV=cbc807efbd85a2d36bbb63b5c2aa544b214ce183
 ADD https://github.com/giaf/hpipm/archive/${ACADOS_HPIPM_REV}.tar.gz /acados-hpipm.tar.gz
-ARG TERA_VERSION=0.2.0
+ARG TERA_VERSION=0.2.1
 ADD https://github.com/acados/tera_renderer/releases/download/v${TERA_VERSION}/t_renderer-v${TERA_VERSION}-linux-amd64 /t_renderer
+
+# FAH, the hand estimator of hand_estimator = "fah", patched by docker/patches/fah.patch.
+ARG FAH_REV=4c0902aab99edc3d2d20f0faa95b255783dd3913
+ADD https://github.com/noahcao/FAH/archive/${FAH_REV}.tar.gz /fah.tar.gz
 
 FROM ghcr.io/astral-sh/uv:0.13.5 AS uv
 
 # The toolbox builds C/C++, but no CUDA kernels. Keep the CUDA runtime without
 # nvcc, Nsight and the CUDA/cuDNN development archives from the devel image.
-FROM nvidia/cuda:12.1.1-cudnn8-runtime-ubuntu22.04 AS base
+FROM nvidia/cuda:13.2.0-cudnn-runtime-ubuntu24.04 AS base
 
 SHELL ["/bin/bash", "-euxo", "pipefail", "-c"]
 
 ENV LANG=en_US.UTF-8 \
     LC_ALL=en_US.UTF-8 \
-    ROS_DISTRO=humble \
+    ROS_DISTRO=jazzy \
     RCUTILS_COLORIZED_OUTPUT=1
 
 # Ubuntu normally deletes downloaded .deb files after installation. Cache
@@ -70,8 +82,6 @@ RUN --mount=type=cache,sharing=locked,target=/var/cache/apt \
     && update-locale LANG=en_US.UTF-8 LC_ALL=en_US.UTF-8 \
     && add-apt-repository -y -n universe
 
-# Pinocchio 3.9 needs the hpp-fcl interface. ROS's coal binary does not enable
-# that compatibility layer, so use the packaged HPP-FCL instead.
 RUN --mount=type=cache,sharing=locked,target=/var/cache/apt \
     --mount=type=cache,sharing=locked,target=/var/lib/apt \
     --mount=type=bind,from=sources,source=/ros2-apt-source.deb,target=/tmp/ros2-apt-source.deb \
@@ -80,7 +90,6 @@ RUN --mount=type=cache,sharing=locked,target=/var/cache/apt \
     && DEBIAN_FRONTEND=noninteractive apt-get install -qqy --no-install-recommends \
         ros-${ROS_DISTRO}-ros-base ros-dev-tools \
         ros-${ROS_DISTRO}-rviz2 ros-${ROS_DISTRO}-robot-state-publisher \
-        ros-${ROS_DISTRO}-eigenpy ros-${ROS_DISTRO}-hpp-fcl \
         python3-rosdep python3-colcon-common-extensions python3-vcstool \
     && printf '/opt/ros/%s/lib\n' "${ROS_DISTRO}" > /etc/ld.so.conf.d/ros.conf \
     && ldconfig \
@@ -97,9 +106,9 @@ RUN --mount=type=cache,sharing=locked,target=/var/cache/apt \
         curl gnupg2 lsb-release ffmpeg v4l-utils usbutils \
         clang-format ccache liburdfdom-tools \
         libxcb1 libx11-6 libxext6 libxrender1 libxkbcommon0 libxfixes3 libxi6 libxrandr2 libxcursor1 libxcomposite1 libxdamage1 \
-        libglib2.0-0 libgl1 libsm6 libgtk-3-0 \
+        libglib2.0-0t64 libgl1 libsm6 libgtk-3-0t64 \
         gfortran liblapack-dev libblas-dev libopenblas-dev coinor-libipopt-dev swig pkg-config libmetis-dev libgmp-dev \
-        python3 python3-venv python3-distutils python3-dev python-is-python3 python3-flake8 python3-setuptools python3-cairo ipython3 \
+        python3 python3-venv python3-dev python-is-python3 python3-flake8 python3-setuptools python3-cairo \
         libeigen3-dev libboost-all-dev libboost-python-dev \
         liburdfdom-dev libconsole-bridge-dev libtinyxml2-dev pybind11-dev \
         libassimp-dev liboctomap-dev libqhull-dev
@@ -202,6 +211,30 @@ RUN --mount=type=bind,from=sources,source=/casadi.tar.gz,target=/tmp/source.tar.
     && ldconfig \
     && rm -rf /tmp/casadi
 
+RUN --mount=type=bind,from=sources,source=/eigenpy.tar.gz,target=/tmp/source.tar.gz \
+    --mount=type=cache,id=rt-cosmik-ccache,target=/root/.cache/ccache \
+    mkdir /tmp/eigenpy \
+    && tar -xzf /tmp/source.tar.gz -C /tmp/eigenpy --strip-components=1 \
+    && cmake -S /tmp/eigenpy -B /tmp/eigenpy/build ${CMAKE_ARGS} \
+        -DBUILD_TESTING=OFF -DBUILD_TESTING_SCIPY=OFF -DPython_EXECUTABLE="${VIRTUAL_ENV}/bin/python3" \
+    && CCACHE_SLOPPINESS=pch_defines,time_macros \
+        cmake --build /tmp/eigenpy/build --parallel "$(build_jobs)" \
+    && cmake --install /tmp/eigenpy/build \
+    && ldconfig \
+    && rm -rf /tmp/eigenpy
+
+RUN --mount=type=bind,from=sources,source=/coal.tar.gz,target=/tmp/source.tar.gz \
+    --mount=type=cache,id=rt-cosmik-ccache,target=/root/.cache/ccache \
+    mkdir /tmp/coal \
+    && tar -xzf /tmp/source.tar.gz -C /tmp/coal --strip-components=1 \
+    && cmake -S /tmp/coal -B /tmp/coal/build ${CMAKE_ARGS} \
+        -DBUILD_TESTING=OFF -DBUILD_PYTHON_INTERFACE=ON -DENABLE_PYTHON_DOXYGEN_AUTODOC=OFF -DPython_EXECUTABLE="${VIRTUAL_ENV}/bin/python3" \
+    && CCACHE_SLOPPINESS=pch_defines,time_macros \
+        cmake --build /tmp/coal/build --parallel "$(build_jobs)" \
+    && cmake --install /tmp/coal/build \
+    && ldconfig \
+    && rm -rf /tmp/coal
+
 # ccache's PCH settings also cache Pinocchio's Python binding compilations.
 RUN --mount=type=bind,from=sources,source=/pinocchio.tar.gz,target=/tmp/source.tar.gz \
     --mount=type=cache,id=rt-cosmik-ccache,target=/root/.cache/ccache \
@@ -220,15 +253,16 @@ RUN --mount=type=bind,from=sources,source=/pinocchio.tar.gz,target=/tmp/source.t
 RUN --mount=type=bind,from=sources,source=/example-robot-data.tar.gz,target=/tmp/source.tar.gz \
     --mount=type=bind,from=sources,source=/example-robot-data-cmake.tar.gz,target=/tmp/cmake.tar.gz \
     --mount=type=cache,id=rt-cosmik-ccache,target=/root/.cache/ccache \
-    mkdir -p /tmp/example-robot-data/cmake \
+    mkdir /tmp/example-robot-data /tmp/cmake \
     && tar -xzf /tmp/source.tar.gz -C /tmp/example-robot-data --strip-components=1 \
-    && tar -xzf /tmp/cmake.tar.gz -C /tmp/example-robot-data/cmake --strip-components=1 \
+    && tar -xzf /tmp/cmake.tar.gz -C /tmp/cmake --strip-components=1 \
     && cmake -S /tmp/example-robot-data -B /tmp/example-robot-data/build ${CMAKE_ARGS} \
+        -DFETCHCONTENT_SOURCE_DIR_JRL-CMAKEMODULES=/tmp/cmake \
         -DBUILD_TESTING=OFF -DPython_EXECUTABLE="${VIRTUAL_ENV}/bin/python3" \
     && cmake --build /tmp/example-robot-data/build --parallel "$(build_jobs)" \
     && cmake --install /tmp/example-robot-data/build \
     && ldconfig \
-    && rm -rf /tmp/example-robot-data
+    && rm -rf /tmp/example-robot-data /tmp/cmake
 
 # acados headers, libraries, templates and sources remain available for solver
 # generation. The other QP backends are disabled, so only HPIPM/BLASFEO are needed.
@@ -261,18 +295,19 @@ FROM native AS development
 COPY --from=uv /uv /usr/local/bin/uv
 # Keep the large GPU wheels ahead of application requirements, so changing a
 # Python utility does not reinstall or re-export PyTorch and TensorRT.
+# PyTorch 2.16 no longer has torch.jit.load, which opens NLF's and FAH's models.
 RUN --mount=type=cache,target=/root/.cache/uv \
     uv pip install --python "${VIRTUAL_ENV}/bin/python" --link-mode=copy \
         -c /opt/rt-cosmik/constraints.txt \
-        --index-url https://download.pytorch.org/whl/cu121 \
-        "torch==2.4.1+cu121" "torchvision==0.19.1+cu121" "torchaudio==2.4.1+cu121"
+        --index-url https://download.pytorch.org/whl/cu132 \
+        "torch==2.15.0+cu132" "torchvision==0.29.1+cu132"
 
 # Engines are generated on the target GPU. Keep the full Python TensorRT API
 # for export and inference; an unrelated APT libnvinfer-bin is unnecessary.
-ARG TENSORRT_VERSION=10.15.1.29
+ARG TENSORRT_VERSION=10.16.1.11
 RUN --mount=type=cache,target=/root/.cache/uv \
     uv pip install --python "${VIRTUAL_ENV}/bin/python" --link-mode=copy \
-        -c /opt/rt-cosmik/constraints.txt "tensorrt-cu12==${TENSORRT_VERSION}"
+        -c /opt/rt-cosmik/constraints.txt "tensorrt-cu13==${TENSORRT_VERSION}"
 
 COPY requirements.txt /opt/rt-cosmik/
 RUN --mount=type=cache,target=/root/.cache/uv \
@@ -286,15 +321,49 @@ RUN --mount=type=cache,target=/root/.cache/uv \
         --no-deps -e "${ACADOS_SOURCE_DIR}/interfaces/acados_template" \
     && python -m pip check
 
+# FAH's TensorRT engines are built by fetch_fah.sh on the target GPU. Its fp16
+# conversion (nvidia-modelopt) needs a newer PyTorch than the pipeline's, so it
+# runs in an environment of its own, used for nothing else: the Python (3.11+)
+# and the CPU PyTorch it needs, and the pipeline's TensorRT, as an engine loads
+# only in the TensorRT that built it: its Python bindings, on the pipeline's
+# libraries (6 GB). FAH itself comes below.
+ARG FAH_BUILD_ENV=/opt/fah-build
+RUN --mount=type=cache,target=/root/.cache/uv \
+    UV_PYTHON_INSTALL_DIR=/opt/uv-python uv venv --python 3.12 "${FAH_BUILD_ENV}" \
+    && uv pip install --python "${FAH_BUILD_ENV}/bin/python" --link-mode=copy --torch-backend cpu \
+        "torch==2.11.0" "torchvision==0.26.0" "nvidia-modelopt[onnx]==0.49.0" "onnx==1.21.0" \
+        opencv-python-headless roma einops yacs omegaconf "timm==1.0.32" dill scipy pillow huggingface_hub \
+    && uv pip install --python "${FAH_BUILD_ENV}/bin/python" --link-mode=copy --no-deps \
+        "tensorrt-cu13==${TENSORRT_VERSION}" "tensorrt-cu13-bindings==${TENSORRT_VERSION}" \
+    && ln -s "$(python -c 'import os, tensorrt_libs; print(os.path.dirname(tensorrt_libs.__file__))')" \
+        "$("${FAH_BUILD_ENV}/bin/python" -c 'import sysconfig; print(sysconfig.get_paths()["purelib"])')/tensorrt_libs" \
+    && "${FAH_BUILD_ENV}/bin/python" -c "import torch, tensorrt; assert torch.__version__ == '2.11.0+cpu' and tensorrt.__version__ == '${TENSORRT_VERSION}'"
+
+# FAH at a pinned commit, patched (docker/patches/fah.patch) to run without
+# MANO; its requirements are in requirements.txt. A source tree, as
+# fah-build-trt runs its scripts, in both environments.
+COPY patches/fah.patch /opt/rt-cosmik/
+RUN --mount=type=bind,from=sources,source=/fah.tar.gz,target=/tmp/fah.tar.gz \
+    --mount=type=cache,target=/root/.cache/uv \
+    mkdir -p /opt/fah \
+    && tar -xzf /tmp/fah.tar.gz -C /opt/fah --strip-components=1 \
+    && git -C /opt/fah apply /opt/rt-cosmik/fah.patch \
+    && uv pip install --python "${VIRTUAL_ENV}/bin/python" --link-mode=copy \
+        -c /opt/rt-cosmik/constraints.txt --no-deps -e /opt/fah \
+    && uv pip install --python "${FAH_BUILD_ENV}/bin/python" --link-mode=copy --no-deps -e /opt/fah \
+    && python -m pip check \
+    && "${FAH_BUILD_ENV}/bin/python" -c "import fah, onnx, modelopt.onnx.autocast"
+
 # Native libraries use ldconfig; compilers and pkg-config already search
 # /usr/local. Preserve the CUDA image's own library environment unchanged.
 # Both the venv and ROS's system interpreter must load the compiled bindings.
-RUN python -c "import numpy, scipy.signal, casadi, eigenpy, hppfcl, pinocchio.casadi, acados_template, tensorrt, torch, torchaudio, onnxruntime; assert numpy.__version__ == '1.26.4'" \
-    && /usr/bin/python3 -c "import numpy, casadi, pinocchio.casadi, acados_template; assert numpy.__version__ == '1.26.4'"
+RUN python -c "import numpy, scipy.signal, casadi, eigenpy, coal, pinocchio.casadi, acados_template, tensorrt, torch, onnxruntime, fah; assert numpy.__version__ == '2.5.5'" \
+    && /usr/bin/python3 -c "import numpy, casadi, pinocchio.casadi, acados_template; assert numpy.__version__ == '2.5.5'"
 
 RUN --mount=type=bind,from=sources,target=/tmp/sources \
     mkdir -p /opt/manifest \
     && python -m pip freeze > /opt/manifest/pip_freeze.txt \
+    && uv pip freeze --python "${FAH_BUILD_ENV}/bin/python" > /opt/manifest/fah_build_freeze.txt \
     && dpkg-query -W > /opt/manifest/dpkg.txt \
     && apt-mark showmanual > /opt/manifest/apt_manual.txt \
     && sha256sum /tmp/sources/* > /opt/manifest/sources.sha256

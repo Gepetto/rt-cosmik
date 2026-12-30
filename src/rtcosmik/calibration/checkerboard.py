@@ -41,7 +41,7 @@ def find_checkerboard(image, size, refine=True, fast=False):
         return None
     if refine:
         corners = cv.cornerSubPix(gray, corners, (11, 11), (-1, -1), _CORNER_CRITERIA)
-    return corners
+    return corners.reshape(-1, 1, 2)       # OpenCV 5 gives (N, 2)
 
 
 def board_bulge(board):

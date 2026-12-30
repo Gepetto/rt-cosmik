@@ -99,7 +99,7 @@ def _sample_crops(side=256):
     square around the fixture's keypoints, 1.2 times their extent, resized to
     ``side``. Returns RGB crops in [0, 1] and the crop cameras' intrinsics."""
     import cv2
-    from rtcosmik.camera.cam_utils import load_camera_parameters
+    from rtcosmik.calibration.files import load_camera_parameters
     _needs(FIXTURE, SAMPLE / "videos" / "2112" / "RobotWelding", SAMPLE / "cam_params" / "2112")
     keypoints = np.load(FIXTURE)["keypoints"]
     mtxs = load_camera_parameters(str(SAMPLE / "cam_params" / "2112"), CAMERAS)[0]

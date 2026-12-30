@@ -1,21 +1,18 @@
 """A person walking in front of a live rig, captured for :mod:`rtcosmik.calibration.human`.
 
-:class:`WalkCapture` reads the camera processes' newest frames
-(:class:`~rtcosmik.camera.camera.NewestFrames`), runs the front end on each
+:class:`WalkCapture` reads the rig's newest images
+(:class:`~rtcosmik.camera.rig.CameraRig`), runs the front end on each
 set, and keeps every camera's landmarks with the time its image was captured.
-It saves them when the session stops, so that the calibration can be solved,
+It saves them when the rig stops, so that the calibration can be solved,
 and solved again, without the cameras or the GPU.
 """
 import logging
 import math
 import time
-from multiprocessing import Process
 
 import numpy as np
 
 from rtcosmik.calibration import human
-from rtcosmik.camera.camera import NewestFrames
-from rtcosmik.utils.mp_utils import StopRequest
 
 LOGGER = logging.getLogger(__name__)
 
@@ -50,8 +47,8 @@ def load_walk(path):
         return data["poses3d"], data["stamps"]
 
 
-class WalkCapture(Process):
-    """Every camera's landmarks while a person walks, saved when the session stops.
+class WalkCapture:
+    """Every camera's landmarks while a person walks, saved when the rig stops.
 
     It logs its progress every :data:`PROGRESS_INTERVAL` seconds: how long it
     has run, how many frame sets every camera saw the person in, and what is
@@ -61,84 +58,50 @@ class WalkCapture(Process):
 
     Args:
         settings: the RT-COSMIK settings object.
-        frame_counters, camera_buffers, camera_locks, timestamp_buffers: the
-            shared memory of the camera processes, one entry per camera (see
-            :func:`~rtcosmik.utils.mp_utils.create_camera_shared_ressources`).
-        stop_event: the session's stop event.
-        intrinsics: per-camera 3x3 K matrices, in camera order.
-        frame_shape: ``(height, width, 3)`` of the images.
+        num_cameras: how many cameras the rig has.
         path: the ``.npz`` file the walk is saved to (:func:`save_walk`).
-        ready_event: set once the front end is loaded; replayed recordings hold
-            their first image until then, so that none of the walk is skipped.
         logger: optional logger.
     """
 
-    def __init__(self, settings, frame_counters, camera_buffers, camera_locks,
-                 timestamp_buffers, stop_event, intrinsics, frame_shape, path,
-                 ready_event=None, logger=None):
-        super().__init__(name="walk")
+    def __init__(self, settings, num_cameras, path, logger=None):
         self.settings = settings
-        self.shared = (frame_counters, camera_buffers, camera_locks, timestamp_buffers)
-        self.stop_event = stop_event
-        self.intrinsics = [np.asarray(K, np.float32) for K in intrinsics]
-        self.frame_shape = tuple(frame_shape)
+        self.num_cameras = num_cameras
         self.path = path
-        self.ready_event = ready_event
         self.logger = logger or LOGGER
         self.poses, self.stamps = [], []
 
-    def run(self):
-        """Capture until the session stops, then save the walk."""
-        views_of = self._front_end()
-        # Only now is there anything to finish before ending (see
-        # PipelineProcess.run): from here a stop saves the walk.
-        should_stop = StopRequest(self.stop_event)
-        if self.ready_event is not None:
-            self.ready_event.set()
-        try:
-            self.capture(views_of, should_stop)
-        finally:
-            self.save()
-
-    def _front_end(self):
-        """NLF's front end, built as for a recorded walk: the cameras are placed
-        with NLF, whatever ``settings.pose_estimator``."""
-        from rtcosmik.front_end.estimator import EstimatorFrontEnd
-
-        front_end = EstimatorFrontEnd(self.settings, self.intrinsics,
-                                      image_size=(self.frame_shape[1], self.frame_shape[0]),
-                                      pose_estimator="nlf")
-        return lambda frames: front_end(frames)[0]
-
-    def capture(self, views_of, should_stop, clock=time.monotonic):
-        """Read frame sets until ``should_stop()``, keeping their landmarks.
+    def capture(self, rig, views_of, clock=time.monotonic):
+        """Read ``rig``'s images until it stops, keeping their landmarks, then
+        save the walk: the work of :meth:`CameraRig.run
+        <rtcosmik.camera.rig.CameraRig.run>`.
 
         Args:
+            rig: the cameras, a :class:`~rtcosmik.camera.rig.CameraRig`.
             views_of: ``frames -> Views``, the front end.
-            should_stop: called before each read; True ends the capture.
             clock: seconds, for the progress lines.
         """
-        counters, buffers, locks, timestamps = self.shared
-        reader = NewestFrames(counters, buffers, locks, timestamps, self.frame_shape,
-                              logger=self.logger)
+        rig.release()
         count = len(self.settings.marker_names)
         start = report = clock()
-        while not should_stop():
-            frame_set = reader.read()
-            if frame_set is None:
-                continue
-            frames = frame_set.frames
-            if all(frame is None for frame in frames):
-                continue
-            # An offline camera sees nobody, as in FramePipeline.process.
-            black = np.zeros_like(next(frame for frame in frames if frame is not None))
-            views = views_of([black if frame is None else frame for frame in frames])
-            self.poses.append(view_landmarks(views, count))
-            self.stamps.append(frame_set.stamps)
-            now = clock()
-            if now - report >= PROGRESS_INTERVAL:
-                report = now
-                self._progress(now - start)
+        try:
+            while not rig.stopping():
+                frame_set = rig.read()
+                if frame_set is None:
+                    continue
+                frames = frame_set.frames
+                if all(frame is None for frame in frames):
+                    continue
+                # An offline camera sees nobody, as in FramePipeline.process.
+                black = np.zeros_like(next(frame for frame in frames if frame is not None))
+                views = views_of([black if frame is None else frame for frame in frames])
+                self.poses.append(view_landmarks(views, count))
+                self.stamps.append(frame_set.stamps)
+                now = clock()
+                if now - report >= PROGRESS_INTERVAL:
+                    report = now
+                    self._progress(now - start)
+        finally:
+            self.save()
 
     def _progress(self, seconds):
         poses = np.asarray(self.poses)
@@ -159,7 +122,6 @@ class WalkCapture(Process):
     def save(self):
         """Write the walk captured so far to ``path``."""
         count = len(self.settings.marker_names)
-        cameras = len(self.intrinsics)
-        save_walk(self.path, np.reshape(self.poses, (-1, cameras, count, 3)),
-                  np.reshape(self.stamps, (-1, cameras)))
+        save_walk(self.path, np.reshape(self.poses, (-1, self.num_cameras, count, 3)),
+                  np.reshape(self.stamps, (-1, self.num_cameras)))
         self.logger.info("[WALK] %d frame sets saved to %s", len(self.poses), self.path)

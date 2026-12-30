@@ -14,9 +14,9 @@ forearms and hands when their arms rested against their body. A capsule is the
 shape robot collision checkers take (two hemispheres on a cylinder): ``radius``,
 and the straight part between ``start`` and ``end``.
 
-Measured on COMFI, the capsules fitted over 2 s after calibration
-lie about 19 mm (RMS) from the surface points over the rest of the trial,
-against about 26 mm for the bridge's former fixed capsules.
+Fitted over the 2 s after calibration, the capsules lie 17 to 21 mm (RMS) from the
+surface points over the rest of five COMFI trials, and 22 to 27 mm for people half
+out of a single camera's image.
 """
 from typing import NamedTuple
 
@@ -53,31 +53,15 @@ def _side(side, s):
     return arm, leg
 
 
-def _trunk(side, sign):
-    """A trunk half: the thorax and the abdomen, 30 % of the half shoulder (or
-    hip) width to that side of the spine; and the shoulder, from the base of the
-    neck to the shoulder joint."""
-    shoulders = {"right_upperarm": 0.15 * sign, "left_upperarm": -0.15 * sign}
-    hips = {"right_upperleg": 0.15 * sign, "left_upperleg": -0.15 * sign}
-    return (
-        Bone(f"{side}_shoulder", "middle_thorax", {"middle_head": 1.0}, {f"{side}_upperarm": 1.0}),
-        Bone(f"middle_thorax_{side}", "middle_thorax", {"middle_thorax": 1.0, **shoulders},
-             {"middle_head": 1.0, **shoulders}),
-        Bone(f"middle_abdomen_{side}", "middle_abdomen", {"middle_abdomen": 1.0, **hips},
-             {"middle_thorax": 1.0, **shoulders}),
-    )
-
-
 _RIGHT_ARM, _RIGHT_LEG = _side("right", "R")
 _LEFT_ARM, _LEFT_LEG = _side("left", "L")
-_RIGHT_TRUNK, _LEFT_TRUNK = _trunk("right", 1.0), _trunk("left", -1.0)
 #: The capsules, in order: the right arm first (upper arm, forearm, hand), as
-#: the bridge has always published them; then the left arm, the shoulders, the
-#: trunk's halves, the pelvis, the head and the legs. 20 in all.
+#: the bridge has always published them; then the left arm, the trunk, from the
+#: pelvis to the neck, the head and the legs. 14 in all: the trunk in seven
+#: capsules lay at most 3 mm nearer the person's surface (RMS), and stuck out more.
 LAYOUT = (
     *_RIGHT_ARM, *_LEFT_ARM,
-    _RIGHT_TRUNK[0], _LEFT_TRUNK[0], _RIGHT_TRUNK[1], _LEFT_TRUNK[1], _RIGHT_TRUNK[2], _LEFT_TRUNK[2],
-    Bone("middle_pelvis", "middle_pelvis", {"left_upperleg": 1.0}, {"right_upperleg": 1.0}),
+    Bone("trunk", "middle_thorax", {"middle_pelvis": 1.0}, {"middle_head": 1.0}),
     Bone("head", "middle_head", {"middle_head": 1.0}, {"Head": 1.0}),
     *_RIGHT_LEG, *_LEFT_LEG,
 )
@@ -148,6 +132,11 @@ def fit_capsule(points, start, end):
     always nearer a longer one. The points on the hemispheres, nearer the axis's
     line than the radius, pull the radius in a little: 2 mm for a 6 cm capsule
     sampled evenly.
+
+    The capsule stays by its bone and its points: its axis within their median
+    distance to the bone ``r0``, tilted by 0.5 (27 degrees) at most each way, its
+    radius at most 1.5 ``r0``. Free, the few points of a flat hand fitted a ball
+    of 5 m.
     """
     start, end = np.asarray(start, dtype=float), np.asarray(end, dtype=float)
     centre, u0 = (start + end) / 2, (end - start) / np.linalg.norm(end - start)
@@ -166,7 +155,8 @@ def fit_capsule(points, start, end):
 
     d = points - centre
     r0 = float(np.median(np.linalg.norm(d - np.outer(d @ u0, u0), axis=1)))
-    x = least_squares(residual, [0.0, 0.0, 0.0, 0.0, r0], loss="soft_l1", f_scale=0.01).x
+    x = least_squares(residual, [0.0, 0.0, 0.0, 0.0, r0], loss="soft_l1", f_scale=0.01,
+                      bounds=([-r0, -r0, -0.5, -0.5, 0.0], [r0, r0, 0.5, 0.5, 1.5 * r0])).x
     c, u = axis(x)
     radius = abs(float(x[4]))
     along = (points - c) @ u

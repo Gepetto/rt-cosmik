@@ -173,6 +173,24 @@ def test_manifest_round_trip_and_drift_detection(structural_model, keys):
         assert "run_ocp_codegen" in message
 
 
+def test_a_solver_built_with_other_libraries_is_refused(structural_model, keys, monkeypatch):
+    """After an update of CasADi, fatrop or acados, the old solver does not load."""
+    description = _describe(structural_model, keys)
+    with tempfile.TemporaryDirectory() as directory:
+        monkeypatch.setattr(ocp_model, "built_with", lambda backend: {"casadi": "3.7.2"})
+        ocp_model.write_manifest(directory, description, "fatrop")
+        ocp_model.check_manifest(directory, description, "fatrop")
+        monkeypatch.setattr(ocp_model, "built_with", lambda backend: {"casadi": "3.8.2"})
+        with pytest.raises(RuntimeError, match="casadi: generated 3.7.2, now 3.8.2"):
+            ocp_model.check_manifest(directory, description, "fatrop")
+
+
+@pytest.mark.parametrize("backend", ["acados", "fatrop"])
+def test_the_libraries_a_solver_is_built_with_are_known(backend):
+    built_with = ocp_model.built_with(backend)
+    assert built_with["casadi"] and built_with[backend]
+
+
 def test_missing_manifest_is_an_error_not_a_silent_reuse(structural_model, keys):
     with tempfile.TemporaryDirectory() as directory:
         with pytest.raises(RuntimeError, match="cannot be verified"):

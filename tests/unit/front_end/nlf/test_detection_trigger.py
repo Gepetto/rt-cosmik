@@ -416,7 +416,7 @@ def test_cropping_on_the_gpu_compiles_nothing(gpu):
 
 def test_detecting_when_lost_tracks_the_sample_like_detection_on_every_frame(gpu):
     import cv2
-    from rtcosmik.camera.cam_utils import load_camera_parameters
+    from rtcosmik.calibration.files import load_camera_parameters
     from rtcosmik.config_loader import settings
     from rtcosmik.front_end.estimator import EstimatorFrontEnd
     from rtcosmik.calibration import Calibration

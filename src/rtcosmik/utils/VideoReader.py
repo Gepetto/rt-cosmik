@@ -13,6 +13,10 @@ from rtcosmik.camera.recordings import paired_images
 
 LOGGER = logging.getLogger(__name__)
 
+#: How long an image is waited for (s). A busy computer takes seconds to start decoding;
+#: past this, ffmpeg is taken to be stuck.
+WAIT_S = 30.0
+
 @dataclass
 class OfflineVideoSource:
     """Decode several videos of one trial in step, one ffmpeg process per video.
@@ -86,6 +90,9 @@ class OfflineVideoSource:
                 "-hwaccel", 'auto',
                 '-i', str(p),
                 '-vf', filter_graph,
+                # Each recorded image once: at a constant rate, ffmpeg would
+                # repeat some where the camera missed one.
+                '-vsync', 'passthrough',
                 '-f', 'image2pipe',
                 '-vcodec', 'rawvideo',
                 '-pix_fmt', 'bgr24',
@@ -152,14 +159,20 @@ class OfflineVideoSource:
                 break
 
         # Sentinel so a waiting read() learns the stream ended immediately,
-        # instead of stalling for its full timeout on every remaining call.
-        try:
-            target_queue.put(self._EOF, timeout=0.5)
-        except Full:
-            pass
+        # once it has taken the images still queued.
+        while self._running:
+            try:
+                target_queue.put(self._EOF, timeout=0.1)
+                break
+            except Full:
+                continue
  
     def read(self) -> Optional[List[np.ndarray]]:
-        """The next frame of every video, in order, or None once any video has ended."""
+        """The next frame of every video, in order, or None once any video has ended.
+
+        Raises:
+            RuntimeError: a video has not ended and gives no image in :data:`WAIT_S`.
+        """
         if self._images is not None and self._sets == len(self._images[0]):
             return None
         assembled_frames = []
@@ -170,11 +183,13 @@ class OfflineVideoSource:
             while self._decoded[i] <= wanted:
                 try:
                     # Blocks until THIS specific stream yields its next sequential frame
-                    frame = q.get(timeout=2.0)
+                    frame = q.get(timeout=WAIT_S)
                     q.task_done()
                 except Empty:
-                    # If any single stream drops out or times out, the whole reader safely halts
-                    return None
+                    # Not the end of the video: ending here would pass part of a
+                    # trial for the whole of it.
+                    raise RuntimeError(f"no image of {self.paths[i]} in {WAIT_S:.0f} s: "
+                                       "ffmpeg is stuck") from None
                 if frame is self._EOF:
                     # One stream ended, so there is no complete multi-view frame left.
                     return None

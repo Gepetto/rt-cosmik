@@ -76,6 +76,6 @@ def test_replayed_landmark_files_reproduce_the_reference(tmp_path):
 
     assert len(checked) == frames
     np.testing.assert_array_equal(np.asarray(out["frame"]), reference["frame"])
-    np.testing.assert_array_equal(np.asarray(out["fused"]), fused_in_world(reference["fused"], frontend))
-    np.testing.assert_array_equal(np.asarray(out["markers"]), reference["markers"])
+    np.testing.assert_allclose(np.asarray(out["fused"]), fused_in_world(reference["fused"], frontend), rtol=0, atol=1e-12)
+    np.testing.assert_allclose(np.asarray(out["markers"]), reference["markers"], rtol=0, atol=1e-12)
     np.testing.assert_allclose(np.asarray(out["q"]), reference["q"], rtol=0, atol=Q_ATOL)

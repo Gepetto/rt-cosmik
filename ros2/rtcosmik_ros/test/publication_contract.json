@@ -1,5 +1,7 @@
 {
  "launch_arguments": {
+  "cameras": "",
+  "subject": "",
   "replay_dir": "",
   "use_rviz": "true",
   "cam_calib_path": "",
@@ -66,16 +68,6 @@
     }
    ]
   },
-  "/rtcosmik/collision_pose/left_shoulder": {
-   "type": "geometry_msgs/msg/Pose",
-   "publishers": [
-    {
-     "node": "/rtcosmik_bridge",
-     "reliability": "RELIABLE",
-     "durability": "VOLATILE"
-    }
-   ]
-  },
   "/rtcosmik/collision_pose/left_upperarm": {
    "type": "geometry_msgs/msg/Pose",
    "publishers": [
@@ -87,56 +79,6 @@
    ]
   },
   "/rtcosmik/collision_pose/left_upperleg": {
-   "type": "geometry_msgs/msg/Pose",
-   "publishers": [
-    {
-     "node": "/rtcosmik_bridge",
-     "reliability": "RELIABLE",
-     "durability": "VOLATILE"
-    }
-   ]
-  },
-  "/rtcosmik/collision_pose/middle_abdomen_left": {
-   "type": "geometry_msgs/msg/Pose",
-   "publishers": [
-    {
-     "node": "/rtcosmik_bridge",
-     "reliability": "RELIABLE",
-     "durability": "VOLATILE"
-    }
-   ]
-  },
-  "/rtcosmik/collision_pose/middle_abdomen_right": {
-   "type": "geometry_msgs/msg/Pose",
-   "publishers": [
-    {
-     "node": "/rtcosmik_bridge",
-     "reliability": "RELIABLE",
-     "durability": "VOLATILE"
-    }
-   ]
-  },
-  "/rtcosmik/collision_pose/middle_pelvis": {
-   "type": "geometry_msgs/msg/Pose",
-   "publishers": [
-    {
-     "node": "/rtcosmik_bridge",
-     "reliability": "RELIABLE",
-     "durability": "VOLATILE"
-    }
-   ]
-  },
-  "/rtcosmik/collision_pose/middle_thorax_left": {
-   "type": "geometry_msgs/msg/Pose",
-   "publishers": [
-    {
-     "node": "/rtcosmik_bridge",
-     "reliability": "RELIABLE",
-     "durability": "VOLATILE"
-    }
-   ]
-  },
-  "/rtcosmik/collision_pose/middle_thorax_right": {
    "type": "geometry_msgs/msg/Pose",
    "publishers": [
     {
@@ -186,16 +128,6 @@
     }
    ]
   },
-  "/rtcosmik/collision_pose/right_shoulder": {
-   "type": "geometry_msgs/msg/Pose",
-   "publishers": [
-    {
-     "node": "/rtcosmik_bridge",
-     "reliability": "RELIABLE",
-     "durability": "VOLATILE"
-    }
-   ]
-  },
   "/rtcosmik/collision_pose/right_upperarm": {
    "type": "geometry_msgs/msg/Pose",
    "publishers": [
@@ -207,6 +139,16 @@
    ]
   },
   "/rtcosmik/collision_pose/right_upperleg": {
+   "type": "geometry_msgs/msg/Pose",
+   "publishers": [
+    {
+     "node": "/rtcosmik_bridge",
+     "reliability": "RELIABLE",
+     "durability": "VOLATILE"
+    }
+   ]
+  },
+  "/rtcosmik/collision_pose/trunk": {
    "type": "geometry_msgs/msg/Pose",
    "publishers": [
     {
@@ -301,6 +243,10 @@
     }
    ]
   }
+ },
+ "services": {
+  "/rtcosmik/recalibrate": "std_srvs/srv/Trigger",
+  "/rtcosmik/record": "std_srvs/srv/SetBool"
  },
  "frame_ids": {
   "/rtcosmik/joint_states": [
@@ -775,45 +721,9 @@
    25,
    13,
    26,
-   27,
-   14,
-   28,
-   29,
-   15,
-   30,
-   31,
-   16,
-   32,
-   33,
-   17,
-   34,
-   35,
-   18,
-   36,
-   37,
-   19,
-   38,
-   39
+   27
   ],
   "types": [
-   3,
-   2,
-   2,
-   3,
-   2,
-   2,
-   3,
-   2,
-   2,
-   3,
-   2,
-   2,
-   3,
-   2,
-   2,
-   3,
-   2,
-   2,
    3,
    2,
    2,

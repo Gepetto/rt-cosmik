@@ -15,7 +15,7 @@ from rtcosmik.saver.recorder import Recorder      # noqa: E402
 
 def make_settings(directory, **over):
     base = dict(SAVE_CSV=True, SAVE_VID=False, SAVE_DIR=directory,
-                record_hotkeys=False, record_on_start=False,
+                record_on_start=False,
                 marker_names=["RASI", "LASI"],
                 joint_angles_names=["j0", "j1", "j2"])
     base.update(over)
@@ -71,18 +71,6 @@ def test_record_on_start_needs_no_toggle():
             assert rec.record([3, 3], STAMPS, frame()) is True
 
 
-def test_shared_flag_follows_the_toggle():
-    """The video writers are separate processes reading this flag."""
-    flag = SimpleNamespace(value=False)
-    with tempfile.TemporaryDirectory() as d:
-        with Recorder(make_settings(d), num_cameras=1, saving_flag=flag) as rec:
-            assert flag.value is False
-            rec.set_enabled(True)
-            assert flag.value is True
-            rec.set_enabled(False)
-            assert flag.value is False
-
-
 def test_csv_carries_a_frame_counter_per_camera():
     with tempfile.TemporaryDirectory() as d:
         with Recorder(make_settings(d, record_on_start=True), num_cameras=3) as rec:
@@ -115,6 +103,28 @@ def test_every_processed_frame_is_recorded_with_its_status_and_time():
         reba = rows(os.path.join(d, "reba.csv"))
         assert [(r["reba"], r["trunk"], r["risk"]) for r in reba] == [
             ("nan", "nan", ""), ("nan", "nan", ""), ("2", "2", "low")]
+
+
+def test_with_hands_on_their_joints_and_status_are_recorded():
+    from rtcosmik.hands.stream import Hands
+    with tempfile.TemporaryDirectory() as d:
+        settings = make_settings(d, record_on_start=True, hand_estimator="fah")
+        with Recorder(settings, num_cameras=2) as rec:
+            tracked = frame()
+            tracked.hands = Hands(np.full((42, 3), 0.5), np.array([2, 1]),
+                                  np.array([0.75, np.nan]))
+            tracked.fingers = np.arange(40) * 0.25
+            rec.record([3, 3], STAMPS, tracked)
+            rec.record([4, 4], STAMPS, frame(FrameStatus.LOST))
+        markers = rows(os.path.join(d, "markers.csv"))
+        assert [(r["RASI_x"], r["RHAND_WRIST_x"], r["LPINKY4_z"]) for r in markers] == [
+            ("1.0", "0.5", "0.5"), ("nan", "nan", "nan")]
+        assert [(r["RHAND_views"], r["RHAND_err_px"], r["LHAND_views"]) for r in markers] == [
+            ("2", "0.75", "1"), ("0", "nan", "0")]
+        angles = rows(os.path.join(d, "joint_angles.csv"))
+        assert angles[0]["LHAND_err_px"] == "nan"
+        assert [(r["Right_Thumb_CMC_Flexion_Extension[rad]"], r["Left_Pinky_DIP_Flexion_Extension[rad]"])
+                for r in angles] == [("0.0", "9.75"), ("nan", "nan")]
 
 
 def test_no_csv_when_saving_is_off():

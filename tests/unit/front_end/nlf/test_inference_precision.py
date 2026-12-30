@@ -43,6 +43,7 @@ def test_the_estimator_sets_the_precision_before_loading_anything(monkeypatch):
 
     monkeypatch.setattr(base, "set_inference_precision", spy)
     monkeypatch.setattr(base.torch.cuda, "is_available", lambda: True)
+    monkeypatch.setattr(base.torch.cuda, "device_count", lambda: 1)
     with pytest.raises(PrecisionSet):
         nlf.NLFEstimator(yolo_path="no_detector.engine", nlf_path="no_model.torchscript",
                          cano_path="no_vertices.npy", image_size=(64, 48), cam_Ks=[], indices=[])

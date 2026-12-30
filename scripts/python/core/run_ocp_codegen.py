@@ -12,11 +12,14 @@ one generated artefact serves everybody and this script produces it once:
     python3 scripts/python/core/run_ocp_codegen.py --check        # verify the configured one
 
 It generates the solver of every preset (``settings.preset``: their horizons
-differ), from the settings with each preset in turn, so switching presets needs
-nothing more; ``--preset`` limits it to one. Artefacts land under
+differ), from the settings with each preset in turn; ``--preset`` limits it to
+one, as ``./rtcosmik setup`` does with the settings'. Artefacts land under
 ``<repo>/ocp/<backend>/<profile>/N<N>/`` (override the root with
 RTCOSMIK_OCP_DIR), each beside an ``ocp_manifest.json`` recording exactly what
-it was generated from. The pipeline refuses to load an artefact whose manifest does not match the
+it was generated from. When the settings estimate hands (``hand_estimator``),
+the model with the hands' chains gets its own solvers too, under
+``ocp/hands/``, generated and checked like the body's.
+The pipeline refuses to load an artefact whose manifest does not match the
 running configuration, because the alternative is a solver that runs happily on
 the wrong skeleton.
 
@@ -24,9 +27,9 @@ Run this after changing anything the OCP bakes in: the estimated markers
 (``marker_names``), N, the URDF, or the marker-to-joint mapping -- plus dt for
 acados, which bakes it into the discrete dynamics (fatrop takes dt as a runtime
 input, so its artefact survives a framerate change). ``--check`` tells you
-whether you need to, and is what CI should call: without --backend or
---profile it checks the solver the settings run (``mhe_backend``,
-``mhe_profile``), for every preset. The tracked subset
+whether you need to, and is what CI should call: without --backend, --profile
+or --preset it checks the solver the settings run (``mhe_backend``,
+``mhe_profile``, ``preset``). The tracked subset
 (``keys_to_track_list``) is not baked in: the OCP is generated for every
 estimated marker and weights the untracked ones out at runtime.
 """
@@ -41,14 +44,16 @@ if str(SRC_ROOT) not in sys.path:
     sys.path.insert(0, str(SRC_ROOT))
 
 from rtcosmik.config_loader import PRESETS, load_settings, settings as configured
+from rtcosmik.hands.stream import HAND_MARKERS
 from rtcosmik.ik import ocp_model
 from rtcosmik.ik.ik import RT_SWIKA_ACADOS, RT_SWIKA_FATROP
 
 
-def structural_model(settings):
-    """The model to generate from: right structure, placeholder numbers."""
-    model = ocp_model.build_structural_model(settings)
-    keys = list(settings.marker_names)
+def structural_model(settings, hands=False):
+    """The model to generate from: right structure, placeholder numbers;
+    ``hands``, with the hands' chains and their markers."""
+    model = ocp_model.build_structural_model(settings, hands=hands)
+    keys = list(settings.marker_names) + (list(HAND_MARKERS) if hands else [])
     missing = [k for k in keys if not model.existFrame(k)]
     if missing:
         raise SystemExit(
@@ -59,11 +64,12 @@ def structural_model(settings):
     return model, keys
 
 
-def current_description(settings, model, keys, backend, profile):
+def current_description(settings, model, keys, backend, profile, hands=False):
     """What this backend bakes in.
 
     fatrop takes dt as a runtime input, so its artefact stays valid across a
     framerate change; acados bakes dt into the discrete dynamics and does not.
+    With ``hands``, fatrop's OCP takes a marker weight per node.
     """
     _, _, _, joint_ids, frame_ids = ocp_model.parameterize(model, keys)
     dt = settings.dt if backend == "acados" else None
@@ -71,11 +77,14 @@ def current_description(settings, model, keys, backend, profile):
     options = {**cls.DEFAULT_SOLVER_OPTIONS,
                **ocp_model.profile_options(backend, profile)}
     return ocp_model.describe(model, keys, settings.N, dt, True,
-                              joint_ids, frame_ids, solver_options=options)
+                              joint_ids, frame_ids, solver_options=options,
+                              node_weights=hands and backend == "fatrop",
+                              unit_quaternion=backend == "fatrop")
 
 
-def artefacts(variants, backends, profiles):
-    """Each artefact to generate once: ``(settings, backend, profile, label)``.
+def artefacts(variants, backends, profiles, hands=False):
+    """Each artefact to generate once: ``(settings, backend, profile, label)``;
+    ``hands``, the model with the hands' chains.
 
     Presets that give the same horizon share their artefact.
     """
@@ -83,22 +92,22 @@ def artefacts(variants, backends, profiles):
     for settings in variants:
         for backend in backends:
             for profile in profiles:
-                directory = ocp_model.backend_dir(backend, settings, profile)
+                directory = ocp_model.backend_dir(backend, settings, profile, hands=hands)
                 if directory not in seen:
                     seen.add(directory)
                     found.append((settings, backend, profile,
-                                  f"{backend}/{profile}/N{settings.N}"))
+                                  f"{'hands/' if hands else ''}{backend}/{profile}/N{settings.N}"))
     return found
 
 
-def do_check(todo, model, keys):
+def do_check(todo, model, keys, hands=False):
     """Report whether each artefact matches the configuration."""
     stale = []
     for settings, backend, profile, label in todo:
-        directory = ocp_model.backend_dir(backend, settings, profile)
+        directory = ocp_model.backend_dir(backend, settings, profile, hands=hands)
         try:
             ocp_model.check_manifest(
-                directory, current_description(settings, model, keys, backend, profile),
+                directory, current_description(settings, model, keys, backend, profile, hands),
                 backend)
             print(f"  {label}: up to date")
         except RuntimeError as exc:
@@ -109,8 +118,8 @@ def do_check(todo, model, keys):
     return stale
 
 
-def generate_fatrop(settings, model, keys, profile):
-    directory = ocp_model.backend_dir("fatrop", settings, profile)
+def generate_fatrop(settings, model, keys, profile, hands=False):
+    directory = ocp_model.backend_dir("fatrop", settings, profile, hands=hands)
     options = {**RT_SWIKA_FATROP.DEFAULT_SOLVER_OPTIONS,
                **ocp_model.profile_options("fatrop", profile)}
     os.makedirs(directory, exist_ok=True)
@@ -118,7 +127,7 @@ def generate_fatrop(settings, model, keys, profile):
     started = time.time()
     solver = RT_SWIKA_FATROP(model, keys, settings.N,
                              export_dir=directory,
-                             solver_options=options)
+                             solver_options=options, node_weights=hands)
     print(f"    {solver.n_params} geometry parameters, {time.time()-started:.1f} s")
     print("  compiling ...")
     started = time.time()
@@ -130,8 +139,8 @@ def generate_fatrop(settings, model, keys, profile):
     return directory
 
 
-def generate_acados(settings, model, keys, profile):
-    directory = ocp_model.backend_dir("acados", settings, profile)
+def generate_acados(settings, model, keys, profile, hands=False):
+    directory = ocp_model.backend_dir("acados", settings, profile, hands=hands)
     options = {**RT_SWIKA_ACADOS.DEFAULT_SOLVER_OPTIONS,
                **ocp_model.profile_options("acados", profile)}
     os.makedirs(directory, exist_ok=True)
@@ -156,36 +165,44 @@ def main():
                         help="which speed/accuracy profile to generate (default both; "
                              "each is a separate artefact) or to check (default the "
                              "configured one, settings.mhe_profile)")
-    parser.add_argument("--preset", choices=[*PRESETS, "all"], default="all",
-                        help="whose horizon to generate (default all: every preset's)")
+    parser.add_argument("--preset", choices=[*PRESETS, "all"], default=None,
+                        help="whose horizon to generate (default all: every preset's) or to "
+                             "check (default the configured one, settings.preset)")
     parser.add_argument("--check", action="store_true",
                         help="only report whether the artefacts are up to date; "
                              "exits non-zero if any is stale")
     args = parser.parse_args()
     # Generating builds everything by default; checking, what the settings run,
-    # so the documented install (one backend, one profile) checks clean.
+    # so what ./rtcosmik setup generates checks clean.
     backend = args.backend or (configured.mhe_backend if args.check else "both")
     profile = args.profile or (configured.mhe_profile if args.check else "both")
+    preset = args.preset or (configured.preset if args.check else "all")
 
     backends = ["fatrop", "acados"] if backend == "both" else [backend]
     profiles = ["realtime", "accurate"] if profile == "both" else [profile]
 
-    presets = list(PRESETS) if args.preset == "all" else [args.preset]
+    presets = list(PRESETS) if preset == "all" else [preset]
     variants = [load_settings(preset=preset) for preset in presets]
     todo = artefacts(variants, backends, profiles)
+    hand_todo = (artefacts(variants, backends, profiles, hands=True)
+                 if variants[0].hand_estimator is not None else [])
 
     print("Structural model: topology only, no subject data needed")
     model, keys = structural_model(variants[0])
-    for settings, backend, profile, label in todo:
-        digest = ocp_model.fingerprint(
-            current_description(settings, model, keys, backend, profile))
-        print(f"  {label}: {digest[:16]}... "
-              f"{ocp_model.profile_options(backend, profile)}")
+    hand_model, hand_keys = structural_model(variants[0], hands=True) if hand_todo else (None, [])
+    for group, group_model, group_keys, hands in ((todo, model, keys, False),
+                                                  (hand_todo, hand_model, hand_keys, True)):
+        for settings, backend, profile, label in group:
+            digest = ocp_model.fingerprint(
+                current_description(settings, group_model, group_keys, backend, profile, hands))
+            print(f"  {label}: {digest[:16]}... "
+                  f"{ocp_model.profile_options(backend, profile)}")
     print(f"  artefacts under {ocp_model.artifact_root(variants[0])}\n")
 
     if args.check:
         print("Checking:")
-        stale = do_check(todo, model, keys)
+        stale = (do_check(todo, model, keys)
+                 + (do_check(hand_todo, hand_model, hand_keys, hands=True) if hand_todo else []))
         if stale:
             print(f"\nStale: {', '.join(stale)}. Regenerate before running.")
             return 1
@@ -198,6 +215,15 @@ def main():
             directory = (generate_fatrop(settings, model, keys, profile)
                          if backend == "fatrop"
                          else generate_acados(settings, model, keys, profile))
+        except ImportError as exc:
+            print(f"  skipped: {exc}")
+            continue
+        print(f"  manifest written to {directory}\n")
+    for settings, backend, profile, label in hand_todo:
+        print(f"{label}:")
+        generate = generate_fatrop if backend == "fatrop" else generate_acados
+        try:
+            directory = generate(settings, hand_model, hand_keys, profile, hands=True)
         except ImportError as exc:
             print(f"  skipped: {exc}")
             continue

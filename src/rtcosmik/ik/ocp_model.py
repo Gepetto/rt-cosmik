@@ -21,6 +21,7 @@ still loads, still solves, and quietly computes another skeleton. Nothing raises
 :func:`fingerprint` exists so that becomes a checked error instead.
 """
 
+import ctypes.util
 import hashlib
 import json
 import logging
@@ -156,6 +157,66 @@ def extract_params(pin_model, joint_ids, frame_ids):
     return np.concatenate(values)
 
 
+#: How far apart the tips of a thumb and a finger are when their pads touch (m).
+TOUCH_GAP = 0.008
+
+
+def touch_pairs(markers):
+    """The tips a touch can bring together, as pairs of indices into ``markers``: each
+    hand's thumb and each of its fingers, for the hands whose markers are there."""
+    markers = list(markers)
+    return [(markers.index(f"{side}THUMB4"), markers.index(f"{side}{finger}4"))
+            for side in "RL" for finger in ("INDEX", "MIDDLE", "RING", "PINKY")
+            if f"{side}THUMB4" in markers and f"{side}{finger}4" in markers]
+
+
+def meet(measured, weights, pairs, touches):
+    """Bring touching tips together at one node, for a cost that weighs each marker.
+
+    A touch adds ``c ||p_j - p_i - g u||^2`` to the cost, ``p_i`` and ``p_j`` the model's
+    two tips, ``u`` the direction from one to the other as measured and ``g``
+    :data:`TOUCH_GAP`. With the two markers' own terms, that is a quadratic form of
+    ``p - y``, ``y`` new measurements, of matrix ``[[a_i + c, -c], [-c, a_j + c]]``
+    (``a`` their weights) on each axis: a weight between the two and no new residual.
+
+    Args:
+        measured: the node's stacked markers.
+        weights: each marker's weight, (n,).
+        pairs: :func:`touch_pairs`.
+        touches: each pair's ``c``, a marker in one pair at most.
+
+    Returns:
+        tuple: the measurements ``y`` and the weights to use, where a touching tip
+        that weighed nothing weighs 1e-6, for ``y`` to exist.
+    """
+    measured, weights = np.array(measured, dtype=float), np.array(weights, dtype=float)
+    points = measured.reshape(-1, 3)                    # a view
+    for pair, c in zip(pairs, touches):
+        if c > 0:
+            pair = list(pair)
+            weights[pair] = np.maximum(weights[pair], 1e-6)
+            a, apart = weights[pair], points[pair[1]] - points[pair[0]]
+            gap = TOUCH_GAP * apart / max(np.linalg.norm(apart), 1e-6)
+            points[pair] = np.linalg.solve(np.diag(a) + c * np.array([[1.0, -1.0], [-1.0, 1.0]]),
+                                           a[:, None] * points[pair] + c * np.array([-gap, gap]))
+    return measured, weights
+
+
+def node_touches(touches, nodes, pairs):
+    """``touches`` as a (nodes, pairs) array, or None.
+
+    Raises:
+        ValueError: ``touches`` is not one row per node, one column per pair.
+    """
+    if touches is None:
+        return None
+    touches = np.asarray(touches, dtype=float)
+    if touches.shape != (nodes, len(pairs)):
+        raise ValueError(f"touches of shape {touches.shape}: the OCP has {nodes} nodes "
+                         f"and {len(pairs)} pairs of tips")
+    return touches if touches.any() else None
+
+
 def marker_fk_expr(cmodel, cq, frame_ids):
     """Stacked ``[x0,y0,z0, x1,...]`` marker positions for configuration ``cq``."""
     cdata = cmodel.createData()
@@ -164,7 +225,7 @@ def marker_fk_expr(cmodel, cq, frame_ids):
 
 
 def describe(pin_model, keys_to_track, N, dt, with_freeflyer, joint_ids, frame_ids,
-             solver_options=None):
+             solver_options=None, node_weights=False, unit_quaternion=False):
     """Everything baked into generated code, as a comparable dict.
 
     Args:
@@ -180,8 +241,14 @@ def describe(pin_model, keys_to_track, N, dt, with_freeflyer, joint_ids, frame_i
     The joint limits are not in it either: both backends take them at
     calibration (``set_model_params``), like the geometry, so a locked joint
     (``settings.locked_joints``) reuses the generated artefact.
+
+    ``node_weights``: fatrop's OCP takes a marker weight per node, a different
+    function; recorded only when on, so that the other descriptions stay as they were;
+    with them, the pairs of tips a touch brings together (:func:`touch_pairs`), if any.
+    ``unit_quaternion``: fatrop's OCP constrains the free flyer's quaternion to
+    length 1; likewise.
     """
-    return {
+    description = {
         "joint_names": [str(n) for n in pin_model.names],
         "joint_types": [pin_model.joints[j].shortname()
                         for j in range(pin_model.njoints)],
@@ -201,6 +268,14 @@ def describe(pin_model, keys_to_track, N, dt, with_freeflyer, joint_ids, frame_i
                            else {k: (round(v, 12) if isinstance(v, float) else v)
                                  for k, v in sorted(solver_options.items())}),
     }
+    if node_weights:
+        description["node_weights"] = True
+        pairs = touch_pairs(keys_to_track)
+        if pairs:
+            description["touch_pairs"] = [list(pair) for pair in pairs]
+    if unit_quaternion:
+        description["unit_quaternion"] = True
+    return description
 
 
 def fingerprint(description):
@@ -229,13 +304,14 @@ def artifact_root(settings=None):
     return os.path.join(base, "ocp")
 
 
-def backend_dir(backend, settings=None, profile=None, horizon=None):
+def backend_dir(backend, settings=None, profile=None, horizon=None, hands=False):
     """Artefact directory for one backend, speed/accuracy profile and horizon.
 
     The profile and the horizon ``N`` are part of the path because both are
     baked into the generated code (``nlp_solver_type``, ``qp_solver`` and
     ``globalization``; the shooting nodes): each is a different artefact, not a
     runtime option, and keeping them apart lets the presets' horizons coexist.
+    ``hands``: the model with the hands' chains, under ``hands/``.
 
     Raises:
         ValueError: neither ``horizon`` nor ``settings`` gives the horizon.
@@ -246,7 +322,22 @@ def backend_dir(backend, settings=None, profile=None, horizon=None):
         horizon = getattr(settings, "N", None)
     if horizon is None:
         raise ValueError("backend_dir needs the horizon N: pass settings or horizon")
-    return os.path.join(artifact_root(settings), backend, profile or "realtime", f"N{int(horizon)}")
+    return os.path.join(artifact_root(settings), *(["hands"] if hands else []), backend,
+                        profile or "realtime", f"N{int(horizon)}")
+
+
+def built_with(backend):
+    """The libraries a generated solver depends on: it does not load, or fails
+    later, with others. acados has no version number: its library's hash."""
+    if backend == "fatrop":
+        library = ctypes.util.find_library("fatrop")
+    else:
+        library = None
+        path = os.path.join(os.getenv("ACADOS_SOURCE_DIR", ""), "lib", "libacados.so")
+        if os.path.isfile(path):
+            with open(path, "rb") as handle:
+                library = hashlib.sha256(handle.read()).hexdigest()[:12]
+    return {"casadi": casadi.__version__, backend: library}
 
 
 def write_manifest(directory, description, backend, extra=None):
@@ -254,6 +345,7 @@ def write_manifest(directory, description, backend, extra=None):
     os.makedirs(directory, exist_ok=True)
     payload = {"backend": backend,
                "fingerprint": fingerprint(description),
+               "built_with": built_with(backend),
                "description": description}
     if extra:
         payload.update(extra)
@@ -302,16 +394,18 @@ def check_manifest(directory, description, backend):
         raise RuntimeError(
             f"No {MANIFEST_NAME} in {directory}: the generated OCP cannot be "
             f"verified against the current configuration.\n"
-            f"  Regenerate with: python3 scripts/python/core/run_ocp_codegen.py "
+            f"  Regenerate with: ./rtcosmik setup, or python3 scripts/python/core/run_ocp_codegen.py "
             f"--backend {backend}")
-    if manifest.get("fingerprint") == fingerprint(description):
+    libraries, found = built_with(backend), manifest.get("built_with", {})
+    if manifest.get("fingerprint") == fingerprint(description) and found == libraries:
         return manifest
-    changes = _diff(description, manifest.get("description", {}))
+    changes = (_diff(description, manifest.get("description", {}))
+               + _diff(libraries, found))
     detail = "\n".join(f"    - {c}" for c in changes) or "    - (unknown)"
     raise RuntimeError(
         f"The generated {backend} OCP in {directory} does not match the current "
         f"configuration:\n{detail}\n"
-        f"  Regenerate with: python3 scripts/python/core/run_ocp_codegen.py "
+        f"  Regenerate with: ./rtcosmik setup, or python3 scripts/python/core/run_ocp_codegen.py "
         f"--backend {backend}")
 
 
@@ -341,7 +435,7 @@ def register_marker_frames(model):
     return model
 
 
-def build_structural_model(settings, gender=None, height=None, weight=None):
+def build_structural_model(settings, gender=None, height=None, weight=None, hands=False):
     """The model an OCP is generated from: correct structure, no real numbers.
 
     Only the topology, joint types, rotations and the frame set reach the
@@ -352,7 +446,9 @@ def build_structural_model(settings, gender=None, height=None, weight=None):
 
     So this deliberately skips ``scale_human_model`` and ``mks_registration``:
     both exist to compute translations, and both would need a marker capture to
-    do it. Nothing about a real person is needed, or wanted, here.
+    do it. Nothing about a real person is needed, or wanted, here. ``hands``:
+    with the hands' chains (:func:`~rtcosmik.human_model.hand_chain.with_hands`),
+    whose lengths are translations too.
     """
     import example_robot_data as robex
 
@@ -362,4 +458,8 @@ def build_structural_model(settings, gender=None, height=None, weight=None):
 
     model = robex.human.HumanLoader(height=height, weight=weight,
                                     gender=gender).robot.model
-    return register_marker_frames(model)
+    model = register_marker_frames(model)
+    if hands:
+        from rtcosmik.human_model.hand_chain import with_hands
+        model, _ = with_hands(model, height, weight, gender)
+    return model

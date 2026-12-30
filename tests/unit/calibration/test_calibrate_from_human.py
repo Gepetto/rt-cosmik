@@ -20,7 +20,6 @@ from rtcosmik import model_weights  # noqa: E402
 from rtcosmik.calibration import files  # noqa: E402
 from rtcosmik.calibration.human import FOOT_LANDMARKS  # noqa: E402
 from rtcosmik.calibration.walk import load_walk, save_walk  # noqa: E402
-from rtcosmik.camera import cam_utils  # noqa: E402
 from rtcosmik.config_loader import settings  # noqa: E402
 from rtcosmik.front_end.nlf import estimator as nlf_estimator  # noqa: E402
 from rtcosmik.utils import VideoReader  # noqa: E402
@@ -189,13 +188,13 @@ def run_on(rig, poses3d, cameras=CAMERA_IDS):
 
 def assert_placed(root):
     """The cameras and the floor of test_human's rig, as the walk gives them exactly."""
-    rotations, translations = cam_utils.load_camera_parameters(root, CAMERA_IDS)[3:]
+    rotations, translations = files.load_camera_parameters(root, CAMERA_IDS)[3:]
     rotation_errors, translation_errors = errors(
         [(R, np.ravel(T)) for R, T in zip(rotations, translations)])
     # As test_human's exact observations: degrees, then metres.
     assert rotation_errors.max() < 1e-4 and translation_errors.max() < 1e-5
     # The floor under camera 0, z up: camera 0 is 1.4 m above it.
-    _, position = cam_utils.load_world_transformation(root, ref_camera=0, required=True)
+    _, position = files.load_world_transformation(root, ref_camera=0, required=True)
     assert position == pytest.approx([0.0, 0.0, 1.4], abs=1e-6)
 
 

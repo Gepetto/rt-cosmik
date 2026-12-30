@@ -85,7 +85,7 @@ class NLFEstimator(PoseEstimator):
             from rtcosmik.front_end.nlf.crop_network import MAX_CROPS
             if engine_path is None or not Path(engine_path).is_file():
                 raise FileNotFoundError(f"no NLF engine at {engine_path}; build it with "
-                                        "scripts/python/core/export_nlf_engine.py")
+                                        "./rtcosmik setup (scripts/python/core/export_nlf_engine.py)")
             if cameras > MAX_CROPS:
                 raise ValueError(f"{cameras} cameras, and the NLF engine takes at most "
                                  f"{MAX_CROPS} crops, one per camera")
@@ -110,11 +110,13 @@ class NLFEstimator(PoseEstimator):
                 self.weights = self.nlf0.get_weights_for_canonical_points(pts)
 
         # The person's surface (surface()): the TorchScript model at those
-        # template vertices, whichever backend estimates the landmarks.
+        # template vertices, whichever backend estimates the landmarks; and at the
+        # landmarks, which place it (_surface_out).
         if surface_indices is not None:
             self._surface_model = (self.nlf0 if backend == "torchscript"
                                    else self.load_nlf(nlf_path))
-            vertices = torch.from_numpy(np.load(cano_path)[list(surface_indices)]).float().to(self.device)
+            vertices = torch.from_numpy(
+                np.load(cano_path)[[*surface_indices, *self.indices]]).float().to(self.device)
             with torch.inference_mode():
                 self._surface_weights = self._surface_model.get_weights_for_canonical_points(vertices)
 
@@ -148,6 +150,11 @@ class NLFEstimator(PoseEstimator):
         ``poses2d`` (N, J, 2) in pixels and ``uncertainties`` (N, J), for its N
         boxes, in the backend chosen at construction.
         """
+        out = self._landmarks(imgs, boxes)
+        self._last_out = out        # for the surface
+        return out
+
+    def _landmarks(self, imgs, boxes):
         if self.backend == "torchscript":
             return self.nlf0.estimate_poses_batched(
                 imgs, boxes, intrinsic_matrix=self.Kt, weights=self.weights, num_aug=1)
@@ -161,8 +168,19 @@ class NLFEstimator(PoseEstimator):
                 "uncertainties": list(sigma.split(counts))}
 
     def _surface_out(self, imgs, boxes):
-        return self._surface_model.estimate_poses_batched(
+        """The surface, at the distance of the last :meth:`landmarks`, whose boxes
+        these are. NLF finds how far a person is from the points it is asked for:
+        half out of the image, their surface came 8 cm nearer than their landmarks.
+        So the landmarks are asked with it, and the whole moved onto the last ones,
+        by the median of what they differ by."""
+        out = self._surface_model.estimate_poses_batched(
             imgs, boxes, intrinsic_matrix=self.Kt, weights=self._surface_weights, num_aug=1)
+        count = len(self.surface_indices)
+        surface = {key: [view[:, :count] for view in views] for key, views in out.items()}
+        surface["poses3d"] = [
+            points + (landmarks - view[:, count:]).median(dim=1, keepdim=True).values if len(view) else points
+            for points, view, landmarks in zip(surface["poses3d"], out["poses3d"], self._last_out["poses3d"])]
+        return surface
 
     def _lost_views(self, uncertainties):
         """The views with an output whose median NLF uncertainty is above

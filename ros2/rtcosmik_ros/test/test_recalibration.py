@@ -10,29 +10,12 @@ which clears the warning (user story 42).
 Opt-in, RTCOSMIK_ROS_TESTS=1: it needs ROS 2 sourced, the GPU, the models and the
 sample (scripts/bash/fetch_sample.sh).
 """
-import os
-import random
-import signal
-import subprocess
-import time
-from pathlib import Path
 
 import pytest
 
-PACKAGE = Path(__file__).resolve().parents[1]
-REPO = PACKAGE.parents[1]
-SAMPLE = REPO / "data" / "comfi_sample"
-VIDEOS = SAMPLE / "videos" / "2112" / "RobotWelding"
-
-if os.getenv("RTCOSMIK_ROS_TESTS") != "1":
-    pytest.skip("the ROS replay test; set RTCOSMIK_ROS_TESTS=1 (ROS 2 sourced, the GPU, "
-                "the models and the sample)", allow_module_level=True)
-rclpy = pytest.importorskip("rclpy", reason="ROS 2 is not sourced")
-if not VIDEOS.is_dir():
-    pytest.skip(f"needs the sample in {SAMPLE} (scripts/bash/fetch_sample.sh)", allow_module_level=True)
+pytest.importorskip("rclpy", reason="ROS 2 is not sourced")
 
 from diagnostic_msgs.msg import DiagnosticArray, DiagnosticStatus  # noqa: E402
-from rclpy.qos import QoSProfile, ReliabilityPolicy  # noqa: E402
 from std_srvs.srv import Trigger  # noqa: E402
 
 # The settings file runs in the bridge's process: frames 101 to 260 are black.
@@ -65,59 +48,22 @@ class Settings(Base):
 """
 
 
-def test_a_person_back_after_a_gap_is_flagged_until_recalibrated(tmp_path):
-    workspace = tmp_path / "ws"
-    workspace.mkdir()
-    subprocess.run(["colcon", "build", "--base-paths", str(REPO / "ros2")], cwd=workspace, check=True,
-                   capture_output=True)
-    settings = tmp_path / "settings.py"
-    settings.write_text(SETTINGS.format(settings=str(REPO / "settings.py")))
-    domain = random.randint(20, 200)
-    env = {**os.environ, "ROS_DOMAIN_ID": str(domain), "ROS_HOME": str(tmp_path / "ros_home"),
-           "RTCOSMIK_SETTINGS_PATH": str(settings),
-           "RTCOSMIK_CAM_CALIB_PATH": str(SAMPLE / "cam_params" / "2112"),
-           "PYTHONPATH": f"{REPO / 'src'}:{os.environ.get('PYTHONPATH', '')}"}
-    statuses, answer = [], None
-    rclpy.init(domain_id=domain)
-    log = tmp_path / "node.log"
-    try:
-        node = rclpy.create_node("rtcosmik_recalibration_check")
-        node.create_subscription(
-            DiagnosticArray, "/rtcosmik/status",
-            lambda msg: statuses.append((msg.status[0].message, msg.status[0].level,
-                                         {v.key: v.value for v in msg.status[0].values})),
-            QoSProfile(depth=1000, reliability=ReliabilityPolicy.RELIABLE))
-        client = node.create_client(Trigger, "/rtcosmik/recalibrate")
-        with open(log, "w") as out:
-            bridge = subprocess.Popen(
-                ["bash", "-c", f"source {workspace}/install/setup.bash && exec ros2 run rtcosmik_ros "
-                 f"marker_bridge --ros-args -p replay_dir:={VIDEOS} -p replay_every_frame:=true"],
-                cwd=REPO, env=env, stdout=out, stderr=subprocess.STDOUT, start_new_session=True)
-        try:
-            deadline = time.monotonic() + 600
-            while "Replay of every frame finished" not in log.read_text():
-                assert bridge.poll() is None, log.read_text()[-3000:]
-                assert time.monotonic() < deadline, log.read_text()[-3000:]
-                rclpy.spin_once(node, timeout_sec=0.05)
-                if answer is None and statuses and statuses[-1][2]["person_changed"]:
-                    # Asked while the warning stands, some frames after it.
-                    answer = client.call_async(Trigger.Request())
-            end = time.monotonic() + 2
-            while time.monotonic() < end:
-                rclpy.spin_once(node, timeout_sec=0.05)
-        finally:
-            os.killpg(bridge.pid, signal.SIGINT)
-            try:
-                bridge.wait(timeout=40)
-            except subprocess.TimeoutExpired:
-                os.killpg(bridge.pid, signal.SIGKILL)
-                bridge.wait()
-    finally:
-        rclpy.shutdown()
+def test_a_person_back_after_a_gap_is_flagged_until_recalibrated(bridge, tmp_path):
+    statuses = []
+    with bridge(tmp_path, SETTINGS) as run:
+        run.listen(DiagnosticArray, "/rtcosmik/status",
+                   lambda msg: statuses.append((msg.status[0].message, msg.status[0].level,
+                                                {v.key: v.value for v in msg.status[0].values})))
+        client = run.node.create_client(Trigger, "/rtcosmik/recalibrate")
+        run.replay_every_frame()
+        # Asked while the warning stands, some frames after it.
+        run.until(lambda: statuses and statuses[-1][2]["person_changed"], 600)
+        answer = client.call_async(Trigger.Request())
+        run.finish()
 
-    text = log.read_text()
+    text = run.log.read_text()
     assert "runtime loop crashed" not in text and "Traceback" not in text, text[-3000:]
-    assert answer is not None and answer.result().success
+    assert answer.result().success
     words = [word for word, _, _ in statuses]
     # The black frames are lost; the person comes back with the IK restarted.
     back = next(i for i in range(words.index("lost"), len(words)) if words[i] != "lost")

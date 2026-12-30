@@ -10,6 +10,7 @@ them.
     python3 docs/gen_api.py --src SRC --out OUT   # explicit paths
 """
 import argparse
+import inspect
 import logging
 import re
 from pathlib import Path
@@ -21,13 +22,14 @@ REPO_URL = "https://github.com/Gepetto/rt-cosmik/blob/main"
 #: The reference, one page per area: file, title, introduction, modules.
 PAGES = [
     ("camera.md", "Cameras and calibration",
-     "Loading a calibration, finding the attached cameras, and reading them.",
-     ["camera.cam_utils", "camera.camera", "camera.sources"]),
+     "Finding the attached cameras, and reading them.",
+     ["camera.cam_utils", "camera.rig", "camera.camera", "camera.sources", "camera.recordings"]),
     ("calibration.md", "Calibration",
-     "Calibrating a rig with a checkerboard, setting the world frame with a wand, "
-     "or placing the cameras from a person walking.",
+     "Loading a calibration, calibrating a rig with a checkerboard, setting the world frame with a wand, "
+     "or placing the cameras from a person walking; and following a camera the person wears.",
      ["calibration.rig", "calibration.checkerboard", "calibration.world_frame",
-      "calibration.human", "calibration.walk", "calibration.files"]),
+      "calibration.human", "calibration.walk", "calibration.files",
+      "calibration.worn_camera", "calibration.scene_tracker"]),
     ("front_end.md", "Pose estimation",
      "What every front end returns, landmarks another estimator computed beforehand, "
      "and the default front end: person detection, then NLF's or InstantHMR's metric 3D "
@@ -35,6 +37,10 @@ PAGES = [
      ["front_end.views", "front_end.precomputed", "front_end.estimator", "front_end.tiling",
       "front_end.nlf.estimator", "front_end.nlf.crops", "front_end.nlf.crop_network",
       "front_end.instanthmr.estimator", "front_end.mhr", "front_end.preview"]),
+    ("hands.md", "Hands",
+     "The hands' joints in each view, from FAH; each hand across the views; and the body moved "
+     "onto the hands the cameras see.",
+     ["hands.stream", "hands.fah", "hands.placement", "hands.touch"]),
     ("fusion.md", "Multi-view fusion",
      "Turning the landmarks of every view into one set of 3D points in the world, "
      "and what is missing.",
@@ -44,16 +50,17 @@ PAGES = [
      ["filtering.iir", "filtering.one_euro"]),
     ("pipeline.md", "Pipeline and solver",
      "The per-frame chain every run shares, the calibration and inverse kinematics of one "
-     "person, and the live pipeline process.",
-     ["pipeline.frame_pipeline", "pipeline.solver", "pipeline.pipeline"]),
+     "person, and a live or an offline run from its start to its stop.",
+     ["pipeline.frame_pipeline", "pipeline.solver", "pipeline.hand_fit", "pipeline.live_session",
+      "pipeline.offline_run", "pipeline.worn_process", "pipeline.speed_report"]),
     ("ik.md", "Inverse kinematics",
      "The per-frame and moving-horizon solvers, the generated optimal control problem, "
      "and moving a shoulder off a joint limit.",
      ["ik.ik", "ik.ocp_model", "ik.shoulder_branch"]),
     ("human_model.md", "Human model",
-     "Scaling the model to a person, registering the landmarks on its segments, and "
+     "Scaling the model to a person, registering the landmarks on its segments, its hands, and "
      "fitting the person's collision body.",
-     ["human_model.model_utils", "human_model.collision_body", "human_model.surface_table"]),
+     ["human_model.model_utils", "human_model.hand_chain", "human_model.collision_body", "human_model.surface_table"]),
     ("ergonomics.md", "Ergonomics",
      "The posture REBA score, frame by frame and over a trial.",
      ["ergonomics.reba"]),
@@ -66,18 +73,20 @@ PAGES = [
       "viewer.async_display"]),
     ("utils.md", "Utilities",
      "Datasets, shared memory, video reading, and helpers.",
-     ["utils.dataset", "utils.mp_utils", "utils.VideoReader", "utils.read_write_utils",
-      "utils.linear_algebra_utils"]),
+     ["utils.dataset", "utils.mp_utils", "utils.VideoReader", "utils.read_write_utils"]),
     ("config.md", "Configuration and models",
      "Loading `settings.py`, and finding the model files the configuration names.",
      ["config_loader", "model_weights"]),
 ]
 
+#: :meth:`the text <its.target>`: the text alone is shown.
+_TITLED_ROLE = re.compile(r":(?:class|func|meth|mod|attr|data|obj|exc):`([^`<]+?)\s*<[^`>]+>`")
 _ROLE = re.compile(r":(?:class|func|meth|mod|attr|data|obj|exc):`(~?)([^`]+)`")
 
 
 def markdown(text):
     """reStructuredText habits of the docstrings, written as Markdown."""
+    text = _TITLED_ROLE.sub(r"`\1`", text)
     text = _ROLE.sub(lambda m: f"`{m.group(2).split('.')[-1] if m.group(1) else m.group(2)}`", text)
     text = re.sub(r"``([^`]+)``", r"`\1`", text)
     # Placeholders such as camera_<id> would read as HTML tags; escape them
@@ -95,7 +104,7 @@ def annotation(expr):
 
 def item_text(description):
     """A docstring item's description, indented to stay inside its list item."""
-    return markdown(description).strip().replace("\n", "\n  ")
+    return markdown(inspect.cleandoc(description)).replace("\n", "\n  ")
 
 
 def signature(name, function, drop_self=False):
@@ -241,7 +250,9 @@ def main():
 
     logging.getLogger("griffe").setLevel(logging.ERROR)
     package = griffe.load("rtcosmik", search_paths=[str(args.src)],
-                          docstring_parser="google", resolve_aliases=False)
+                          docstring_parser="google", resolve_aliases=False,
+                          docstring_options={"returns_multiple_items": False},  # one, on several lines
+                          try_relative_path=False)  # not ./rtcosmik, the command
     args.out.mkdir(parents=True, exist_ok=True)
 
     index = ["# API reference", "",

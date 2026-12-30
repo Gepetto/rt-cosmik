@@ -80,7 +80,7 @@ def rig(tmp_path_factory):
         patch.setattr(settings, "wand_marker_size", MARKER_SIZE)
         patch.setattr(settings, "wand_tip_offset", TIP_OFFSET)
         patch.setattr(settings, "wand_marker_id", None)
-        patch.setattr(files, "camera_hardware_info", lambda index: {"bus_info": f"port-{index}"})
+        patch.setattr(cam_utils, "camera_hardware_info", lambda index: {"bus_info": f"port-{index}"})
         yield write_shots(tmp_path_factory.mktemp("images"))
 
 
@@ -105,7 +105,7 @@ def test_checkerboard_writes_the_layout(two_cameras):
 
 
 def test_checkerboard_places_the_second_camera(two_cameras):
-    mtxs, _, _, rotations, translations = cam_utils.load_camera_parameters(
+    mtxs, _, _, rotations, translations = files.load_camera_parameters(
         two_cameras, camera_ids=[0, 2])
     for mtx in mtxs:
         assert mtx[0, 0] == pytest.approx(600.0, rel=0.02)
@@ -127,7 +127,7 @@ def test_a_bowed_board_calibrates_as_well_as_a_flat_one(rig, tmp_path, capsys):
     root = str(tmp_path / "cam_params")
     run_script("calibrate_cameras", "--cameras", "0", "2", "--cam-params", root, "--images", images)
 
-    mtxs, _, _, rotations, translations = cam_utils.load_camera_parameters(
+    mtxs, _, _, rotations, translations = files.load_camera_parameters(
         root, camera_ids=[0, 2])
     for mtx in mtxs:
         assert mtx[0, 0] == pytest.approx(600.0, rel=0.005)
@@ -145,7 +145,7 @@ def test_one_camera_gets_its_intrinsics_only(rig, tmp_path):
     run_script("calibrate_cameras", "--cameras", "0", "--cam-params", root, "--images", rig)
 
     assert written(root) == ["cameras.yaml", "intrinsics/camera_0_intrinsics.yaml"]
-    mtxs, _, _, _, _ = cam_utils.load_camera_parameters(root, camera_ids=[0])
+    mtxs, _, _, _, _ = files.load_camera_parameters(root, camera_ids=[0])
     assert mtxs[0][0, 0] == pytest.approx(600.0, rel=0.02)
 
 
@@ -163,7 +163,7 @@ def test_cameras_that_never_share_the_board_get_their_intrinsics_without_pairs(r
     assert written(root) == ["cameras.yaml", "intrinsics/camera_0_intrinsics.yaml",
                              "intrinsics/camera_2_intrinsics.yaml"]
     for camera_id in (0, 2):
-        mtx, _ = cam_utils.load_cam_params(cam_utils.intrinsics_path(root, camera_id))
+        mtx, _ = files.load_cam_params(files.intrinsics_path(root, camera_id))
         assert mtx[0, 0] == pytest.approx(600.0, rel=0.02)
 
 
@@ -206,7 +206,7 @@ def test_new_pairs_replace_the_old_ones_between_the_same_cameras(rig, tmp_path):
 
     run_script("calibrate_cameras", "--cameras", "0", "2", "--cam-params", root, "--images", rig)
     assert os.listdir(os.path.dirname(old)) == ["camera_0_to_camera_2.yaml"]
-    R, T = (np.asarray(v) for v in cam_utils.load_camera_parameters(root, [2, 0])[3:])
+    R, T = (np.asarray(v) for v in files.load_camera_parameters(root, [2, 0])[3:])
     # Camera 0's centre in camera 2's frame: ahead of it, to its left.
     assert np.allclose(-R[1].T @ np.ravel(T[1]), [-BASELINE * np.cos(TOE_IN), 0.0,
                                                   BASELINE * np.sin(TOE_IN)], atol=0.02)
@@ -286,7 +286,7 @@ def assert_camera_0_placed(root):
     20 mm of it in height, and turned 0.5 degree, its plane resting on a
     single position 0.2 m from the origin.
     """
-    R, T = cam_utils.load_world_transformation(root, ref_camera=0, required=True)
+    R, T = files.load_world_transformation(root, ref_camera=0, required=True)
     R_true, T_true = CAMERA_0_IN_WORLD
     angle = np.degrees(np.arccos(np.clip((np.trace(R @ R_true.T) - 1.0) / 2.0, -1.0, 1.0)))
     assert angle < 1.0
@@ -307,8 +307,18 @@ def test_robot_frame_anchors_the_reference_camera_only(rig, calibrated, tmp_path
     assert "camera_0: the marker's corners within" in told
     assert "warning" not in told
     # The toolbox still places camera 2 through the stereo pair.
-    _, _, _, _, translations = cam_utils.load_camera_parameters(calibrated, camera_ids=[0, 2])
+    _, _, _, _, translations = files.load_camera_parameters(calibrated, camera_ids=[0, 2])
     assert np.linalg.norm(translations[1]) == pytest.approx(BASELINE, abs=1e-9)
+
+
+def test_a_robot_base_pointed_askew_is_warned_about(rig, calibrated, tmp_path, capsys):
+    askew = np.array(ROBOT_POSITIONS, dtype=float)
+    askew[0] += 0.4 * (askew[0] - askew[2])
+    images = write_wand_shots(tmp_path / "images", askew)
+
+    run_script("set_world_frame", "--cameras", "0", "2", "--robot",
+               "--cam-params", calibrated, "--images", images)
+    assert "deg from square" in capsys.readouterr().out
 
 
 def test_both_cameras_place_the_world_frame(rig, calibrated, tmp_path):
@@ -318,7 +328,7 @@ def test_both_cameras_place_the_world_frame(rig, calibrated, tmp_path):
     run_script("set_world_frame", "--cameras", "0", "2", "--robot",
                "--cam-params", calibrated, "--images", images)
 
-    _, T = cam_utils.load_world_transformation(calibrated, ref_camera=0, required=True)
+    _, T = files.load_world_transformation(calibrated, ref_camera=0, required=True)
     assert np.linalg.norm(T - CAMERA_0_IN_WORLD[1]) < 0.015
 
 
@@ -351,7 +361,7 @@ def test_ground_frame_refuses_robot_images(rig, calibrated, tmp_path, capsys):
         run_script("set_world_frame", "--cameras", "0", "2", "--cam-params", calibrated,
                    "--images", images)
     assert "4 images (need 3)" in capsys.readouterr().out
-    assert cam_utils.cam_to_world_path(calibrated, 0) is None
+    assert files.cam_to_world_path(calibrated, 0) is None
 
 
 def test_world_frame_needs_intrinsics(rig, tmp_path):
@@ -557,7 +567,7 @@ def recabled(monkeypatch, root, fake):
                                     for i, port in CALIBRATED_PORTS.items()]}, handle)
     monkeypatch.setattr(cam_utils, "list_cameras", lambda: {i: "fake" for i in RECABLED})
     monkeypatch.setattr(cam_utils, "camera_bus_info", RECABLED.get)
-    monkeypatch.setattr(files, "camera_hardware_info", lambda index: {"bus_info": RECABLED[index]})
+    monkeypatch.setattr(cam_utils, "camera_hardware_info", lambda index: {"bus_info": RECABLED[index]})
     fake.patch(monkeypatch)
 
 
@@ -634,7 +644,7 @@ def test_calibrating_again_takes_the_cameras_the_ids_name(rig, tmp_path, monkeyp
     run_script("calibrate_cameras", "--cameras", "0", "2", "--cam-params", root,
                "--images", str(tmp_path / "images"), live=True)
 
-    _, _, _, _, translations = cam_utils.load_camera_parameters(root, camera_ids=[0, 2])
+    _, _, _, _, translations = files.load_camera_parameters(root, camera_ids=[0, 2])
     assert np.linalg.norm(translations[1]) == pytest.approx(BASELINE, abs=0.005)
     assert cam_utils.load_camera_manifest(root) == {
         0: {"id": 0, "bus_info": "port-a"}, 2: {"id": 2, "bus_info": "port-b"},
@@ -708,7 +718,7 @@ def test_only_the_board_held_still_is_saved(captured):
 
 def test_the_views_saved_by_themselves_place_the_second_camera(captured):
     _, root, _ = captured
-    _, _, _, rotations, translations = cam_utils.load_camera_parameters(root, camera_ids=[0, 2])
+    _, _, _, rotations, translations = files.load_camera_parameters(root, camera_ids=[0, 2])
     R, T = np.asarray(rotations[1]), np.ravel(translations[1])
     assert np.linalg.norm(T) == pytest.approx(BASELINE, abs=0.005)
     assert np.allclose(-R.T @ T, [BASELINE, 0.0, 0.0], atol=0.02)

@@ -89,6 +89,43 @@ def test_a_replay_delivers_the_images_asked_for(session):
     assert moments(shown) == [7, 8, 8, 10]
 
 
+@pytest.fixture
+def gaps(tmp_path):
+    """A video as a camera records it, a gap where it missed an image, and the
+    images it has."""
+    if shutil.which("ffmpeg") is None:
+        pytest.skip("needs ffmpeg")
+    kept = [n for n in range(40) if n not in (5, 12, 20, 21, 30)]
+    whole = recording(tmp_path / "whole.mkv", START + np.arange(40) / 40)
+    path = str(tmp_path / "camera_4.mkv")
+    subprocess.run(["ffmpeg", "-loglevel", "error", "-nostdin", "-i", whole,
+                    "-vf", "select='" + "+".join(f"eq(n,{n})" for n in kept) + "'",
+                    "-vsync", "passthrough", "-c:v", "ffv1", "-y", path], check=True)
+    return path, kept
+
+
+# At a constant rate, ffmpeg fills a gap with a copy: counted as an image, it put
+# the camera behind the others, a little more at each gap.
+
+def test_a_replay_counts_only_the_images_recorded(gaps):
+    path, kept = gaps
+    with FFmpegSource(path, width=W, height=H, images=list(range(len(kept)))) as source:
+        shown = []
+        while source.grab(timeout=5.0):
+            shown.append(source.retrieve()[1])
+    assert moments(shown) == kept
+
+
+def test_an_offline_run_counts_only_the_images_recorded(gaps):
+    path, kept = gaps
+    write_times(path, [START + n / 40 for n in kept])
+    seen = []
+    with OfflineVideoSource([path], (W, H)) as source:
+        while (frames := source.read()) is not None:
+            seen += moments(frames)
+    assert seen == kept
+
+
 def test_a_device_is_recorded_with_its_capture_times():
     command = FFmpegSource("/dev/video9", record_path="out/camera_0.2.mkv").command()
     video, times = command.index("out/camera_0.2.mkv"), command.index("out/camera_0.2_times.txt")

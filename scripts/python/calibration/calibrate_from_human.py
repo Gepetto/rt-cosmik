@@ -32,9 +32,10 @@ import numpy as np
 
 from rtcosmik.calibration import human
 from rtcosmik.calibration.files import (
-    foreign_world_poses, foreign_world_poses_message, save_relative_poses, save_world_pose)
-from rtcosmik.calibration.walk import load_walk, save_walk, view_landmarks
-from rtcosmik.camera.cam_utils import intrinsics_path, load_cam_params, recorded_videos
+    foreign_world_poses, foreign_world_poses_message, intrinsics_path, load_cam_params,
+    save_relative_poses, save_world_pose)
+from rtcosmik.calibration.walk import WalkCapture, load_walk, save_walk, view_landmarks
+from rtcosmik.camera.cam_utils import recorded_videos
 from rtcosmik.config_loader import settings
 
 if __name__ in ("__main__", "__mp_main__"):
@@ -46,13 +47,18 @@ if __name__ in ("__main__", "__mp_main__"):
 LOGGER = logging.getLogger(__name__)
 
 
+def nlf_front_end(intrinsics):
+    """NLF's front end: the cameras are placed with it, whatever settings.pose_estimator."""
+    from rtcosmik.front_end.estimator import EstimatorFrontEnd
+
+    return EstimatorFrontEnd(settings, intrinsics, pose_estimator="nlf")
+
+
 def landmarks(videos, cameras, intrinsics):
     """(F, C, J, 3) landmarks of the recording, in each camera's frame."""
-    from rtcosmik.front_end.estimator import EstimatorFrontEnd
     from rtcosmik.utils.VideoReader import OfflineVideoSource
 
-    # The cameras are placed with NLF, whatever settings.pose_estimator.
-    front_end = EstimatorFrontEnd(settings, intrinsics, pose_estimator="nlf")
+    front_end = nlf_front_end(intrinsics)
     source = OfflineVideoSource(paths=recorded_videos(videos, cameras),
                                 size_wh=(settings.width, settings.height))
     poses = []
@@ -68,40 +74,17 @@ def landmarks(videos, cameras, intrinsics):
 def capture_live(cameras, root, intrinsics, replay, path):
     """Capture a walk with the rig, or with ``replay``'s recordings standing in
     for its cameras, and save it to ``path``."""
-    from multiprocessing import Event
+    from rtcosmik.camera.rig import CameraRig
 
-    from rtcosmik.calibration.walk import WalkCapture
-    from rtcosmik.camera.cam_utils import select_live_cameras
-    from rtcosmik.camera.camera import Camera
-    from rtcosmik.camera.recordings import paired_images
-    from rtcosmik.saver.hotkeys import TerminalHotkeys
-    from rtcosmik.utils.mp_utils import create_camera_shared_ressources, run_session
-
-    if replay is None:
-        # The ids name calibrated cameras, not devices: open the device behind
-        # each of them, and nothing else that happens to be plugged in.
-        sources = [f"/dev/video{index}" for index in select_live_cameras(root, cameras)]
-        images = None
-    else:
-        sources = recorded_videos(replay, cameras)
-        images = paired_images(sources, LOGGER)
-    shape = (settings.height, settings.width, 3)
-    buffers, stamps, locks, counters, barrier, stop_event = \
-        create_camera_shared_ressources(len(cameras), shape)
-    # Replayed recordings hold their first image until the front end is loaded.
-    ready = Event()
-    processes = [Camera(camera, buffers[i], stamps[i], locks[i], counters[i], barrier,
-                        stop_event, shape, settings.fs, settings.fourcc, source=sources[i],
-                        realtime=replay is not None,
-                        images=None if images is None else images[i],
-                        calibrated_event=ready if replay is not None else None)
-                 for i, camera in enumerate(cameras)]
-    processes.append(WalkCapture(settings, counters, buffers, locks, stamps, stop_event,
-                                 intrinsics, shape, str(path), ready_event=ready))
+    rig = CameraRig(settings, cameras, root, replay=replay, logger=LOGGER)
+    try:
+        front_end = nlf_front_end(intrinsics)
+    except KeyboardInterrupt:
+        raise SystemExit("stopped while loading: no walk was captured")
+    walk = WalkCapture(settings, len(cameras), path, logger=LOGGER)
     LOGGER.info("[WALK] walk across the area the cameras cover; 'q' or Ctrl-C finishes")
-    status = run_session(processes, stop_event, barrier,
-                         while_running=TerminalHotkeys({"q": stop_event.set}, logger=LOGGER),
-                         logger=LOGGER)
+    status = rig.run(lambda: walk.capture(rig, lambda frames: front_end(frames)[0]),
+                     keys={"q": rig.stop})
     if status:
         raise SystemExit(status)
 

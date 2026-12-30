@@ -5,8 +5,7 @@
 #   1. rtcosmik on sys.path for any interpreter -- notably the ROS overlay,
 #      which lives in another workspace and used to need PYTHONPATH juggling.
 #      A .pth in a real site directory is used rather than `pip install -e`,
-#      because the system setuptools (59.6) predates PEP 660, and upgrading it
-#      risks breaking colcon on ROS 2 Humble.
+#      because Ubuntu's Python refuses pip installs outside a virtual environment.
 #   2. acados built and discoverable, for settings.mhe_backend = "acados", at
 #      the revisions the Docker image builds (docker/Dockerfile), so a native
 #      install generates the same solver.

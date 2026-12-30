@@ -71,6 +71,8 @@ def extract_views(out, num_cameras, held=()):
     projection matrices.
 
     Args:
+        out: the estimator's output.
+        num_cameras: how many cameras it was given.
         held: the cameras whose detection box was held from an earlier frame,
             as :attr:`~rtcosmik.front_end.estimator.PoseEstimator.held_views`
             gives them.

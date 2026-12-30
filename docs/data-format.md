@@ -27,6 +27,9 @@ weight: 62.0      # kg
 gender: female    # or male
 ```
 
+A camera the person wears has its intrinsics there as the others do, and no extrinsics:
+where it is changes at every image ([A worn camera](live.md#a-worn-camera)).
+
 Camera ids are free integers, the same in every file name: `camera_0`,
 `camera_2`, ... The videos of one trial must be synchronized frame by frame,
 unless each has its capture times beside it (`camera_<i>_times.txt`), as a live
@@ -75,7 +78,7 @@ the wrong place and orientation.
 Read your own back with:
 
 ```python
-from rtcosmik.camera.cam_utils import describe_camera_placement
+from rtcosmik.calibration.files import describe_camera_placement
 print(describe_camera_placement("<dataset>/cam_params/<participant>"))
 ```
 
@@ -135,15 +138,15 @@ coordinates.
 
 ## Calibrating a rig
 
-The calibration scripts write this layout into `config/cam_params/`
+The calibration commands write this layout into `config/cam_params/`
 (see [Your own cameras](own-cameras.md#2-calibrate-them)):
 
 ```bash
-python3 scripts/python/calibration/calibrate_cameras.py --cameras 0 2 4 6
-python3 scripts/python/calibration/set_world_frame.py   --cameras 0 2 4 6
+./rtcosmik calibrate cameras
+./rtcosmik calibrate world
 ```
 
-`calibrate_cameras.py` also records a `cameras.yaml` naming the USB port behind each camera id.
+`calibrate cameras` also records a `cameras.yaml` naming the USB port behind each camera id.
 Live runs match on it instead of trusting the v4l2 index, so a recabled rig is
 remapped rather than silently paired with the wrong calibration. See
 [Live capture](live.md#which-cameras-are-used).

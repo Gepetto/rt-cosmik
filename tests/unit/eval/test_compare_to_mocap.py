@@ -12,6 +12,7 @@ from types import SimpleNamespace
 import numpy as np
 import pytest
 
+from rtcosmik.config_loader import DefaultSettings
 from rtcosmik.pipeline.frame_pipeline import FrameResult, FrameStatus
 from rtcosmik.saver.csv_saver import CSVSaver, frame_rows, status_header
 from rtcosmik.saver.recorder import Recorder
@@ -94,7 +95,7 @@ def trial(tmp_path):
     # Live, as the Recorder writes it: per-camera counters and capture times.
     runs["live"] = tmp_path / "live"
     settings = SimpleNamespace(SAVE_CSV=True, SAVE_VID=False, SAVE_DIR=str(runs["live"]),
-                               record_hotkeys=False, record_on_start=True,
+                               record_on_start=True,
                                marker_names=MARKERS, joint_angles_names=JOINTS)
     with Recorder(settings, num_cameras=2) as recorder:
         for frame in range(FRAMES):
@@ -161,6 +162,55 @@ def test_a_run_and_its_reference_are_scored_each_from_its_own_neutral_posture():
 
     assert agreement["frames"] == 25 + 200 - 20 and agreement["mae"] == 0.0   # 20 neutral frames
     assert agreement["same_risk_pct"] == 100.0 and agreement["kappa"] == pytest.approx(1.0)
+
+
+def test_the_time_shift_comes_from_all_the_joints_not_from_still_knees():
+    """Standing at a table, the knees barely move: on the sample, their small
+    drifts alone put InstantHMR 83 frames early, and its markers 115 mm off
+    instead of 47."""
+    names = DefaultSettings().joint_angles_names[7:]
+    t = np.arange(400) / 40
+    arms = np.sin(np.outer(t, np.linspace(0.5, 2.5, len(names))) + np.arange(len(names)))
+    knees = [i for i, name in enumerate(names) if "Knee_Flexion" in name]
+
+    def trial(late, knees_late):
+        values = np.roll(arms, late, axis=0)
+        values[:, knees] = 0.03 * np.roll(np.sin(t) ** 3, knees_late)[:, None]
+        values[50] = np.nan                                     # a LOST frame
+        return {"joint_header": names, "joint_values": values, "markers": {}, "info": {}}
+
+    lag, correlation = compare_to_mocap.estimate_lag(trial(4, -40), trial(0, 0))
+    assert lag == 4 and correlation > 0.9
+
+
+def test_a_runs_finger_angles_are_kept_apart_and_aligned_with_its_joints(trial, tmp_path):
+    from rtcosmik.hands.stream import HAND_MARKERS
+    from rtcosmik.human_model.hand_chain import FINGER_ANGLES
+    reference_dir, runs = trial
+    q, markers = _motion(1)
+    fingers = np.random.default_rng(3).uniform(-0.5, 0.5, (FRAMES, len(FINGER_ANGLES)))
+    fingers[4, 20:] = np.nan                    # the left hand, not seen
+    path = tmp_path / "hands"
+    # Offline with hands, as run_pipeline.py writes it.
+    with CSVSaver(str(path), ["Frame"] + MARKERS + list(HAND_MARKERS), JOINTS + list(FINGER_ANGLES),
+                  status_header=status_header(2, hands=True)) as saver:
+        for frame in range(FRAMES):
+            result = _result(frame, q, markers)
+            result.fingers = None if frame == LOST else fingers[frame]
+            marker_row, angle_row, status_row = frame_rows(result, MARKERS, JOINTS, 2, hands=True)
+            saver.save_markers(OrderedDict([("Frame", frame + 1), *marker_row.items(),
+                                            *status_row.items()]))
+            saver.save_joint_angles(OrderedDict([*angle_row.items(), *status_row.items()]))
+    reference = compare_to_mocap.load_run(reference_dir)
+
+    run = compare_to_mocap.load_run(path, joints=reference["joint_header"])
+    assert run["joint_header"] == JOINTS
+    fingers[LOST] = np.nan
+    np.testing.assert_array_equal(run["fingers"], fingers)
+    run, _ = compare_to_mocap.apply_lag(run, reference, 3)
+    np.testing.assert_array_equal(run["fingers"], fingers[3:])
+    assert len(run["fingers"]) == len(run["joint_values"])
+    assert compare_to_mocap.load_run(runs["offline"], joints=JOINTS)["fingers"] is None
 
 
 def test_disagreement_is_measured():
@@ -231,6 +281,52 @@ def test_the_replay_draws_every_source_in_its_colour_on_a_timeline():
     finally:
         page.close()
     assert len(settings.joint_angles_names) == human.model.nq
+
+
+def test_a_run_with_hands_is_replayed_with_the_fingers_it_had_then():
+    """On the model its IK ran on, a hand not seen keeping its fingers, whatever
+    frame the slider jumps to; FAH's joints drawn as the run viewer draws them."""
+    import example_robot_data as robex
+    import pinocchio as pin
+    from rtcosmik.hands.stream import HAND_MARKERS
+    from rtcosmik.human_model.hand_chain import HAND_JOINTS, joint_indices, with_hands
+    from rtcosmik.viewer.live_view import HANDS_SIZE
+    from rtcosmik.viewer.page import Page
+
+    human = robex.human.HumanLoader(height=1.80, weight=75.0, gender="m").robot
+    # build_human_model's subject without run_info
+    model, visual_model = with_hands(human.model, 1.80, 75.0, "m")
+    frames = 6
+    q = np.tile(np.array(human.q0, dtype=float), (frames, 1))
+    iq = joint_indices(model, HAND_JOINTS)[0]
+    rng = np.random.default_rng(4)
+    first, second = rng.uniform(model.lowerPositionLimit[iq], model.upperPositionLimit[iq], (2, len(iq)))
+    fingers = np.full((frames, len(iq)), np.nan)
+    fingers[:3] = first
+    fingers[3, :20] = second[:20]                   # then the left hand not seen any more
+    markers = {name: np.full((frames, 3), 0.01 * i) for i, name in enumerate(["C7", *HAND_MARKERS])}
+    run = {"joint_values": q, "markers": markers, "fingers": fingers, "info": {}, "lag": 0}
+    reference = {"joint_values": q, "markers": {"C7": markers["C7"]}, "info": {}, "lag": 0}
+    page = Page()
+    try:
+        timeline = compare_to_mocap.replay(page, [("hands", run)], reference,
+                                           [compare_to_mocap.modality_colour(0)])
+        timeline.go(5)
+        data, placements = model.createData(), pin.GeometryData(visual_model)
+        full = pin.neutral(model)
+        full[joint_indices(model, list(human.model.names)[1:])[0]] = q[5]
+        full[iq] = np.concatenate([second[:20], first[20:]])
+        pin.forwardKinematics(model, data, full)
+        pin.updateGeometryPlacements(model, data, visual_model, placements)
+        meshes = page.server.scene._handle_from_node_name
+        for index, geometry in enumerate(visual_model.geometryObjects):
+            handle = meshes[f"/bodies/hands/{geometry.name}"]
+            np.testing.assert_allclose(handle.position, placements.oMg[index].translation, atol=1e-6)
+        assert len(page._points["hands"][0].points) == 1
+        hands = page._points["hands_hands"][0]
+        assert len(hands.points) == len(HAND_MARKERS) and hands.point_size == HANDS_SIZE
+    finally:
+        page.close()
 
 
 def test_the_script_finds_the_package_by_itself(tmp_path):

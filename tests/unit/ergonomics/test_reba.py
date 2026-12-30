@@ -124,7 +124,7 @@ def _trial(n, lean=0.0, **angles):
     for name, point in STANDING.items():
         point = np.asarray(point)
         if name in ("C7", "RSHO", "LSHO"):
-            tilt = Rotation.from_euler("y", lean, degrees=True)
+            tilt = Rotation.from_euler("y", lean[:, None], degrees=True)
             landmarks[name] = PELVIS + tilt.apply(point - PELVIS)
         else:
             landmarks[name] = np.tile(point, (n, 1))

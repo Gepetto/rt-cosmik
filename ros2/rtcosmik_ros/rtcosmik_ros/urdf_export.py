@@ -8,6 +8,8 @@ import xml.etree.ElementTree as ET
 import numpy as np
 import pinocchio as pin
 
+from rtcosmik.hands.stream import HAND_MARKERS
+
 
 def _mesh_to_package_uri(mesh_path: str) -> str:
     """Rewrite mesh paths to package-relative URI expected by RViz/robot_state_publisher."""
@@ -48,7 +50,7 @@ def _joint_axis_in_parent(joint, joint_type):
 
     try:
         joint_data = joint.createData()
-        q_local = np.zeros(joint.nq)
+        q_local = np.zeros(joint.idx_q + joint.nq)      # the model's: calc reads the joint's part
         joint.calc(joint_data, q_local)
         S = np.asarray(joint_data.S)
     except Exception:
@@ -74,6 +76,22 @@ def _joint_axis_in_parent(joint, joint_type):
     return axis / norm
 
 
+def _add_origin(element, placement):
+    """Give a URDF element its ``<origin>``, a pin.SE3."""
+    xyz, rpy = placement.translation, pin.rpy.matrixToRpy(placement.rotation)
+    ET.SubElement(element, "origin", xyz=f"{xyz[0]:.6f} {xyz[1]:.6f} {xyz[2]:.6f}",
+                  rpy=f"{rpy[0]:.6f} {rpy[1]:.6f} {rpy[2]:.6f}")
+
+
+def _add_joint(urdf, name, joint_type, parent, child, placement):
+    """Add a joint between two links; returns its element."""
+    joint_elem = ET.SubElement(urdf, "joint", name=name, type=joint_type)
+    ET.SubElement(joint_elem, "parent", link=parent)
+    ET.SubElement(joint_elem, "child", link=child)
+    _add_origin(joint_elem, placement)
+    return joint_elem
+
+
 def _add_meshes(link_elem, tag, geometry_model, frame_id, material_name=None):
     """Add to a link a ``<visual>`` or ``<collision>`` (``tag``) per mesh of
     ``geometry_model`` attached to frame ``frame_id``, with ``material_name``."""
@@ -81,10 +99,7 @@ def _add_meshes(link_elem, tag, geometry_model, frame_id, material_name=None):
         if geom.parentFrame != frame_id or not geom.meshPath:
             continue
         element = ET.SubElement(link_elem, tag)
-        xyz = geom.placement.translation
-        rpy = pin.rpy.matrixToRpy(geom.placement.rotation)
-        ET.SubElement(element, "origin", xyz=f"{xyz[0]:.6f} {xyz[1]:.6f} {xyz[2]:.6f}",
-                      rpy=f"{rpy[0]:.6f} {rpy[1]:.6f} {rpy[2]:.6f}")
+        _add_origin(element, geom.placement)
         scale = geom.meshScale
         ET.SubElement(ET.SubElement(element, "geometry"), "mesh",
                       filename=_mesh_to_package_uri(geom.meshPath),
@@ -196,19 +211,8 @@ def save_scaled_urdf(new_model_name, new_model_path, scaled_model, visual_model=
             continue
 
         joint_type = _joint_urdf_type(joint)
-        joint_elem = ET.SubElement(urdf, "joint", name=joint_name, type=joint_type)
-        ET.SubElement(joint_elem, "parent", link=parent_link)
-        ET.SubElement(joint_elem, "child", link=child_link)
-
-        placement = scaled_model.jointPlacements[joint_id]
-        xyz = placement.translation
-        rpy = pin.rpy.matrixToRpy(placement.rotation)
-        ET.SubElement(
-            joint_elem,
-            "origin",
-            xyz=f"{xyz[0]:.6f} {xyz[1]:.6f} {xyz[2]:.6f}",
-            rpy=f"{rpy[0]:.6f} {rpy[1]:.6f} {rpy[2]:.6f}",
-        )
+        joint_elem = _add_joint(urdf, joint_name, joint_type, parent_link, child_link,
+                                scaled_model.jointPlacements[joint_id])
 
         if joint_type in {"revolute", "prismatic"}:
             axis = _joint_axis_in_parent(joint, joint_type)
@@ -246,19 +250,8 @@ def save_scaled_urdf(new_model_name, new_model_path, scaled_model, visual_model=
             if frame.name == main_link_name:
                 continue
 
-            rel_placement = main_inv * frame.placement
-            xyz = rel_placement.translation
-            rpy = pin.rpy.matrixToRpy(rel_placement.rotation)
-            joint_name = f"fixed_{main_link_name}_to_{frame.name}"
-            joint_elem = ET.SubElement(urdf, "joint", name=joint_name, type="fixed")
-            ET.SubElement(joint_elem, "parent", link=main_link_name)
-            ET.SubElement(joint_elem, "child", link=frame.name)
-            ET.SubElement(
-                joint_elem,
-                "origin",
-                xyz=f"{xyz[0]:.6f} {xyz[1]:.6f} {xyz[2]:.6f}",
-                rpy=f"{rpy[0]:.6f} {rpy[1]:.6f} {rpy[2]:.6f}",
-            )
+            _add_joint(urdf, f"fixed_{main_link_name}_to_{frame.name}", "fixed",
+                       main_link_name, frame.name, main_inv * frame.placement)
 
     # Export OP_FRAME markers as fixed child links with tiny visual spheres.
     existing_link_names = {frame.name for frame in body_frames}
@@ -271,27 +264,16 @@ def save_scaled_urdf(new_model_name, new_model_path, scaled_model, visual_model=
 
         parent_joint_id = frame.parentJoint
         parent_link = joint_id_to_link_name.get(parent_joint_id, "middle_pelvis")
-        placement = frame.placement
 
         marker_link_elem = ET.SubElement(urdf, "link", name=marker_name)
-        visual_elem = ET.SubElement(marker_link_elem, "visual")
-        ET.SubElement(visual_elem, "origin", xyz="0 0 0", rpy="0 0 0")
-        geometry_elem = ET.SubElement(visual_elem, "geometry")
-        ET.SubElement(geometry_elem, "sphere", radius="0.01")
-        ET.SubElement(visual_elem, "material", name="marker_color")
+        if marker_name not in HAND_MARKERS:       # those are inside the fingers
+            visual_elem = ET.SubElement(marker_link_elem, "visual")
+            ET.SubElement(visual_elem, "origin", xyz="0 0 0", rpy="0 0 0")
+            geometry_elem = ET.SubElement(visual_elem, "geometry")
+            ET.SubElement(geometry_elem, "sphere", radius="0.01")
+            ET.SubElement(visual_elem, "material", name="marker_color")
 
-        joint_name = f"joint_{marker_name}"
-        joint_elem = ET.SubElement(urdf, "joint", name=joint_name, type="fixed")
-        ET.SubElement(joint_elem, "parent", link=parent_link)
-        ET.SubElement(joint_elem, "child", link=marker_name)
-        xyz = placement.translation
-        rpy = pin.rpy.matrixToRpy(placement.rotation)
-        ET.SubElement(
-            joint_elem,
-            "origin",
-            xyz=f"{xyz[0]:.6f} {xyz[1]:.6f} {xyz[2]:.6f}",
-            rpy=f"{rpy[0]:.6f} {rpy[1]:.6f} {rpy[2]:.6f}",
-        )
+        _add_joint(urdf, f"joint_{marker_name}", "fixed", parent_link, marker_name, frame.placement)
 
     tree = ET.ElementTree(urdf)
     ET.indent(tree, space="  ")

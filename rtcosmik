@@ -1,0 +1,147 @@
+#!/usr/bin/env bash
+# RT-COSMIK's commands. Each calls a script of scripts/, or the ROS package's
+# launch file, with the options given; what they do is set in settings.py.
+set -euo pipefail
+
+ROOT="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")" && pwd)"
+FETCH="${ROOT}/scripts/bash"
+CORE="${ROOT}/scripts/python/core"
+CALIBRATION="${ROOT}/scripts/python/calibration"
+
+usage() {
+  cat <<'USAGE'
+Everything is set in settings.py: the cameras, the person, the models, the
+solver, the recording. Edit it, run setup, then any other command:
+
+  ./rtcosmik setup               get the models and the solver settings.py selects;
+                                 again after changing it: what is ready is kept
+  ./rtcosmik sample              get the sample recording
+  ./rtcosmik calibrate cameras   each camera and their pairs, on the checkerboard
+  ./rtcosmik calibrate walk      the pairs, from a person walking
+  ./rtcosmik calibrate world     the world frame, with the wand
+  ./rtcosmik preview cameras     what the cameras see, to place them
+  ./rtcosmik preview landmarks   the pose estimator's landmarks, over each view
+  ./rtcosmik preview fused       the views fused in 3D: a check of the calibration
+  ./rtcosmik live                the cameras, live, in the browser; no ROS
+  ./rtcosmik live --ros          the cameras, live, on ROS 2 topics and in RViz
+  ./rtcosmik offline ...         a recorded trial, in the browser
+  ./rtcosmik compare ...         a run against motion capture
+
+An option holds for one run, over settings.py: --cameras 0 2, --subject FILE and
+--replay DIR for live, with ROS or not. Each command's own options: --help.
+USAGE
+}
+
+wrong_use() {
+  echo "[ERR] $1" >&2
+  usage >&2
+  exit 2
+}
+
+# What settings.py selects, prepared.
+setup() {
+  local selected pose hands ik backend profile preset
+  selected="$(PYTHONPATH="${ROOT}/src" python3 -c '
+from rtcosmik.config_loader import settings as s
+print(s.pose_estimator, s.hand_estimator, s.ik_type, s.mhe_backend, s.mhe_profile, s.preset)')" || {
+    echo "[ERR] cannot read settings.py (above): fix it, then run setup again" >&2
+    exit 1
+  }
+  read -r pose hands ik backend profile preset <<< "${selected}"
+
+  if [[ "${pose}" == instanthmr ]]; then "${FETCH}/fetch_models.sh" --instanthmr; else "${FETCH}/fetch_models.sh"; fi
+  if [[ "${hands}" == fah ]]; then
+    "${FETCH}/fetch_sample.sh"      # FAH's engines are calibrated on its images
+    "${FETCH}/fetch_fah.sh"
+  fi
+  if [[ "${ik}" == mhe ]]; then
+    local solver=(python3 "${CORE}/run_ocp_codegen.py" --backend "${backend}" --profile "${profile}" --preset "${preset}")
+    "${solver[@]}" --check || "${solver[@]}"
+  fi
+  echo "[OK] ready for settings.py; run setup again after changing it"
+}
+
+# The ROS package's launch file, with the options of a run in the browser.
+live_ros() {
+  local launch=() cameras
+  while [[ $# -gt 0 ]]; do
+    case "$1" in
+      --cameras)
+        cameras=()
+        while [[ "${2:-}" =~ ^[0-9]+$ ]]; do cameras+=("$2"); shift; done
+        [[ ${#cameras[@]} -gt 0 ]] || wrong_use "--cameras needs the cameras' ids, such as 0 2"
+        launch+=("cameras:=${cameras[*]}") ;;
+      --subject | --replay | --cam-params)
+        [[ $# -ge 2 ]] || wrong_use "$1 needs a path"
+        case "$1" in
+          --subject) launch+=("subject:=$(realpath -e -- "$2")") ;;
+          --replay) launch+=("replay_dir:=$(realpath -e -- "$2")") ;;
+          --cam-params) launch+=("cam_calib_path:=$(realpath -e -- "$2")") ;;
+        esac
+        shift ;;
+      *:=*) launch+=("$1") ;;
+      *) wrong_use "with --ros, live has no option $1" ;;
+    esac
+    shift
+  done
+
+  # ROS's own files use variables that are not set.
+  set +u
+  if ! command -v ros2 > /dev/null; then
+    for file in /opt/ros/*/setup.bash; do [[ -f "${file}" ]] && source "${file}"; done
+  fi
+  command -v ros2 > /dev/null && command -v colcon > /dev/null || {
+    echo "[ERR] --ros needs ROS 2 and colcon, which are not here; without --ros, live needs neither" >&2
+    exit 1
+  }
+  # Built at each start, from the code as it is now.
+  local workspace="${ROS_HOME:-${HOME}/.ros}/rtcosmik_ws"
+  mkdir -p "${workspace}"
+  echo "[..] building the ROS package"
+  (cd "${workspace}" && colcon build --base-paths "${ROOT}/ros2" > build.log 2>&1) || {
+    cat "${workspace}/build.log" >&2
+    echo "[ERR] the ROS package does not build (above)" >&2
+    exit 1
+  }
+  source "${workspace}/install/setup.bash"
+  exec ros2 launch rtcosmik_ros start.launch.py "${launch[@]}"
+}
+
+COMMAND="${1:-help}"
+[[ $# -eq 0 ]] || shift
+case "${COMMAND}" in
+  help | -h | --help) usage; exit 0 ;;
+  setup) [[ $# -eq 0 ]] || wrong_use "setup has no options: it follows settings.py" ;;
+  calibrate)
+    case "${1:-}" in
+      cameras) SCRIPT=calibrate_cameras.py ;;
+      world) SCRIPT=set_world_frame.py ;;
+      walk) SCRIPT=calibrate_from_human.py ;;
+      *) wrong_use "calibrate what: cameras, walk or world?" ;;
+    esac
+    shift ;;
+  sample | preview | live | offline | compare) ;;
+  *) wrong_use "no command ${COMMAND}" ;;
+esac
+
+python3 -c 'import importlib.util as u, sys; sys.exit(u.find_spec("pinocchio") is None)' || {
+  echo "[ERR] RT-COSMIK is not installed here. In its container:" >&2
+  echo "      docker/run.sh ./rtcosmik ${COMMAND}" >&2
+  exit 1
+}
+
+case "${COMMAND}" in
+  setup) setup ;;
+  sample) exec "${FETCH}/fetch_sample.sh" "$@" ;;
+  calibrate) exec python3 "${CALIBRATION}/${SCRIPT}" "$@" ;;
+  preview) exec python3 "${CORE}/run_preview.py" "$@" ;;
+  offline) exec python3 "${CORE}/run_pipeline.py" "$@" ;;
+  compare) exec python3 "${ROOT}/scripts/python/eval/compare_to_mocap.py" "$@" ;;
+  live)
+    ROS=0 OPTIONS=()
+    for option in "$@"; do
+      if [[ "${option}" == --ros ]]; then ROS=1; else OPTIONS+=("${option}"); fi
+    done
+    [[ "${ROS}" == 0 ]] || live_ros "${OPTIONS[@]}"
+    exec python3 "${CORE}/run_pipeline.py" --online "${OPTIONS[@]}" ;;
+esac

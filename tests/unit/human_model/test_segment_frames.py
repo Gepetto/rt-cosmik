@@ -83,6 +83,32 @@ def test_model_scaling_does_not_depend_on_the_world_frame(name):
         np.testing.assert_allclose(moved[segment], position, atol=1e-9, err_msg=segment)
 
 
+def _other_side(name):
+    """A landmark's or a segment's name on the other side of the body."""
+    for a, b in (("right_", "left_"), ("R", "L")):
+        if name.startswith((a, b)):
+            return b + name[len(a):] if name.startswith(a) else a + name[len(b):]
+    return name
+
+
+@pytest.mark.parametrize("gender", ["m", "f"])
+def test_a_mirrored_person_has_mirrored_segment_frames(gender):
+    """Left and right are built alike, Z to the person's right on both sides."""
+    mirror = np.diag([-1.0, 1.0, 1.0])
+    frames = construct_segments_frames(MARKERS, gender, 1.80)
+    mirrored = construct_segments_frames(
+        {_other_side(name): mirror @ p for name, p in MARKERS.items()}, gender, 1.80)
+
+    assert len(frames) == 16
+    for segment, frame in frames.items():
+        other = mirrored[_other_side(segment)]
+        np.testing.assert_allclose(other[:3, 3], mirror @ frame[:3, 3], atol=1e-9, err_msg=segment)
+        np.testing.assert_allclose(other[:3, :3], mirror @ frame[:3, :3] @ np.diag([1, 1, -1]),
+                                   atol=1e-9, err_msg=segment)
+        if not segment.endswith(("lowerarm", "hand")):        # those turn with the pronation
+            assert frame[:3, 2] @ (MARKERS["RASI"] - MARKERS["LASI"]) > 0, segment
+
+
 def test_a_segment_without_its_parent_is_left_out():
     """Without the pelvis (its markers missing), the segments placed relative to
     it are left out rather than failing; the others are still placed."""

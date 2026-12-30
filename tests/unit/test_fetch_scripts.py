@@ -82,7 +82,7 @@ def unpacked(tmp_path):
     return root
 
 
-@pytest.mark.parametrize("script", ["fetch_models.sh", "fetch_instanthmr.sh"])
+@pytest.mark.parametrize("script", ["fetch_models.sh", "fetch_instanthmr.sh", "fetch_fah.sh"])
 def test_the_scripts_find_their_repository_without_git(unpacked, script):
     run = subprocess.run(["bash", str(unpacked / "scripts" / "bash" / script), "--help"],
                          capture_output=True, text=True, env={**os.environ, "WEIGHTS_DIR": ""})
@@ -90,8 +90,9 @@ def test_the_scripts_find_their_repository_without_git(unpacked, script):
     assert f"{unpacked}/weights" in run.stdout
 
 
-def test_an_unknown_option_is_refused_with_the_usage(unpacked):
-    run = subprocess.run(["bash", str(unpacked / "scripts" / "bash" / "fetch_instanthmr.sh"), "--bogus"],
+@pytest.mark.parametrize("script", ["fetch_instanthmr.sh", "fetch_fah.sh"])
+def test_an_unknown_option_is_refused_with_the_usage(unpacked, script):
+    run = subprocess.run(["bash", str(unpacked / "scripts" / "bash" / script), "--bogus"],
                          capture_output=True, text=True)
     assert run.returncode == 2 and run.stderr.startswith("usage:")
 
@@ -115,3 +116,41 @@ def test_instanthmr_files_already_there_are_kept_without_git(unpacked, tmp_path)
 
     assert run.returncode == 0, run.stderr
     assert run.stdout.count("already present") == 4 and "[DL]" not in run.stdout
+
+
+@pytest.fixture
+def fetch_engines(unpacked, tmp_path):
+    """Run fetch_models.sh for one camera, with the weights there and stand-ins
+    for Python and the exporter; returns the engines it built."""
+    weights, tools = tmp_path / "weights", tmp_path / "tools"
+    for name in ("nlf/nlf_s_multi_0.2.2.torchscript", "yolo/yolov10n.pt", "yolo/yolo11n.pt", "yolo/yolo26n.pt"):
+        (weights / name).parent.mkdir(parents=True, exist_ok=True)
+        (weights / name).touch()
+    tools.mkdir()
+    for name, text in {
+            "sha256sum": "",
+            "python3": 'case "$*" in *config_loader*) echo yolov10n 640 736x1280 ;; *get_device_name*) echo "$BUILT_FOR" ;; esac',
+            "yolo": 'for a in "$@"; do case "$a" in model=*) m="${a#model=}" ;; esac; done\n'
+                    'echo "$BUILT_FOR" > "${m%.pt}.engine"'}.items():
+        (tools / name).write_text(f"#!/usr/bin/env bash\n{text}\n")
+        (tools / name).chmod(0o755)
+
+    def run(built_for):
+        done = subprocess.run(["bash", str(unpacked / "scripts" / "bash" / "fetch_models.sh")],
+                              capture_output=True, text=True, timeout=60,
+                              env={**os.environ, "PATH": f"{tools}:{os.environ['PATH']}", "BATCHES": "1",
+                                   "WEIGHTS_DIR": str(weights), "NLF_DIR": "", "YOLO_DIR": "",
+                                   "BUILT_FOR": built_for})
+        assert done.returncode == 0, done.stderr
+        return done.stdout.count("Exporting yolov10n"), {
+            e.name: e.read_text().strip() for e in (weights / "yolo").glob("*.engine")}
+    return run
+
+
+def test_the_detector_engines_are_built_again_for_another_tensorrt_or_gpu(fetch_engines):
+    """An engine loads only in the TensorRT that built it, on the GPU it was built for."""
+    engines = ("yolov10n_b1.engine", "yolov10n_tiled_736x1280.engine")
+    assert fetch_engines("10.15,A") == (2, dict.fromkeys(engines, "10.15,A"))
+    assert fetch_engines("10.15,A") == (0, dict.fromkeys(engines, "10.15,A"))   # kept
+    assert fetch_engines("10.16,A") == (2, dict.fromkeys(engines, "10.16,A"))
+    assert fetch_engines("10.16,B") == (2, dict.fromkeys(engines, "10.16,B"))

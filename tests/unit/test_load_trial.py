@@ -10,7 +10,7 @@ import numpy as np
 import pytest
 
 from rtcosmik.calibration import files
-from rtcosmik.utils.dataset import add_trial_arguments, load_trial
+from rtcosmik.utils.dataset import add_trial_arguments, load_subject, load_trial
 
 K = np.array([[900.0, 0.0, 640.0], [0.0, 910.0, 360.0], [0.0, 0.0, 1.0]])
 D = np.zeros((1, 5))
@@ -75,3 +75,26 @@ def test_videos_and_cameras_must_match_in_number(tmp_path):
     with pytest.raises(ValueError, match="1 videos but 2 cameras"):
         load_trial(_args("--cam-params", str(cam_params), "--videos", str(tmp_path / "a.mp4"),
                          "--cameras", "0", "2", "--out", str(tmp_path / "out")))
+
+
+def _person(tmp_path, text):
+    path = tmp_path / "person.yaml"
+    path.write_text(text)
+    return path
+
+
+def test_a_person_file_gives_the_height_the_weight_and_the_sex(tmp_path):
+    path = _person(tmp_path, "id: 7\nheight: 1.77\nweight: 62\ngender: female\n")
+
+    assert load_subject(path) == (1.77, 62, "f")
+
+
+@pytest.mark.parametrize("text, said", [
+    ("height: 180\nweight: 70\ngender: m\n", "height must be a height in metres.*got 180"),
+    ("height: 1.80\nweight: -70\ngender: m\n", "weight must be a positive number of kilograms.*got -70"),
+    ("height: 1.80 m\nweight: 70\ngender: m\n", "height must be .*got '1.80 m'"),
+    ("weight: 70\ngender: m\n", "height must be .*got None"),
+])
+def test_a_person_file_no_run_can_use_is_refused_by_name(tmp_path, text, said):
+    with pytest.raises(ValueError, match=f"person.yaml: {said}"):
+        load_subject(_person(tmp_path, text))

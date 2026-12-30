@@ -7,12 +7,13 @@
 **Real-time, markerless, whole-body biomechanics from ordinary cameras.**
 
 RT-COSMIK estimates the joint angles and the global pose of a whole-body
-biomechanical model from synchronized RGB cameras, live, at the camera rate: 40
-Hz with four 720p webcams on a single workstation. It was built for the
+biomechanical model, down to the fingers, from synchronized RGB cameras, live,
+at the camera rate: 40 Hz on a single workstation with two 720p webcams, or with
+four for the body alone. It was built for the
 workplace: continuous ergonomic monitoring of operators, and human–robot
 collaboration, where the robot needs to know where the operator's body is.
 
-![Left: a camera view of a person welding with a collaborative robot, with RT-COSMIK's estimated body model drawn over them. Right: the same motion in RT-COSMIK's 3D viewer.](assets/hero.gif)
+![Left: a webcam's view of a person raising their arms, counting on their fingers and working with a screwdriver, with RT-COSMIK's estimated body and hand model drawn over them. Right: the same model in 3D, seen from the side.](assets/hero.gif)
 
 ## Where to start
 
@@ -22,6 +23,8 @@ collaboration, where the robot needs to know where the operator's body is.
 - **Set up your own cameras.** [Your own cameras](own-cameras.md) covers what to
   buy, where to place the cameras, how to calibrate them, and how to run and
   record live.
+- **Follow the fingers too.** [Hands and fingers](hands.md) shows on video what to
+  expect, with fixed cameras and with one the person wears.
 - **Understand what it computes.** The [overview](overview.md) walks through the
   pipeline, the human model, the landmarks and the frames the results are
   expressed in.

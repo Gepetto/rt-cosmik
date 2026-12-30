@@ -1,0 +1,11 @@
+--- a/fah/estimator.py
++++ b/fah/estimator.py
+@@ -840,6 +840,8 @@
+                 j, xyz = Q - t, np.concatenate([Q, pts]) - t
+             extra = {"vertices_mano": (xyz[21 + nb:21 + nb + nv] + t).astype(np.float32)} if nv else {}
+             vidx = getattr(self.model.keypoint_head, "dense_vidx", None) if nv and nv < 778 else None
++            if vidx is not None and not os.path.isfile(os.path.join(os.environ.get("MANO_DIR", "data/mano"), "MANO_RIGHT.pkl")):
++                vidx = None  # no MANO: the predicted surface points as they are, not the full MANO surface (the joints do not use it)
+             if vidx is not None:  # subset of the template vertices: full surface from a weighted fit of the spectral basis
+                 from .models.heads.spectral import smooth_surface, template_basis
+ 

@@ -263,6 +263,10 @@ class FFmpegSource:
             else:
                 cmd += ["-y", self.record_path]
 
+        if not self.is_device:
+            # Each recorded image once: at a constant rate, ffmpeg would repeat
+            # some where the camera was late, and their numbers no longer be ``images``'.
+            cmd += ["-vsync", "passthrough"]
         cmd += ["-map", "0:v", "-f", "rawvideo", "-pix_fmt", "bgr24",
                 "-s", f"{self.width}x{self.height}", "-"]
         return cmd

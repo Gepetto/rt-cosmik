@@ -50,9 +50,8 @@ def quadprog_solve_qp(P: np.ndarray, q: np.ndarray, G: np.ndarray=None, h: np.nd
     return quadprog.solve_qp(qp_G, qp_a, qp_C, qp_b, meq)[0] 
 
 class RT_IK:
-    """Multi-body IK, frame by frame: a QP solved with quadprog (or IPOPT, for
-    :meth:`solve_ik_sample_casadi`)."""
-    def __init__(self,model: pin.Model, dict_m: Dict, q0: np.ndarray, keys_to_track_list: List, dt: float, omega: Dict, with_freeflyer=True) -> None:
+    """Multi-body IK, frame by frame: a few damped QP steps, solved with quadprog."""
+    def __init__(self,model: pin.Model, dict_m: Dict, q0: np.ndarray, keys_to_track_list: List, dt: float, with_freeflyer=True) -> None:
         """
         Args:
             model (pin.Model): the Pinocchio human model, its marker frames named as the landmarks.
@@ -60,11 +59,9 @@ class RT_IK:
             q0 (np.ndarray): the initial configuration.
             keys_to_track_list (List): the landmarks to track.
             dt (float): the time between two frames (s).
-            omega (Dict): landmark name -> its weight, for :meth:`solve_ik_sample_casadi`.
             with_freeflyer (boolean): whether the model has a free-flyer root joint.
         """
         self._model = model
-        self._nq = self._model.nq
         self._nv = self._model.nv
         self._data = self._model.createData()
         self._dict_m = dict_m
@@ -73,94 +70,15 @@ class RT_IK:
         self._with_freeflyer = with_freeflyer
         self._keys_to_track_list = keys_to_track_list
 
-        # Casadi framework 
-        self._cmodel = cpin.Model(self._model)
-        self._cdata = self._cmodel.createData()
-
-        cq = casadi.SX.sym("q",self._nq,1)
-        cdq = casadi.SX.sym("dq",self._nv,1)
-
-        cpin.framesForwardKinematics(self._cmodel, self._cdata, cq)
-        self._integrate = casadi.Function('integrate',[ cq,cdq ],[cpin.integrate(self._cmodel,cq,cdq) ])
-
-        self._new_key_list = []
-        cfunction_list = []
-
-        for key in self._keys_to_track_list:
-            index_mk = self._cmodel.getFrameId(key)
-            if index_mk < len(self._model.frames.tolist()): # Check that the frame is in the model
-                new_key = key.replace('.','')
-                self._new_key_list.append(key)
-                function_mk = casadi.Function(f'f_{new_key}',[cq],[self._cdata.oMf[index_mk].translation])
-                cfunction_list.append(function_mk)
-
-        self._cfunction_dict=dict(zip(self._new_key_list,cfunction_list))
-
-        pin.forwardKinematics(self._model, self._data, self._q0)
-        pin.updateFramePlacements(self._model, self._data)
-
-        markers_est_pos = []
-        for key in self._keys_to_track_list:
-            markers_est_pos.append(self._data.oMf[self._model.getFrameId(key)].translation.reshape((3, 1)))
-
-        self._dict_m_est = dict(zip(self._keys_to_track_list, markers_est_pos))
-
         # Quadprog and qp settings
         self._K_ii=0.5
         self._K_lim=0.75
         self._damping=1e-3
-        self._max_iter = 3
-        self._threshold = 0.01
-
-        # Line search tuning 
-        self._alpha = 1.0 # Full step each line search starts from 
-        self._c = 0.5 # Backtracking line search factor 
-        self._beta = 0.8 # Reduction factor 
-
-        self.omega = omega
-
-    def calculate_RMSE_dicts(self, meas:Dict, est:Dict)->float:
-        """The RMSE between measured and estimated landmarks, over the tracked ones.
-
-        Args:
-            meas (Dict): landmark name -> measured position.
-            est (Dict): landmark name -> estimated position.
-
-        Returns:
-            float: the RMSE, over every coordinate of every tracked landmark.
-        """
-
-        # Initialize lists to store all the marker positions
-        all_est_pos = []
-        all_meas_pos = []
-
-        # Concatenate all marker positions and measurements
-        for key in self._keys_to_track_list:
-            all_est_pos.append(est[key])
-            all_meas_pos.append(meas[key])
-
-        # Convert lists to numpy arrays
-        all_est_pos = np.concatenate(all_est_pos)
-        all_meas_pos = np.concatenate(all_meas_pos)
-
-        # Calculate the global RMSE
-        rmse = np.sqrt(np.mean((all_meas_pos - all_est_pos) ** 2))
-
-        return rmse
-    
-    def update_marker_estimates(self, q0):
-        """Update the estimated marker positions."""
-        pin.forwardKinematics(self._model, self._data, q0)
-        pin.updateFramePlacements(self._model, self._data)  
-
-        for key in self._keys_to_track_list:
-            frame_id = self._model.getFrameId(key)
-            self._dict_m_est[key] = self._data.oMf[frame_id].translation.reshape((3, 1))
-
+        self._nb_steps = 3
 
     def solve_ik_sample_quadprog(self)->np.ndarray:
         """Solve the IK for this frame: q* = argmin(||P_m - P_e||^2 + lambda|q_init - q|)
-        subject to q_min <= q <= q_max, by a few damped QP steps with a line search."""
+        subject to q_min <= q <= q_max, by ``_nb_steps`` damped QP steps."""
 
         q0=pin.normalize(self._model,self._q0)
         
@@ -183,15 +101,8 @@ class RT_IK:
         p_max = self._K_lim * Delta_q_max
         p_min = self._K_lim * Delta_q_min
         h = np.hstack([p_max, -p_min])
-        
-        # Reset estimated markers dict 
-        self.update_marker_estimates(q0)
-        
-        nb_iter = 0
 
-        rmse = self.calculate_RMSE_dicts(self._dict_m,self._dict_m_est)
-
-        while rmse > self._threshold and nb_iter<self._max_iter:
+        for _ in range(self._nb_steps):
             # Set QP matrices 
             P=np.zeros((self._nv,self._nv)) # Hessian matrix size nv \times nv
             q=np.zeros((self._nv,)) # Gradient vector size nv
@@ -200,12 +111,13 @@ class RT_IK:
             pin.updateFramePlacements(self._model,self._data)
 
             for marker_name in self._keys_to_track_list:
+                frame_id = self._model.getFrameId(marker_name)
 
-                v_ii=(self._dict_m[marker_name].reshape((3,))-self._dict_m_est[marker_name].reshape((3,)))/self._dt
+                v_ii=(self._dict_m[marker_name].reshape((3,))-self._data.oMf[frame_id].translation)/self._dt
 
                 mu_ii=self._damping*np.dot(v_ii.T,v_ii)
 
-                J_ii=pin.computeFrameJacobian(self._model,self._data,q0,self._model.getFrameId(marker_name),pin.ReferenceFrame.LOCAL_WORLD_ALIGNED)
+                J_ii=pin.computeFrameJacobian(self._model,self._data,q0,frame_id,pin.ReferenceFrame.LOCAL_WORLD_ALIGNED)
                 
                 J_ii_reduced=J_ii[:3,:]
 
@@ -217,87 +129,9 @@ class RT_IK:
 
             dq=quadprog_solve_qp(P,q,G,h)
 
-            # Line search, restarted from the full step at every iteration: shrinking
-            # self._alpha in place carried the reduction over to every later
-            # iteration and frame, so the step size could only decay over a trial.
-            initial_rmse = rmse  # Store current RMSE
-            alpha = self._alpha
-            while alpha > 1e-5:  # Prevent alpha from becoming too small
-                q_test = pin.integrate(self._model, q0, dq * alpha * self._dt)
-
-                self.update_marker_estimates(q_test)
-                new_rmse = self.calculate_RMSE_dicts(self._dict_m, self._dict_m_est)
-
-                if new_rmse < initial_rmse - self._c * alpha * np.dot(q.T, dq):  # Sufficient decrease condition
-                    break  # Sufficient improvement found
-
-                alpha *= self._beta  # Reduce the step size
-
-            q0 = pin.integrate(self._model, q0, dq * alpha * self._dt)
-
-            # Reset estimated markers dict 
-            self.update_marker_estimates(q0)
-            rmse = self.calculate_RMSE_dicts(self._dict_m,self._dict_m_est)
-            nb_iter+=1
+            q0 = pin.integrate(self._model, q0, dq * self._dt)
 
         return q0
-    
-    def solve_ik_sample_casadi(self)->np.ndarray:
-        """Solve the same problem as :meth:`solve_ik_sample_quadprog` with CasADi and IPOPT.
-
-        Returns:
-            np.ndarray: the configuration ``q`` for this frame.
-        """
-        # Casadi optimization class
-        opti = casadi.Opti()
-
-        # Variables MX type
-        DQ = opti.variable(self._nv)
-        Q = self._integrate(self._q0,DQ)
-
-        cost = 0
-
-        for key in self._cfunction_dict.keys():
-            cost+=self.omega[key]*casadi.sumsqr(self._dict_m[key]-self._cfunction_dict[key](Q))
-
-        # Set the constraint for the joint limits
-        if self._with_freeflyer:
-            for i in range(7,self._nq):
-                opti.subject_to(opti.bounded(self._model.lowerPositionLimit[i],Q[i],self._model.upperPositionLimit[i]))
-            opti.subject_to(casadi.sumsqr(Q[3:7])==1)
-        else : 
-            for i in range(self._nq):
-                opti.subject_to(opti.bounded(self._model.lowerPositionLimit[i],Q[i],self._model.upperPositionLimit[i]))
-        
-        opti.minimize(cost)
-
-        # Set Ipopt options to suppress output
-        opts = {
-            "ipopt.print_level": 0,
-            "ipopt.sb": "yes",
-            "ipopt.max_iter": 50,
-            "ipopt.linear_solver": "mumps",
-            "print_time":0,
-            "expand": True,
-
-            # Tolerance options
-            "ipopt.tol": 1e-1,  # Overall tolerance for the optimization problem
-            "ipopt.constr_viol_tol": 1e-6,  # Constraint violation tolerance
-            "ipopt.compl_inf_tol": 1e-6,  # Complementarity tolerance
-            "ipopt.dual_inf_tol": 1e-6,  # Dual infeasibility tolerance
-            "ipopt.acceptable_tol": 1e-3,  # Less strict tolerance for acceptable solutions
-            "ipopt.acceptable_constr_viol_tol": 1e-5  # Acceptable constraint violation tolerance
-        }
-
-        opti.solver("ipopt", opts)
-        try:
-            sol = opti.solve()
-            q = sol.value(Q)
-        except Exception:
-            # IPOPT stopped short (iteration limit, infeasible): its last iterate.
-            q= opti.debug.value(Q)
-        
-        return q
 
 def _marker_weights(ocp_markers, tracked):
     """1 for each of the OCP's markers that is tracked, 0 for the others."""
@@ -330,19 +164,23 @@ class RT_SWIKA_FATROP:
         max_iter: maximum number of fatrop iterations, baked into the solver.
         export_dir: where the generated solver lives, ``ocp/fatrop/...`` by default.
         solver_options: fatrop options overriding ``DEFAULT_SOLVER_OPTIONS``.
+        node_weights: take a weight per marker and node
+            (:meth:`set_node_marker_weights`) instead of one per marker. A
+            different generated function, so off unless asked for.
     """
     #: fatrop settings baked into the generated function. Overridable so
     #: speed/accuracy profiles can be generated and compared.
     DEFAULT_SOLVER_OPTIONS = {"print_level": 0, "mu_init": 1e-1, "tol": 1e-4}
 
-    #: Inputs of the generated function, in the order solve() passes them.
+    #: Inputs of the generated function, in the order solve() passes them;
+    #: ``touches`` comes last, with the hands' markers.
     INPUT_NAMES = ['Xin', 'Uin', 'marker_meas', 'X0', 'cost_weights', 'dt', 'geom',
                    'lower', 'upper', 'marker_weights']
 
     def __init__(self, pin_model: pin.Model, keys_to_track: List, N: int,
                  with_freeflyer=True,
                  code: str = 'python', max_iter: int = None, export_dir: str = None,
-                 solver_options: Dict = None):
+                 solver_options: Dict = None, node_weights: bool = False):
         # Initialize the Pinocchio model
         self._pin_model = pin_model
         self._nq = self._pin_model.nq
@@ -356,6 +194,13 @@ class RT_SWIKA_FATROP:
         self._keys_to_track = keys_to_track
         # A weight per marker, an input too, so a subset needs no regeneration.
         self._marker_weights = np.ones(len(keys_to_track))
+        # With node_weights, each node's factor on them (set_node_marker_weights).
+        self._by_node = node_weights
+        self._node_weights = None
+        # The pairs of tips a touch brings together (set_node_touches): an input more.
+        self.touch_pairs = ocp_model.touch_pairs(keys_to_track) if node_weights else []
+        self._touches = None
+        self.input_names = self.INPUT_NAMES + (["touches"] if self.touch_pairs else [])
 
         self._code = code
         self._compiled = None
@@ -407,6 +252,28 @@ class RT_SWIKA_FATROP:
         """Fit only ``markers``, weighting the OCP's other markers out, with no regeneration."""
         self._marker_weights = _marker_weights(self._keys_to_track, markers)
 
+    def set_node_marker_weights(self, weights):
+        """As :meth:`RT_SWIKA_ACADOS.set_node_marker_weights`: ``weights`` (N,
+        markers), node k's row multiplying the tracked markers' weights at node
+        k; None weighs every node alike again.
+
+        Raises:
+            ValueError: the OCP was built without ``node_weights``, or
+                ``weights`` is not one row per node, one column per marker.
+        """
+        if not self._by_node:
+            raise ValueError("this OCP takes one weight per marker: build it with node_weights=True")
+        if weights is not None:
+            weights = np.asarray(weights, dtype=float)
+            if weights.shape != (self._N, len(self._keys_to_track)):
+                raise ValueError(f"node weights of shape {weights.shape}: the OCP has "
+                                 f"{self._N} nodes and {len(self._keys_to_track)} markers")
+        self._node_weights = weights
+
+    def set_node_touches(self, touches):
+        """As :meth:`RT_SWIKA_ACADOS.set_node_touches`, for an OCP built with ``node_weights``."""
+        self._touches = ocp_model.node_touches(touches, self._N, self.touch_pairs)
+
     def set_model_params(self, calibrated_model):
         """Point the solver at a newly calibrated subject, with no regeneration.
 
@@ -435,7 +302,9 @@ class RT_SWIKA_FATROP:
         return ocp_model.describe(self._pin_model, self._keys_to_track, self._N,
                                   None, self._with_freeflyer,
                                   self._joint_ids, self._frame_ids,
-                                  solver_options=self._solver_options)
+                                  solver_options=self._solver_options,
+                                  node_weights=self._by_node,
+                                  unit_quaternion=self._with_freeflyer)
 
     def create_ocp(self):
         """Build the moving-horizon problem as a CasADi function, solved by fatrop."""
@@ -484,8 +353,13 @@ class RT_SWIKA_FATROP:
         # Measure parameter
         marker_meas = opti.parameter(len(self._keys_to_track)*3, self._N)
         # One weight per marker: 0 leaves a marker out of the fit, so that one
-        # generated function serves any subset (set_tracked_markers).
-        marker_weights = opti.parameter(len(self._keys_to_track))
+        # generated function serves any subset (set_tracked_markers); with
+        # node_weights, one per marker and node.
+        marker_weights = (opti.parameter(len(self._keys_to_track), self._N) if self._by_node
+                          else opti.parameter(len(self._keys_to_track)))
+
+        # What holds each pair of touching tips together, at each node.
+        touches = opti.parameter(len(self.touch_pairs), self._N) if self.touch_pairs else None
 
         # Cost parameters
         X0 = opti.parameter(self._nx)
@@ -516,7 +390,12 @@ class RT_SWIKA_FATROP:
 
                 # Multiple shooting gap-closing constraint
                 opti.subject_to(X[k+1]==xkp1)
-                
+
+            # The free flyer's quaternion of length 1: the dynamics keep the next
+            # nodes' there, to first order (cpin.integrate).
+            if k == 0 and self._with_freeflyer:
+                opti.subject_to(casadi.sumsqr(X[k][3:7])==1)
+
             # Set the constraint for the joint limits
             for i in range(start, self._nq):
                 opti.subject_to(opti.bounded(lower[i - start], X[k][i], upper[i - start]))
@@ -528,8 +407,13 @@ class RT_SWIKA_FATROP:
         cost = 0
         # Markers tracking, each marker's residual (x, y, z) weighted by its weight
         residual = marker_meas-fmarkers_est.map(self._N)(X, casadi.repmat(geom, 1, self._N))
-        row_weights = casadi.repmat(casadi.kron(marker_weights, casadi.DM.ones(3)), 1, self._N)
+        row_weights = casadi.kron(marker_weights, casadi.DM.ones(3))
+        if not self._by_node:
+            row_weights = casadi.repmat(row_weights, 1, self._N)
         cost += cost_weights[0]*casadi.sum1(casadi.sum2(row_weights * residual**2))
+        for p, (i, j) in enumerate(self.touch_pairs):
+            between = residual[3*j:3*j + 3, :] - residual[3*i:3*i + 3, :]
+            cost += cost_weights[0]*casadi.sum2(touches[p, :] * casadi.sum1(between**2))
         # State regul
         cost += cost_weights[1]*casadi.sumsqr(X-X0)
         # Control regul
@@ -550,7 +434,8 @@ class RT_SWIKA_FATROP:
 
         opti.solver('fatrop', options)
 
-        ocp_func = opti.to_function('ocp', [X, U, marker_meas, X0, cost_weights, dt, geom, lower, upper, marker_weights], [X, U], self.INPUT_NAMES, ['Xout', 'Uout'])
+        ocp_func = opti.to_function('ocp', [X, U, marker_meas, X0, cost_weights, dt, geom, lower, upper, marker_weights]
+                                     + ([touches] if self.touch_pairs else []), [X, U], self.input_names, ['Xout', 'Uout'])
         return ocp_func
         
     # Generated-code artefact names, inside the backend's artifact directory.
@@ -615,8 +500,21 @@ class RT_SWIKA_FATROP:
         else:
             raise ValueError(f"ik_code should be 'c' or 'python', got {self._code!r}")
 
+        weights = self._marker_weights
+        if self._by_node:
+            weights = np.tile(weights[:, None], (1, self._N))
+            if self._node_weights is not None:
+                weights = weights * self._node_weights.T
+        touches = []
+        if self.touch_pairs:
+            touches = [np.zeros((len(self.touch_pairs), self._N))]
+            if self._touches is not None:
+                touches = [self._touches.T]
+                met = [ocp_model.meet(marker_meas[:, k], weights[:, k], self.touch_pairs, self._touches[k])
+                       for k in range(self._N)]
+                marker_meas, weights = (np.column_stack(columns) for columns in zip(*met))
         X, U = ocp_fun(X, U, marker_meas, X0, cost_weights, dt, self._p_value,
-                       self._lower, self._upper, self._marker_weights)
+                       self._lower, self._upper, weights, *touches)
         return X, U
 
     def load_compiled(self):
@@ -631,13 +529,13 @@ class RT_SWIKA_FATROP:
             if not os.path.isfile(library):
                 raise FileNotFoundError(
                     f"No compiled fatrop OCP at {library}. Generate it with:\n"
-                    "  python3 scripts/python/core/run_ocp_codegen.py --backend fatrop")
+                    "  ./rtcosmik setup, or python3 scripts/python/core/run_ocp_codegen.py --backend fatrop")
             compiled = casadi.external('ocp', library)
-            if list(compiled.name_in()) != self.INPUT_NAMES:
+            if list(compiled.name_in()) != self.input_names:
                 raise RuntimeError(
                     f"the compiled fatrop OCP at {library} takes {list(compiled.name_in())} "
-                    f"but this code passes {self.INPUT_NAMES}. Regenerate it with:\n"
-                    "  python3 scripts/python/core/run_ocp_codegen.py --backend fatrop")
+                    f"but this code passes {self.input_names}. Regenerate it with:\n"
+                    "  ./rtcosmik setup, or python3 scripts/python/core/run_ocp_codegen.py --backend fatrop")
             self._compiled = compiled
         return self._compiled
 
@@ -655,10 +553,14 @@ class RT_SWIKA_ACADOS:
         variables : x_k = [q_k; dq_k] (nx),  u_k = ddq_k (nu)
         dynamics  : x_{k+1} = [ integrate(q_k, dq_k*dt) ; dq_k + u_k*dt ]  (Euler, DISCRETE)
         cost      : sum_k  w0 sum_i m_i ||marker_i(q_k) - meas_ik||^2
+                          + w0 sum_p c_pk ||p_j(q_k) - p_i(q_k) - g u||^2   (tips that touch)
                           + w1 ||x_k - X0||^2          (soft arrival, every node)
                           + w2 ||u_k||^2
                     m_i = 1 for a tracked marker, 0 for one weighted out
-                    (set_tracked_markers)
+                    (set_tracked_markers), times node k's factor for marker i
+                    (set_node_marker_weights; 1 when unset)
+                    c_pk = 0 but for a thumb's tip i seen to touch a finger's
+                    tip j at node k (set_node_touches)
         bounds    : lower <= q_k[7:] <= upper          (freeflyer skipped)
         output    : q at the most-recent node (k = N-1)
 
@@ -718,6 +620,12 @@ class RT_SWIKA_ACADOS:
         self._nmc = 3 * self._n_markers
         # Set into the weight matrix at runtime, so a subset needs no regeneration.
         self._marker_weights = np.ones(self._n_markers)
+        # Each node's own factor on them (set_node_marker_weights), or None.
+        self._node_weights = None
+        # The pairs of tips a touch brings together (set_node_touches): off the
+        # weight matrix's diagonal, also at runtime.
+        self.touch_pairs = ocp_model.touch_pairs(keys_to_track)
+        self._touches = None
 
         # Subject-dependent geometry becomes a solver parameter, so one generated
         # artefact serves every person. Defaults come from the model passed in, so
@@ -775,6 +683,36 @@ class RT_SWIKA_ACADOS:
         solve applies the subset.
         """
         self._marker_weights = _marker_weights(self._keys_to_track, markers)
+        self._w_cache = None
+
+    def set_node_marker_weights(self, weights):
+        """Weigh each marker at each node apart, with no recompile: ``weights``
+        (N, markers), node k's row multiplying the tracked markers' weights
+        (:meth:`set_tracked_markers`) at node k, the oldest first; None weighs
+        every node alike again. The next solve applies them.
+
+        Raises:
+            ValueError: ``weights`` is not one row per node, one column per marker.
+        """
+        if weights is not None:
+            weights = np.asarray(weights, dtype=float)
+            if weights.shape != (self._N, self._n_markers):
+                raise ValueError(f"node weights of shape {weights.shape}: the OCP has "
+                                 f"{self._N} nodes and {self._n_markers} markers")
+        self._node_weights = weights
+        self._w_cache = None
+
+    def set_node_touches(self, touches):
+        """Bring together, at each node, the tips of a thumb and a finger that touch,
+        with no recompile: ``touches`` (N, pairs), what holds each of
+        :attr:`touch_pairs` together at node k, the oldest first, next to a marker's
+        weight of 1 (:func:`~rtcosmik.ik.ocp_model.meet`); None for no touch. The next
+        solve applies them.
+
+        Raises:
+            ValueError: ``touches`` is not one row per node, one column per pair.
+        """
+        self._touches = ocp_model.node_touches(touches, self._N, self.touch_pairs)
         self._w_cache = None
 
     def set_model_params(self, calibrated_model):
@@ -925,7 +863,7 @@ class RT_SWIKA_ACADOS:
             setattr(ocp.solver_options, name, value)
 
         ocp.parameter_values = self._p_value
-        ocp.code_export_directory = self._export_dir
+        ocp.code_gen_options.code_export_directory = self._export_dir
         # acados' own reuse check is bypassed when loading: in this version
         # compare_ocp_formulations() crashes on a None field (the JSON round-trip
         # drops `tol`, `qp_tol`, `qp_solver_tol_*`), the crash is swallowed by a
@@ -977,17 +915,28 @@ class RT_SWIKA_ACADOS:
         w = np.asarray(cost_weights, dtype=float).flatten()
         w0, w1, w2 = w[0], w[1], w[2]
 
+        weights = np.tile(self._marker_weights, (self._N, 1))
+        if self._node_weights is not None:
+            weights = weights * self._node_weights
+        if self._touches is not None:
+            met = [ocp_model.meet(marker_meas[:, k], weights[k], self.touch_pairs, self._touches[k])
+                   for k in range(self._N)]
+            marker_meas, weights = np.column_stack([y for y, _ in met]), [own for _, own in met]
+
         # Update cost weights only when they change (constant in the pipeline);
-        # set_tracked_markers clears the cache.
+        # set_tracked_markers, set_node_marker_weights and set_node_touches clear the cache.
         if self._w_cache is None or not np.array_equal(w, self._w_cache):
-            W = self._build_block_weight(w0, w1, w2, self._nmc, self._nx, self._nu,
-                                         marker_weights=self._marker_weights)
-            W_e = self._build_block_weight(w0, w1, w2, self._nmc, self._nx, self._nu,
-                                           terminal=True,
-                                           marker_weights=self._marker_weights)
-            for k in range(self._Nh):
+            for k in range(self._N):
+                W = self._build_block_weight(
+                    w0, w1, w2, self._nmc, self._nx, self._nu,
+                    terminal=k == self._Nh, marker_weights=weights[k])
+                if self._touches is not None:
+                    for (i, j), c in zip(self.touch_pairs, w0 * self._touches[k]):
+                        rows_i, rows_j = 3 * i + np.arange(3), 3 * j + np.arange(3)
+                        W[rows_i, rows_i] += c
+                        W[rows_j, rows_j] += c
+                        W[rows_i, rows_j] = W[rows_j, rows_i] = -c
                 self._ocp_solver.cost_set(k, "W", W)
-            self._ocp_solver.cost_set(self._Nh, "W", W_e)
             self._w_cache = w.copy()
 
         # Warm start from the incoming trajectory (pipeline carries previous solution).

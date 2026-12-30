@@ -84,7 +84,7 @@ def providers_for(device: str, max_batch: int = 1, image_size: int = 288,
         try:
             import tensorrt_libs  # noqa: F401  (loads libnvinfer for onnxruntime)
         except ImportError as e:
-            raise RuntimeError("TensorRT is not installed: pip install tensorrt-cu12==10.15.*") from e
+            raise RuntimeError("TensorRT is not installed: pip install tensorrt-cu13==10.16.*") from e
         if "TensorrtExecutionProvider" not in available:
             raise RuntimeError("this onnxruntime build has no TensorRT support: install onnxruntime-gpu")
         Path(cache_dir).mkdir(parents=True, exist_ok=True)

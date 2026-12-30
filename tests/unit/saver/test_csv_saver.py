@@ -158,6 +158,40 @@ def test_a_camera_without_a_frame_is_recorded_as_offline():
     assert status["time_0"] == 1.5 and np.isnan(status["time_1"])
 
 
+def test_the_hands_follow_the_body_landmarks_and_their_status_ends_the_row():
+    from rtcosmik.hands.stream import Hands
+    points = np.arange(42 * 3.0).reshape(42, 3)
+    points[21:] = np.nan                                 # no view saw the left hand
+    result = FrameResult(FrameStatus.TRACKING, markers=np.zeros((3, 3)), q=np.zeros(2),
+                         missing=np.zeros(3, bool), timings_ms={"hands": 6.5},
+                         hands=Hands(points, np.array([2, 0]), np.array([1.25, np.nan])))
+
+    markers, _, status = frame_rows(result, MARKERS, JOINTS, 2, hands=True)
+
+    names, values = list(markers), list(markers.values())
+    assert len(names) == 9 + 42 * 3
+    assert names[9:12] == ["RHAND_WRIST_x", "RHAND_WRIST_y", "RHAND_WRIST_z"]
+    assert names[-3:] == ["LPINKY4_x", "LPINKY4_y", "LPINKY4_z"]
+    assert values[9:12] == [0.0, 1.0, 2.0] and np.isnan(values[9 + 63:]).all()
+    # After every column a run without hands has: those keep their place.
+    assert status_header(2, hands=True) == status_header(2) + [
+        "hands_ms", "RHAND_views", "RHAND_err_px", "LHAND_views", "LHAND_err_px"]
+    assert list(status) == status_header(2, hands=True)
+    assert [status[k] for k in ("hands_ms", "RHAND_views", "RHAND_err_px", "LHAND_views")] == [
+        6.5, 2, 1.25, 0]
+    assert np.isnan(status["LHAND_err_px"])
+
+
+def test_a_frame_without_hands_gives_nan_hands():
+    result = FrameResult(FrameStatus.LOST, consecutive_lost=1)
+
+    markers, _, status = frame_rows(result, MARKERS, JOINTS, 1, hands=True)
+
+    assert len(markers) == 9 + 42 * 3 and np.isnan(list(markers.values())).all()
+    assert (status["RHAND_views"], status["LHAND_views"]) == (0, 0)
+    assert np.isnan(status["hands_ms"]) and np.isnan(status["RHAND_err_px"])
+
+
 def test_a_configuration_that_does_not_match_the_joint_names_is_refused():
     result = FrameResult(FrameStatus.TRACKING, markers=np.zeros((3, 3)), q=np.zeros(3),
                          missing=np.zeros(3, bool))
@@ -192,3 +226,35 @@ def test_a_frame_without_a_posture_reba_gives_nan_and_no_risk_level():
 
 if __name__ == "__main__":
     unittest.main()
+
+
+def test_the_fingers_angles_follow_the_bodys_nan_for_a_hand_not_seen():
+    fingers = np.arange(40.0)
+    fingers[20:] = np.nan                                # the left hand not seen
+    result = FrameResult(FrameStatus.TRACKING, markers=np.zeros((3, 3)), q=np.array([0.5, 0.25]),
+                         missing=np.zeros(3, bool), fingers=fingers)
+
+    _, angles, _ = frame_rows(result, MARKERS, JOINTS, 1, hands=True)
+
+    names, values = list(angles), list(angles.values())
+    assert len(names) == len(JOINTS) + 40
+    assert names[:len(JOINTS)] == list(JOINTS)
+    assert names[len(JOINTS):len(JOINTS) + 4] == [
+        "Right_Thumb_CMC_Flexion_Extension[rad]", "Right_Thumb_CMC_Abduction_Adduction[rad]",
+        "Right_Thumb_MCP_Flexion_Extension[rad]", "Right_Thumb_IP_Flexion_Extension[rad]"]
+    assert names[len(JOINTS) + 4:len(JOINTS) + 8] == [
+        "Right_Index_MCP_Flexion_Extension[rad]", "Right_Index_MCP_Abduction_Adduction[rad]",
+        "Right_Index_PIP_Flexion_Extension[rad]", "Right_Index_DIP_Flexion_Extension[rad]"]
+    assert names[-1] == "Left_Pinky_DIP_Flexion_Extension[rad]"
+    assert values[:len(JOINTS) + 20] == [0.5, 0.25] + list(range(20))
+    assert np.isnan(values[len(JOINTS) + 20:]).all()
+    assert list(frame_rows(result, MARKERS, JOINTS, 1)[1]) == list(JOINTS)   # hands off
+
+
+def test_a_frame_without_fingers_gives_nan_finger_angles():
+    for result in (FrameResult(FrameStatus.LOST, consecutive_lost=1),
+                   FrameResult(FrameStatus.TRACKING, markers=np.zeros((3, 3)), q=np.zeros(2),
+                               missing=np.zeros(3, bool))):
+        _, angles, _ = frame_rows(result, MARKERS, JOINTS, 1, hands=True)
+        assert len(angles) == len(JOINTS) + 40
+        assert np.isnan(list(angles.values())[len(JOINTS):]).all()

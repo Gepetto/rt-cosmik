@@ -73,7 +73,7 @@ class NewestFrames:
     image since the last set, except those offline (:class:`CameraWatch`):
     their entries are None and NaN, and the set goes on without them. Images
     that arrived meanwhile are skipped, so the delay never grows. A camera
-    going offline or coming back is logged. The standalone live process and
+    going offline or coming back is logged. The browser's live run and
     the ROS 2 bridge both read their frames here.
 
     Args:

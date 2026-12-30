@@ -10,14 +10,14 @@ examples below use COMFI participant `1012`, task `Lifting`; the
 ## Run one trial
 
 ```bash
-python3 scripts/python/core/run_pipeline.py \
+./rtcosmik offline \
     --dataset /path/to/COMFI --participant 1012 --task Lifting
 ```
 
 Results land in `output/1012/Lifting/<variant>/`, mirroring the dataset layout.
 The variant names the settings that distinguish one run from another - the
-camera count and the IK method, then the pose estimator and the preset when
-they are not the defaults - so switching solver, cameras, estimator or preset
+camera count and the IK method, then the pose estimator, the preset and the hands
+when they are not the defaults - so switching solver, cameras, estimator, preset or hands
 writes a new directory instead of overwriting the previous run:
 
 ```
@@ -26,7 +26,8 @@ output/1012/Lifting/4cam_mhe_fatrop/     # mhe_backend = "fatrop"
 output/1012/Lifting/4cam_sbs/            # settings.ik_type = "sbs"
 output/1012/Lifting/1cam_mhe_acados/     # --cameras 0
 output/1012/Lifting/4cam_mhe_acados_instanthmr/       # pose_estimator = "instanthmr"
-output/1012/Lifting/4cam_mhe_acados_budget/           # preset = "budget"
+output/1012/Lifting/4cam_mhe_acados_standard/         # preset = "standard"
+output/1012/Lifting/4cam_mhe_acados_nohands/          # hand_estimator = None
 output/1012/Lifting/4cam_mhe_acados_landmarks-sam3d/  # --landmarks DIR/sam3d, named by its folder
 ```
 
@@ -46,6 +47,10 @@ written: the files keep every frame processed, `run_info.json` has
 `"interrupted": true`, and the script exits with status 130. Only the discriminating knobs go in the
 directory name; everything else is recorded there. Columns, units and frames are
 detailed in [Outputs and the human model](outputs.md).
+
+With `hand_estimator = "fah"`, offline runs follow the fingers too, from the fixed
+cameras ([Hands and fingers](hands.md)). The folder's name does not say it: use `--out`
+to keep a run with hands beside one without.
 
 Useful flags:
 
@@ -83,7 +88,7 @@ not a dataset trial (`--trial-dir`, `--videos`) show the body, the landmarks
 and the cameras alone. For example:
 
 ```bash
-python3 scripts/python/core/run_pipeline.py --dataset /path/to/COMFI \
+./rtcosmik offline --dataset /path/to/COMFI \
     --participant 1012 --task RobotWelding --no-save
 # open the printed http://127.0.0.1:8080 URL
 COMFI_ROOT=/path/to/COMFI python3 -m pytest tests/unit/viewer/test_comfi_scene.py
@@ -92,7 +97,7 @@ COMFI_ROOT=/path/to/COMFI python3 -m pytest tests/unit/viewer/test_comfi_scene.p
 Fully explicit paths work for data outside the shorthand layout:
 
 ```bash
-python3 scripts/python/core/run_pipeline.py \
+./rtcosmik offline \
     --cam-params CAL/S03 --trial-dir VIDEO/S03/Lifting --subject META/S03.yaml
 ```
 
@@ -105,12 +110,12 @@ A single camera is supported - there is nothing to triangulate, so the metric
 ```bash
 # produce one run per setup (variant directories keep them apart)
 for cams in "0" "0 2" "0 2 4 6"; do
-  python3 scripts/python/core/run_pipeline.py --dataset /path/to/COMFI \
+  ./rtcosmik offline --dataset /path/to/COMFI \
       --participant 1012 --task Lifting --cameras $cams
 done
 
 # compare them all against mocap: tables, figures and the 3D view
-python3 scripts/python/eval/compare_to_mocap.py \
+./rtcosmik compare \
     --reference /path/to/COMFI/mocap/aligned/1012/Lifting \
     1cam=output/1012/Lifting/1cam_mhe_acados \
     2cam=output/1012/Lifting/2cam_mhe_acados \
@@ -122,7 +127,7 @@ Any labels work, so the same command compares IK methods instead of camera
 counts:
 
 ```bash
-python3 scripts/python/eval/compare_to_mocap.py \
+./rtcosmik compare \
     --reference /path/to/COMFI/mocap/aligned/1012/Lifting \
     sbs=output/1012/Lifting/4cam_sbs \
     mhe=output/1012/Lifting/4cam_mhe_acados \
@@ -140,8 +145,8 @@ blue:
 
 Before anything is compared, the runs are **time-aligned** to the mocap. The
 cameras are synchronised with each other but not with the mocap, so a single
-offset covers them all: it is estimated per run by correlating knee flexion
-against the reference, and the median is applied to every modality. The
+offset covers them all: it is estimated per run by correlating the joint angles
+with the reference's, and the median is applied to every modality. The
 estimates and the applied lag are printed.
 
 **Tables** print per-joint and per-marker error with one column per run, each
@@ -190,7 +195,7 @@ There is no batch script; a shell loop does the job.
 ```bash
 for p in $(ls /path/to/COMFI/videos); do
   for t in $(ls /path/to/COMFI/videos/$p); do
-    python3 scripts/python/core/run_pipeline.py \
+    ./rtcosmik offline \
         --dataset /path/to/COMFI --participant $p --task $t || echo "FAILED $p/$t"
   done
 done

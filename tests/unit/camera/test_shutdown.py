@@ -200,6 +200,49 @@ def test_a_session_stops_on_ctrl_c_or_sigterm(fake_devices, signum, to_whom):
     assert all(_gone(pid) for pid in cameras + ffmpeg)
 
 
+class _CtrlCOnceHeld:
+    """A stop event's lock: this process gets a Ctrl-C just after taking it for
+    the fifth time, before Python has noted that it must give it back."""
+
+    def __init__(self, lock):
+        self._lock, self._pid, self._taken = lock, os.getpid(), 0
+
+    def __enter__(self):
+        self._lock.__enter__()
+        if os.getpid() == self._pid:                        # not in the cameras
+            self._taken += 1
+            if self._taken == 5:
+                os.kill(self._pid, signal.SIGINT)
+
+    def __exit__(self, *exc_info):
+        return self._lock.__exit__(*exc_info)
+
+    def __getattr__(self, name):
+        return getattr(self._lock, name)
+
+
+def _session_interrupted_as_it_asks(writers):
+    cameras, _, barrier, stop = _cameras(writers)
+    stop._cond = _CtrlCOnceHeld(stop._cond)
+    sys.exit(run_session(cameras, stop, barrier))
+
+
+def test_a_ctrl_c_while_the_parent_reads_the_stop_event_stops_the_session(fake_devices):
+    """The event's lock must not stay taken: the stop sets the event."""
+    writers = {"/dev/rtcosmik-a": STEADY, "/dev/rtcosmik-b": STEADY}
+    started = fake_devices(writers)
+    parent = mp.Process(target=_session_interrupted_as_it_asks, args=(writers,))
+    parent.start()
+    started.append(parent.pid)
+    assert _wait_until(lambda: len(_children(parent.pid)) == 2, 5)
+    started.extend(_children(parent.pid))
+
+    parent.join(8)
+
+    assert parent.exitcode == 0
+    assert all(_gone(pid) for pid in started)
+
+
 def test_a_second_signal_while_stopping_is_only_answered(fake_devices, capfd):
     """Two Ctrl-C, the second while the first is handled: one clean stop."""
     writers = {"/dev/rtcosmik-a": STEADY, "/dev/rtcosmik-b": STEADY}

@@ -9,6 +9,7 @@ import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "src"))
 
 from rtcosmik.filtering.iir import MarkerFilter
+from rtcosmik.filtering.one_euro import OneEuro
 
 
 def one_euro(min_cutoff=1.0, beta=0.0, markers=2):
@@ -67,3 +68,23 @@ def test_parameters_that_break_the_filter_are_refused(min_cutoff, beta):
     # overshoots (-0.46 on the second frame of a 0 -> 1 ramp).
     with pytest.raises(ValueError, match="One-Euro"):
         one_euro(min_cutoff=min_cutoff, beta=beta)
+
+
+def test_the_trembling_of_elements_filtered_together_is_not_taken_for_speed():
+    # A hand far from the cameras: its 21 joints are estimated 5 mm off, anew in each frame.
+    # The fastest of them looked fast, and the cutoff rose to let the trembling through.
+    noise = np.random.default_rng(0).normal(0, 0.005, (400, 21, 3))
+    smooth = OneEuro(fs=40, min_cutoff=1.0, beta=10.0, together=True)
+    out = np.array([smooth(frame) for frame in noise])[40:]
+    trembling = np.diff(out, 2, axis=0).std() / np.diff(noise, 2, axis=0).std()
+    assert trembling < 0.2                       # 0.27 without the noise taken out
+
+
+def test_elements_filtered_together_that_do_move_fast_are_followed_in_spite_of_noise():
+    t = np.arange(400) / 40
+    truth = np.zeros((400, 21, 3))
+    truth[:, 8, 0] = 0.03 * np.sin(2 * np.pi * 2 * t)
+    seen = truth + np.random.default_rng(0).normal(0, 0.001, truth.shape)
+    smooth = OneEuro(fs=40, min_cutoff=1.0, beta=10.0, together=True)
+    out = np.array([smooth(frame) for frame in seen])
+    assert np.ptp(out[200:, 8, 0]) > 0.85 * np.ptp(truth[200:, 8, 0])

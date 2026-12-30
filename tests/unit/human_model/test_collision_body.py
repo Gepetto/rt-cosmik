@@ -55,6 +55,27 @@ def test_a_capsule_is_recovered_from_its_surface():
     assert np.linalg.norm(a - start) < 0.012 and np.linalg.norm(b - end) < 0.012
 
 
+def test_a_flat_hands_capsule_is_no_larger_than_the_hand():
+    # Points on the back of a flat hand only, 18 x 8 cm, curved as a ball of 5 m
+    # is: that ball fits them best, and in a recording a hand was given it.
+    across, along = RNG.uniform(-0.04, 0.04, 400), RNG.uniform(0.0, 0.18, 400)
+    points = np.stack([across, along, 0.015 - across ** 2 / 10.0], axis=1)
+    points += RNG.normal(scale=0.0005, size=points.shape)
+    a, b, r = fit_capsule(points, np.zeros(3), np.array([0.0, 0.1, 0.0]))
+
+    assert r < 0.05
+    middle = points.mean(axis=0)
+    assert max(np.linalg.norm(end - middle) + r for end in (a, b)) < 0.15
+
+
+def test_the_capsules_and_their_order():
+    # Robots read the right arm by its ids, 0 to 2.
+    assert [bone.name for bone in LAYOUT] == [
+        "right_upperarm", "right_lowerarm", "right_hand", "left_upperarm", "left_lowerarm", "left_hand",
+        "trunk", "head", "right_upperleg", "right_lowerleg", "right_foot",
+        "left_upperleg", "left_lowerleg", "left_foot"]
+
+
 def test_capsules_on_the_limbs_are_recovered_over_postures():
     model = ocp_model.build_structural_model(settings)
     data = model.createData()

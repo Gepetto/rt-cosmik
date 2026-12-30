@@ -13,7 +13,7 @@ long_description = readme_path.read_text(encoding="utf-8") if readme_path.exists
 
 setup(
     name="RT-COSMIK",
-    version="1.0.0",
+    version="1.5.0",
     description="Real-time low-cost and open-source toolbox for markerless inverse kinematics",
     long_description=long_description,
     long_description_content_type="text/markdown",
@@ -30,7 +30,7 @@ setup(
     # would replace the one Pinocchio was built with; TensorRT's wheel follows
     # the CUDA version. docs/installation.md installs them.
     install_requires=[
-        "numpy<2",  # the compiled dependencies are built against numpy 1
+        "numpy>=2",  # the compiled dependencies are built against numpy 2
         "scipy",
         "PyYAML",
         "opencv-python",
@@ -38,8 +38,7 @@ setup(
         "matplotlib",
         "viser==1.1.1",  # the viewer
         "quadprog",
-        "pynput",
-        "torch",
+        "torch<2.16",  # 2.16 has no torch.jit.load, which opens NLF's model
         "torchvision",
         "ultralytics",
     ],

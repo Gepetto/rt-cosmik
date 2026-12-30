@@ -10,29 +10,14 @@ import random
 import shutil
 import signal
 import subprocess
-from pathlib import Path
 
 import pytest
+from conftest import CAM_PARAMS, REPO, VIDEOS
 
-PACKAGE = Path(__file__).resolve().parents[1]
-REPO = PACKAGE.parents[1]
-SAMPLE = REPO / "data" / "comfi_sample"
-VIDEOS = SAMPLE / "videos" / "2112" / "RobotWelding"
-CAM_PARAMS = SAMPLE / "cam_params" / "2112"
-
-if os.getenv("RTCOSMIK_ROS_TESTS") != "1":
-    pytest.skip("the ROS startup test; set RTCOSMIK_ROS_TESTS=1 (ROS 2 sourced, the sample)",
-                allow_module_level=True)
 pytest.importorskip("rclpy", reason="ROS 2 is not sourced")
-if not VIDEOS.is_dir():
-    pytest.skip(f"needs the sample in {SAMPLE} (scripts/bash/fetch_sample.sh)", allow_module_level=True)
 
 
-def test_an_unreadable_world_pose_stops_the_bridge_at_startup(tmp_path):
-    workspace = tmp_path / "ws"
-    workspace.mkdir()
-    subprocess.run(["colcon", "build", "--base-paths", str(REPO / "ros2")], cwd=workspace, check=True,
-                   capture_output=True)
+def test_an_unreadable_world_pose_stops_the_bridge_at_startup(workspace, tmp_path):
     # The cameras chained from camera 0 (camera 2 has no world pose, so the
     # cam-to-cam files are used), and camera 0's world pose unreadable: only the
     # world transform reads it.

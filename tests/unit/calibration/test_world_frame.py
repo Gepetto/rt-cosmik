@@ -60,6 +60,13 @@ def test_robot_frame_x_runs_from_the_second_pair_towards_the_origin():
     assert np.allclose(R, np.eye(3))              # x away from the second pair, y to the first point
 
 
+def test_a_robot_base_pointed_askew_is_told_by_how_much():
+    base = np.array([[0.1, 0.1, 0], [0.1, -0.1, 0], [-0.1, 0.1, 0], [-0.1, -0.1, 0]])
+    assert wf.off_square(base) == pytest.approx(0, abs=1e-9)
+    base[0, 0] += 0.02                            # the first pair's line turns, and x a little
+    assert 4 < wf.off_square(base) < 8
+
+
 # --- the wand tip, from rendered images of its marker ------------------------
 
 MARKER_SIZE = 0.2

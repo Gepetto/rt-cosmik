@@ -112,7 +112,7 @@ write_landmarks("landmarks/1012_Lifting", camera, landmarks, valid,
 ```
 
 ```bash
-python3 scripts/python/core/run_pipeline.py --dataset /path/to/COMFI \
+./rtcosmik offline --dataset /path/to/COMFI \
     --participant 1012 --task Lifting --cameras 0 2 4 6 --landmarks landmarks/1012_Lifting
 ```
 

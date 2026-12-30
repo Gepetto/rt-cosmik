@@ -12,8 +12,8 @@
 <p align="center">
   <a href="https://gepetto.github.io/rt-cosmik/"><img src="https://img.shields.io/badge/docs-book-D53920" alt="Documentation"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-BSD--2--Clause-D53920" alt="License: BSD-2-Clause"></a>
-  <img src="https://img.shields.io/badge/python-3.10-D53920" alt="Python 3.10">
-  <img src="https://img.shields.io/badge/ROS%202-Humble-D53920" alt="ROS 2 Humble">
+  <img src="https://img.shields.io/badge/python-3.12-D53920" alt="Python 3.12">
+  <img src="https://img.shields.io/badge/ROS%202-Jazzy-D53920" alt="ROS 2 Jazzy">
   <img src="https://img.shields.io/badge/runs%20on-Linux%20%2B%20NVIDIA%20GPU-D53920" alt="Runs on Linux with an NVIDIA GPU">
   <a href="https://doi.org/10.5281/zenodo.17223909"><img src="https://img.shields.io/badge/evaluated%20on-COMFI-D53920" alt="Evaluated on the COMFI dataset"></a>
 </p>
@@ -27,17 +27,17 @@
 </p>
 
 <p align="center">
-  <img src="docs/assets/hero.gif" width="100%" alt="Left: a camera view of a person welding with a collaborative robot, with RT-COSMIK's estimated body model drawn over them. Right: the same motion in RT-COSMIK's 3D viewer, with the robot following its recorded joint states.">
+  <img src="docs/assets/hero.gif" width="100%" alt="Left: a webcam's view of a person raising their arms, counting on their fingers and working with a screwdriver, with RT-COSMIK's estimated body and hand model drawn over them. Right: the same model in 3D, seen from the side.">
 </p>
 
 RT-COSMIK estimates the joint angles and the global pose of a whole-body
-biomechanical model from synchronized RGB cameras, live, at the camera rate. It
-was built for the workplace: continuous ergonomic monitoring of operators, and
-human–robot collaboration, where the robot needs to know where the operator's
-body is.
+biomechanical model, down to the fingers, from synchronized RGB cameras, live,
+at the camera rate. It was built for the workplace: continuous ergonomic
+monitoring of operators, and human–robot collaboration, where the robot needs to
+know where the operator's body is.
 
-- **Real time.** 40 Hz with four 720p webcams on a single workstation, from
-  images to joint angles.
+- **Real time.** 40 Hz on a single workstation, from the images of 720p webcams to
+  joint angles: with two of them, hands included, or with four for the body alone.
 - **Biomechanical.** Joint angles defined as the International Society of
   Biomechanics recommends, on the
   [human model of example-robot-data](https://github.com/Gepetto/example-robot-data/tree/devel/robots/human_description),
@@ -49,6 +49,8 @@ body is.
 - **Moving-horizon inverse kinematics.** Each estimate is fitted over the last
   few frames, under joint limits. The solver is generated once: a new person is
   a parameter update, not a recompilation.
+- **The hands too, as an option.** 20 more joint angles a hand, from the same cameras
+  or with one more webcam worn by the person ([Hands and fingers](#hands-and-fingers)).
 - **Works with your robot.** Cameras are calibrated in the robot's frame, and a
   ROS 2 node publishes joint states, markers and collision capsules.
 - **Open to other pose estimators.** Any network that returns 3D or 2D body
@@ -81,6 +83,10 @@ For every set of synchronized images:
    last few frames, and the newest pose is returned: the pelvis position and
    orientation, and 36 joint angles.
 
+With the hands on, [FAH](https://github.com/noahcao/FAH) also finds each hand's 21
+joints in every view, and the fingers are fitted with the body: 20 more joint angles a
+hand.
+
 ## Quick start
 
 No cameras needed: this runs RT-COSMIK on a 20-second recording from the
@@ -109,22 +115,22 @@ can use **Dev Containers: Reopen in Container** instead.
 **2. Download the models and generate the solver.** Once, inside the container:
 
 ```bash
-# the pose estimator and the person detector
-scripts/bash/fetch_models.sh
-# the inverse kinematics solver
-python3 scripts/python/core/run_ocp_codegen.py --backend acados --profile realtime
+./rtcosmik setup
 ```
 
-The first downloads the network weights and builds the TensorRT engines for
+It prepares what [`settings.py`](settings.py) selects, here the defaults. It
+downloads the network weights and builds the TensorRT engines for
 this GPU: the detector's, for each camera count and for tiled detection, and
-NLF's. The second generates and compiles the solver, one per preset, in about
-two minutes.
+NLF's. For the hands it downloads FAH, whose weights are for non-commercial use only,
+and the sample, and builds FAH's engines, in a few minutes (`hand_estimator = None` in
+`settings.py` skips them). It then generates and compiles the inverse kinematics solver. Run it again after changing `settings.py`: what is
+ready is kept.
 
 **3. Run the sample.**
 
 ```bash
-scripts/bash/fetch_sample.sh
-python3 scripts/python/core/run_pipeline.py \
+./rtcosmik sample
+./rtcosmik offline \
     --dataset data/comfi_sample --participant 2112 --task RobotWelding
 ```
 
@@ -141,7 +147,7 @@ until Enter. From another computer, forward its port over SSH:
 marker-based reference of the same trial:
 
 ```bash
-python3 scripts/python/eval/compare_to_mocap.py \
+./rtcosmik compare \
     --reference data/comfi_sample/mocap/aligned/2112/RobotWelding \
     rt-cosmik=output/2112/RobotWelding/4cam_mhe_acados \
     --plots output/2112/eval
@@ -154,8 +160,8 @@ average on this trial) and draws them in `output/2112/eval/`.
 
 | File | Contents |
 |---|---|
-| `joint_angles.csv` | One row per frame: pelvis position (m) and orientation (quaternion), then the 36 joint angles (rad), with names such as `Right_Knee_Flexion_Extension[rad]` |
-| `markers.csv` | The fused 3D landmarks (m), in the world frame |
+| `joint_angles.csv` | One row per frame: pelvis position (m) and orientation (quaternion), then the 36 joint angles (rad), with names such as `Right_Knee_Flexion_Extension[rad]`; with hands, 40 finger angles more |
+| `markers.csv` | The fused 3D landmarks (m), in the world frame; with hands, each hand's 21 joints too |
 | `reba.csv` | One row per frame: the posture REBA score and its parts |
 | `run_info.json` | Offline runs only: the configuration of the run and the person's calibrated model |
 | `camera_<id>.mkv` | Live runs only: each camera's video, recorded as the camera streamed it |
@@ -167,8 +173,8 @@ The joint names, their order and the model are described in
 
 **What you need**
 
-- **A computer** running Linux, with an NVIDIA GPU. 40 Hz with four cameras was
-  measured with an RTX 4500 Ada and an Intel i9-14900K.
+- **A computer** running Linux, with an NVIDIA GPU. 40 Hz with two cameras, or four
+  without the hands, was measured with an RTX 4500 Ada and an Intel i9-14900K.
 - **One to four USB webcams** streaming 1280×720 MJPEG at 40 fps. Other
   resolutions and rates work after setting `width`, `height` and `fs` in
   `settings.py`.
@@ -185,20 +191,20 @@ place them for what you measure (from the paper's evaluation; see
   cameras side by side double the position error.
 
 **2. Calibrate them.** [Calibration](docs/calibration.md) has the checkerboard
-and the wand to print, and shows how to use them. Set their dimensions in
-`settings.py`. Then, in the container:
+and the wand to print, and shows how to use them. In `settings.py`, set their dimensions, and
+`cameras` to your cameras' ids: the `/dev/video<id>` numbers, for instance
+`(0, 2)`. Then, in the container:
 
 ```bash
 # checkerboard: each camera, then the camera pairs
-python3 scripts/python/calibration/calibrate_cameras.py --cameras 0 2 4 6
+./rtcosmik calibrate cameras
 # wand: the world frame on the floor (add --robot to put it at the robot base)
-python3 scripts/python/calibration/set_world_frame.py --cameras 0 2 4 6
+./rtcosmik calibrate world
 ```
 
 The calibration is written to `config/cam_params/`, where RT-COSMIK reads it
-(see [Your own cameras](docs/own-cameras.md)). Camera ids are the
-`/dev/video<id>` numbers when you calibrate; the calibration records which USB
-port each camera is on, so a recabled rig is recognised later.
+(see [Your own cameras](docs/own-cameras.md)). It records which USB port each
+camera is on, so a recabled rig is recognised later.
 
 **3. Say who is in front of the cameras.** Set `human_height` (m),
 `human_weight` (kg) and `human_gender` (`'m'` or `'f'`) in `settings.py`.
@@ -206,7 +212,7 @@ port each camera is on, so a recabled rig is recognised later.
 **4. Run live.**
 
 ```bash
-python3 scripts/python/core/run_pipeline.py --online --cameras 0 2 4 6
+./rtcosmik live
 ```
 
 Stand still and fully in view for a second when it starts: the model is fitted
@@ -221,41 +227,62 @@ The results are written from the start; with `record_on_start = False`, press
 `s` in the terminal to start them and `q` to stop. The videos cover the whole
 session either way.
 
-To publish the results to other robot software, use the ROS 2 node in
-[`ros2/rtcosmik_ros`](ros2/rtcosmik_ros), which runs this same pipeline.
+None of this uses ROS. To publish the results to other robot software, run
+`./rtcosmik live --ros` instead: this same pipeline, in the ROS 2 node of
+[`ros2/rtcosmik_ros`](ros2/rtcosmik_ros).
+[Ways to run RT-COSMIK](docs/running.md) compares the two.
+
+## Hands and fingers
+
+<p align="center">
+  <img src="docs/assets/hands/hands.gif" width="100%" alt="Left: the image of a webcam worn on the chest, two hands bringing the thumb to one finger after another. Right: RT-COSMIK's model seen from the same place, its thumbs meeting the same fingers.">
+</p>
+<p align="center"><sub>
+One fixed webcam and one worn on the chest; a recording, replayed at real speed. Left, the
+worn camera's image. Right, the model from the same place, the joints seen in blue.
+</sub></p>
+
+RT-COSMIK can fit the fingers with the body, 20 joint angles a hand, from the fixed
+cameras alone or with one more webcam worn on the head or the chest. On by default; to
+go without, set `hand_estimator = None`.
+[Hands and fingers](docs/hands.md) shows what to expect. For
+research and non-commercial use only: FAH's weights come under
+[their own licence](docs/installation.md#fah-hands).
 
 ## Configuration
 
 All configuration lives in [`settings.py`](settings.py), which lists every
 setting with what it does and its default: to change one, remove the `# ` in
-front of its line and edit the value. Command-line arguments only say which data
+front of its line and edit the value, then run `./rtcosmik setup`, which prepares
+what the settings need. Command-line arguments only say which data
 to process. The settings you are most likely to change:
 
-| Setting | Default | What it does |
-|---|---|---|
-| `preset` | `"standard"` | `"budget"` for a GPU or CPU that cannot keep up: twice the throughput, the same joint angles ([Throughput](docs/throughput.md#presets)). |
-| `cameras` | `(0, 2, 4, 6)` | The calibrated cameras to use, by calibration id. The first with a world pose is the reference. |
-| `human_height`, `human_weight`, `human_gender` | `1.80`, `70.0`, `'m'` | The person, for live runs. Offline runs read it from the dataset. |
-| `no_trial` | `"test"` | Name of the live recording: `output/<no_trial>/`. |
-| `SAVE_VID`, `SAVE_CSV`, `record_on_start` | `True`, `True`, `True` | What a live run records, and whether it starts at once. |
-| `cutoff_freq` | `10` | Low-pass filter on the landmarks (Hz): lower is smoother, higher reacts faster. |
-| `ik_type` | `"mhe"` | Moving-horizon inverse kinematics, or `"sbs"` to solve each frame on its own. |
-| `mhe_backend`, `mhe_profile` | `"acados"`, `"realtime"` | Solver, and its speed/accuracy trade-off. Regenerate the solver after changing them. |
-| `yolo_model` | `"yolov10n"` | Person detector. Run `fetch_models.sh` again after changing it. |
+| Setting | Default | Values | What it does |
+|---|---|---|---|
+| `preset` | `"budget"` | `"budget"`, `"standard"` | `"budget"` keeps up with the hands; `"standard"` has less jitter at half the throughput, for runs without them ([Throughput](docs/throughput.md#presets)). |
+| `cameras` | `(0, 2, 4, 6)` | Ids of calibrated cameras: `(0,)`, `(0, 2)`, ... | The calibrated cameras to use, by calibration id. The first with a world pose is the reference. |
+| `human_height`, `human_weight`, `human_gender` | `1.80`, `70.0`, `'m'` | 0.5 to 2.5 m; kg; `'m'` or `'f'` | The person, for live runs. Offline runs read it from the dataset. |
+| `no_trial` | `"test"` | A folder name | Name of the live recording: `output/<no_trial>/`. |
+| `SAVE_VID`, `SAVE_CSV`, `record_on_start` | `True`, `True`, `True` | `True`, `False` | What a live run records, and whether it starts at once. |
+| `filter_type` | `"one_euro"` | `"one_euro"`, `"lowpass"` | The landmarks' filter: One-Euro, 1 Hz at rest and faster with speed; or `"lowpass"`, a 10 Hz Butterworth (`cutoff_freq`). |
+| `ik_type` | `"mhe"` | `"mhe"`, `"sbs"` | Moving-horizon inverse kinematics, or `"sbs"` to solve each frame on its own. |
+| `mhe_backend`, `mhe_profile` | `"acados"`, `"realtime"` | `"acados"`, `"fatrop"`; `"realtime"`, `"accurate"` | Solver, and its speed/accuracy trade-off. Run `./rtcosmik setup` after changing them. |
+| `hand_estimator` | `"fah"` | `"fah"`, `None` | The fingers, with FAH ([Hands and fingers](docs/hands.md)), for non-commercial use only; `None` goes without. Run `./rtcosmik setup` after changing it. |
+| `yolo_model` | `"yolov10n"` | `"yolov10n"`, `"yolo11n"`, `"yolo26n"` | Person detector. Run `./rtcosmik setup` after changing it. |
 
 The solver has to be regenerated after a change to what it is built from (the
-time step `fs`, the horizon `N`, the estimated landmarks): `run_ocp_codegen.py
---check` says whether it is up to date, and the pipeline refuses a stale one.
+time step `fs`, the horizon `N`, the estimated landmarks): `./rtcosmik setup`
+does it when needed, and the pipeline refuses a stale one.
 
 ## Accuracy
 
 RT-COSMIK is evaluated on [COMFI](https://doi.org/10.5281/zenodo.17223909), a
 dataset of industrial tasks recorded with cameras and marker-based motion
 capture at once. This release's defaults (the full model, four cameras), run on
-36 COMFI trials of 6 participants, are off motion capture by 10.7° over the
-joint angles, 26 mm at the pelvis and 56 mm over the markers, on average; their
-posture REBA is within 0.71 points of motion capture's, at the same risk level
-on 71 % of frames. Details in [docs/accuracy.md](docs/accuracy.md).
+36 COMFI trials of 6 participants, are off motion capture by 10.2° over the
+joint angles, 27 mm at the pelvis and 58 mm over the markers, on average; their
+posture REBA is within 0.76 points of motion capture's, at the same risk level
+on 70 % of frames. Details in [docs/accuracy.md](docs/accuracy.md).
 
 ### Published evaluation (paper, 29-DoF model)
 
@@ -286,8 +313,8 @@ marker augmenter) reached 13.1° with four cameras. Errors are lowest on the
 trunk and legs (3 to 4° for lumbar and knee flexion) and highest on elbow
 pronation–supination and ankle inversion–eversion. The evaluation's model had
 the thoracic and wrist joints frozen (29 degrees of freedom), with a 7-frame
-horizon and a 5 Hz filter (the defaults are the full model, 10 frames and
-10 Hz); details are in the paper.
+horizon and a 5 Hz filter (the defaults are the full model, 2 frames and
+the One-Euro filter); details are in the paper.
 
 ## Related repositories
 
@@ -302,16 +329,19 @@ The [RT-COSMIK book](https://gepetto.github.io/rt-cosmik/) gathers the guides,
 how-tos and the API reference generated from the code. Its pages can also be
 read here:
 
+- [Changelog](CHANGELOG.md): what changed in each version, and what to do when upgrading
 - [Quick start](docs/getting-started.md): the sample trial, from the install to the comparison with motion capture
 - [Your own cameras](docs/own-cameras.md): placing, calibrating and running a rig
 - [Installation](docs/installation.md): the Docker image, the VS Code dev container, a native install
 - [Overview](docs/overview.md): how the pipeline works, and where each stage lives in the code
+- [Ways to run RT-COSMIK](docs/running.md): recorded or live, in the browser or on ROS 2
 - [Configuration](docs/configuration.md): every setting of `settings.py`
 - [Throughput](docs/throughput.md): what each front-end setting and preset costs, and which to choose
 - [Outputs and the human model](docs/outputs.md): files, joint names, units and frames
 - [Data format and camera conventions](docs/data-format.md): running on your own recordings
 - [Recorded data and evaluation](docs/offline.md): batch processing and comparison with motion capture
 - [Live capture](docs/live.md): cameras, recording, replays and timings
+- [Hands and fingers](docs/hands.md): turning them on, a worn camera, what to expect
 - [Inverse kinematics](docs/inverse-kinematics.md): solvers, profiles and code generation
 - [Accuracy](docs/accuracy.md): this release against motion capture, and the paper's evaluation
 - How-to: [use your own pose estimator](docs/howto/pose-estimator.md),
@@ -362,6 +392,11 @@ Humans) for his insights on integrating NLF.
 
 ## License
 
-RT-COSMIK is released under the [BSD 2-Clause license](LICENSE). Questions, bug
+RT-COSMIK is released under the [BSD 2-Clause license](LICENSE). The finger
+estimation, on by default, relies on
+[FAH](https://github.com/noahcao/FAH), whose weights are for research and
+[non-commercial use only](docs/installation.md#fah-hands): for any other use, set
+`hand_estimator = None` before `./rtcosmik setup`, and nothing of FAH is downloaded.
+Questions, bug
 reports and contributions are welcome through
 [GitHub issues](https://github.com/Gepetto/rt-cosmik/issues).

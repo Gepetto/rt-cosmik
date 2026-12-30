@@ -51,6 +51,9 @@ LOGS="$1"
 MODE="$2"
 FAILURES=0
 export PYTHONDONTWRITEBYTECODE=1
+# The body alone: the hands need FAH's files, which are for non-commercial use only, and
+# their 10-frame fatrop solver takes half an hour to build.
+export RTCOSMIK_SETTINGS_PATH="${PWD}/tests/body_alone.py"
 
 step() {
   local name="$1" start=$SECONDS result
@@ -89,7 +92,6 @@ import psutil
 import scipy.signal
 import tensorrt as trt
 import torch
-import torchaudio
 import viser
 
 import acados_template  # noqa: F401
@@ -98,9 +100,9 @@ from rtcosmik.viewer.page import Body, Page
 
 
 def check_native():
-    assert np.__version__ == "1.26.4"
+    assert np.__version__ == "2.5.5"
     print(f"NumPy {np.__version__}, CasADi {casadi.__version__}, Pinocchio {pin.__version__}")
-    print(f"PyTorch {torch.__version__}, torchaudio {torchaudio.__version__}, CUDA {torch.version.cuda}")
+    print(f"PyTorch {torch.__version__}, CUDA {torch.version.cuda}")
     print(f"TensorRT {trt.__version__}, ONNX Runtime {ort.__version__}")
     x = casadi.SX.sym("x")
     for backend in ("ipopt", "fatrop"):
@@ -186,9 +188,9 @@ PY_ENV
 }
 
 solver() {
-  if python3 scripts/python/core/run_ocp_codegen.py --backend both --profile realtime --check; then return; fi
+  if python3 scripts/python/core/run_ocp_codegen.py --backend both --profile realtime --preset all --check; then return; fi
   python3 scripts/python/core/run_ocp_codegen.py --backend both --profile realtime \
-    && python3 scripts/python/core/run_ocp_codegen.py --backend both --profile realtime --check
+    && python3 scripts/python/core/run_ocp_codegen.py --backend both --profile realtime --preset all --check
 }
 
 ENV_READY=0
@@ -229,7 +231,7 @@ INSIDE
 
 cat > "${LOGS}/ros.sh" <<'ROS'
 set -eo pipefail
-source /opt/ros/humble/setup.bash
+source /opt/ros/jazzy/setup.bash
 LOGS="$2"
 ROS_WS=/tmp/rt-cosmik-ros-check
 if [[ "$1" == build ]]; then

@@ -15,6 +15,8 @@ inverse kinematics as the cameras.
 - At the frame rate the solver was generated for, `fs` (40 Hz by default).
   Resample them, or change `fs` and regenerate the solver (see
   [Inverse kinematics](../inverse-kinematics.md)).
+- For the body only: the fingers are fitted to FAH's joints, inside the pipeline
+  ([Hands](../inverse-kinematics.md#hands)).
 - Starting with the person standing still: the first frame calibrates the
   model.
 

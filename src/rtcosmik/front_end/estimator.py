@@ -16,6 +16,7 @@ import numpy as np
 import torch
 from ultralytics import YOLO
 
+from rtcosmik.calibration.files import check_image_size
 from rtcosmik.front_end import tiling
 from rtcosmik.front_end.views import extract_views
 from rtcosmik.human_model.collision_body import surface_points
@@ -151,7 +152,7 @@ class PoseEstimator:
     Raises:
         ValueError: an unknown detection or trigger; tiled detection of another
             camera count, or in an image that is not a multiple of 32.
-        RuntimeError: no CUDA.
+        RuntimeError: no CUDA, or no such device.
     """
 
     def __init__(
@@ -185,6 +186,8 @@ class PoseEstimator:
         self._check_model(len(cam_Ks))
         if not torch.cuda.is_available():
             raise RuntimeError("CUDA not available")
+        if (torch.device(device).index or 0) >= torch.cuda.device_count():
+            raise RuntimeError(f"no such GPU: {device} (settings.device), of {torch.cuda.device_count()}")
         # Before anything runs on the GPU, warm-up included.
         set_inference_precision()
 
@@ -710,17 +713,25 @@ class EstimatorFrontEnd:
             sequence of SMPL-X template vertices.
         pose_estimator: ``"nlf"`` or ``"instanthmr"``; None for
             ``settings.pose_estimator``. Placing the cameras asks for NLF.
+
+    Raises:
+        RuntimeError: a camera was calibrated on images of another size
+            (:func:`~rtcosmik.calibration.files.check_image_size`).
     """
 
     def __init__(self, settings, intrinsics, image_size=None, surface=False, pose_estimator=None):
         pose_estimator = pose_estimator or settings.pose_estimator
         self._num_cameras = len(intrinsics)
+        image_size = image_size or (settings.width, settings.height)
+        # First: it must not wait for the models to load.
+        for index, matrix in enumerate(intrinsics, start=1):
+            check_image_size(matrix, image_size, f"camera {index} of the run's {len(intrinsics)}")
         if pose_estimator != "nlf" and settings.fusion == "invvar":
             LOGGER.info("[INFO] fusion 'invvar': %s gives no uncertainties, so the views are "
                         "weighted equally, as fusion 'mean' weights them", pose_estimator)
         self.estimator = estimator_class(settings, pose_estimator)(
             **estimator_arguments(settings, self._num_cameras, pose_estimator),
-            image_size=image_size or (settings.width, settings.height),
+            image_size=image_size,
             cam_Ks=intrinsics,
             surface_indices=(surface_points()[0] if surface is True else list(surface) if surface
                              else None),

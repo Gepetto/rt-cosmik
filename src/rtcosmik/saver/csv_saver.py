@@ -6,28 +6,35 @@ import os
 import numpy as np
 
 from rtcosmik.ergonomics.reba import COLUMNS as REBA_COLUMNS
+from rtcosmik.hands.stream import HAND_MARKERS
+from rtcosmik.human_model.hand_chain import FINGER_ANGLES
 
 # The timing columns and the ``FrameResult.timings_ms`` keys they come from.
 _TIMINGS = (("pose_ms", "pose"), ("yolo_ms", "yolo_ms"), ("nlf_ms", "nlf_ms"),
             ("reconstruct_ms", "reconstruct"), ("ik_ms", "ik"))
+# The hands' status columns, which end the rows of a run that estimates hands.
+_HAND_STATUS = ("hands_ms", "RHAND_views", "RHAND_err_px", "LHAND_views", "LHAND_err_px")
 
 
-def status_header(num_cameras, timestamps=False):
+def status_header(num_cameras, timestamps=False, hands=False):
     """The columns that end every row of both files, in order (docs/outputs.md).
 
     Args:
         num_cameras: one ``view_<i>`` column per camera, and as many
             ``time_<i>`` when ``timestamps``.
         timestamps: add each camera's capture time, which only live runs have.
+        hands: add, last, the hands' time and how many views saw each hand
+            and how well they agree (``FrameResult.hands``).
     """
     return (["status", "valid_views", "consecutive_lost", "restarted", "missing"]
             + [f"view_{i}" for i in range(num_cameras)]
             + [column for column, _ in _TIMINGS]
             + ([f"time_{i}" for i in range(num_cameras)] if timestamps else [])
-            + ["person_changed"])
+            + ["person_changed"]
+            + (list(_HAND_STATUS) if hands else []))
 
 
-def status_values(result, marker_names, num_cameras, timestamps=None):
+def status_values(result, marker_names, num_cameras, timestamps=None, hands=False):
     """One processed frame's status, as an OrderedDict following
     :func:`status_header`: what both CSV files end with, and what the ROS
     bridge publishes on its status topic.
@@ -37,6 +44,7 @@ def status_values(result, marker_names, num_cameras, timestamps=None):
         marker_names: the landmark names, in order.
         num_cameras: how many cameras the run has.
         timestamps: each camera's capture time (s since the epoch), or None.
+        hands: the run estimates hands: their status ends it.
     """
     nan = float("nan")
     # No ``missing`` means no view saw anyone, so no landmark was seen.
@@ -58,21 +66,32 @@ def status_values(result, marker_names, num_cameras, timestamps=None):
             status[f"time_{i}"] = float(stamp)
     # Why the person may have changed since calibration, while it holds.
     status["person_changed"] = result.person_changed or ""
+    if hands:
+        status["hands_ms"] = float(result.timings_ms.get("hands", nan))
+        seen = result.hands
+        for side, views, err_px in zip("RL", (0, 0) if seen is None else seen.views,
+                                       (nan, nan) if seen is None else seen.err_px):
+            status[f"{side}HAND_views"] = int(views)
+            status[f"{side}HAND_err_px"] = float(err_px)
     return status
 
 
-def frame_rows(result, marker_names, joint_names, num_cameras, timestamps=None):
+def frame_rows(result, marker_names, joint_names, num_cameras, timestamps=None, hands=False):
     """One processed frame as ``(markers, joint_angles, status)`` OrderedDicts.
 
     Every processed frame has a row, LOST ones too: their markers and angles are
     NaN, and the row still places the frame in time, so a recording can be
-    resampled. ``status`` is :func:`status_values`.
+    resampled. ``status`` is :func:`status_values`. With ``hands``, the hands'
+    joints (``HAND_MARKERS``) follow the landmarks, NaN where no view saw a
+    hand, and the fingers' angles (``FINGER_ANGLES``) the joint angles, NaN
+    where the IK did not fit them (``FrameResult.fingers``).
 
     Args:
         result: the frame's :class:`~rtcosmik.pipeline.frame_pipeline.FrameResult`.
         marker_names, joint_names: the landmark and joint angle names, in order.
         num_cameras: how many cameras the run has.
         timestamps: each camera's capture time (s since the epoch), or None.
+        hands: the run estimates hands (``FrameResult.hands``).
 
     Raises:
         ValueError: ``result.q`` does not have one value per joint angle name.
@@ -80,15 +99,24 @@ def frame_rows(result, marker_names, joint_names, num_cameras, timestamps=None):
     nan = float("nan")
     points = (result.markers if result.markers is not None
               else np.full((len(marker_names), 3), nan))
+    names = list(marker_names)
+    if hands:
+        names += HAND_MARKERS
+        seen = (result.hands.points if result.hands is not None
+                else np.full((len(HAND_MARKERS), 3), nan))
+        points = np.vstack([points, seen])
     markers = OrderedDict(
         (f"{name}_{axis}", float(value))
-        for name, point in zip(marker_names, points) for axis, value in zip("xyz", point))
+        for name, point in zip(names, points) for axis, value in zip("xyz", point))
     q = result.q if result.q is not None else np.full(len(joint_names), nan)
     if len(q) != len(joint_names):
         raise ValueError(f"Model has {len(q)} configuration variables but "
                          f"{len(joint_names)} joint angle names are defined")
     angles = OrderedDict(zip(joint_names, (float(value) for value in q)))
-    return markers, angles, status_values(result, marker_names, num_cameras, timestamps)
+    if hands:
+        fingers = result.fingers if result.fingers is not None else np.full(len(FINGER_ANGLES), nan)
+        angles.update(zip(FINGER_ANGLES, (float(value) for value in fingers)))
+    return markers, angles, status_values(result, marker_names, num_cameras, timestamps, hands)
 
 
 def reba_row(result):
@@ -234,3 +262,53 @@ class CSVSaver:
 
     def __exit__(self, exc_type, exc_val, exc_tb):
         self.close()
+
+
+class FrameFiles:
+    """A run's CSV files, one row per processed frame (docs/outputs.md).
+
+    A live run's rows start with each camera's frame counter and end with the
+    images' capture times. An offline run's start with one frame number, which
+    ``joint_angles.csv`` leaves out, as the reference mocap's does.
+
+    Args:
+        directory: where they are written.
+        settings: the RT-COSMIK settings object: the landmarks' and joint angles'
+            names, and with ``hand_estimator`` the hands'.
+        num_cameras: how many cameras the run has.
+        live: whether it is a live run.
+    """
+
+    def __init__(self, directory, settings, num_cameras, live=False):
+        self._settings, self._num_cameras, self._live = settings, num_cameras, live
+        self._hands = getattr(settings, "hand_estimator", None) is not None
+        self._counters = [f"Frame_{i}" for i in range(num_cameras)] if live else ["Frame"]
+        self._csv = CSVSaver(
+            str(directory),
+            markers_header=self._counters + list(settings.marker_names)
+            + (list(HAND_MARKERS) if self._hands else []),
+            joint_angles_header=(self._counters if live else []) + list(settings.joint_angles_names)
+            + (list(FINGER_ANGLES) if self._hands else []),
+            status_header=status_header(num_cameras, timestamps=live, hands=self._hands),
+            reba_header=self._counters + list(REBA_COLUMNS))
+
+    def write(self, counters, result, timestamps=None):
+        """Write one frame's :class:`~rtcosmik.pipeline.frame_pipeline.FrameResult`.
+
+        Args:
+            counters: each camera's frame counter; offline, the frame's number alone.
+            result: LOST frames included.
+            timestamps: live, each camera's capture time, in seconds since the epoch.
+        """
+        markers, angles, status = frame_rows(
+            result, self._settings.marker_names, self._settings.joint_angles_names,
+            self._num_cameras, timestamps, hands=self._hands)
+        counters = list(zip(self._counters, counters))
+        self._csv.save_markers(OrderedDict([*counters, *markers.items(), *status.items()]))
+        self._csv.save_joint_angles(OrderedDict(
+            [*(counters if self._live else []), *angles.items(), *status.items()]))
+        self._csv.save_reba(OrderedDict([*counters, *reba_row(result).items(), *status.items()]))
+
+    def close(self):
+        """Close the files."""
+        self._csv.close()

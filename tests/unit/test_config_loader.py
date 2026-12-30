@@ -101,7 +101,8 @@ def test_settings_py_lists_every_setting_with_its_default(tmp_path):
 def test_settings_py_names_every_choice(name):
     entry = {listed: entry for listed, entry, _ in _listed()[1]}[name]
     for choice in config_loader.CHOICES[name]:
-        assert (str(choice) if isinstance(choice, bool) else f'"{choice}"') in entry, choice
+        assert (str(choice) if isinstance(choice, bool) or choice is None
+                else f'"{choice}"') in entry, choice
 
 
 @pytest.mark.parametrize("doc, least", [("docs/configuration.md", 40), ("README.md", 10)])
@@ -125,6 +126,23 @@ def test_the_documented_defaults_are_the_defaults(doc, least):
                 documented.update(zip(names, map(ast.literal_eval, values)))
     assert len(documented) > least
     assert documented == {name: defaults[name] for name in documented}
+
+
+@pytest.mark.parametrize("name", sorted(config_loader.CHOICES))
+def test_the_documentation_names_every_choice(name):
+    page = (Path(SETTINGS_PY).parent / "docs" / "configuration.md").read_text(encoding="utf-8")
+    # The Values cell, the third of the setting's row.
+    row = next(line for line in page.splitlines() if line.startswith(f"| `{name}` |"))
+    values = {ast.literal_eval(value) for value in re.findall(r"`([^`]*)`", row.split(" | ")[2])}
+    assert values == set(config_loader.CHOICES[name])
+
+
+def test_the_documentation_names_every_joint_that_can_be_locked():
+    page = (Path(SETTINGS_PY).parent / "docs" / "configuration.md").read_text(encoding="utf-8")
+    section = page.split("### Joints that can be locked")[1].split("\n## ")[0]
+    named = set(re.findall(r"`((?:middle|right)_\w+)`", section))
+    assert named == {joint for joint in config_loader.MODEL_JOINTS if not joint.startswith("left_")}
+    assert {joint.replace("left_", "right_", 1) for joint in config_loader.MODEL_JOINTS} == named
 
 
 def _changes_text(*lines):
@@ -229,6 +247,12 @@ ALLOWED = {
     "preset": ("standard", "budget"),
     "pose_estimator": ("nlf", "instanthmr"),
     "instanthmr_model": ("medium-commercial", "medium"),
+    "hand_estimator": (None, "fah"),
+    "hand_boxes": ("detector", "body"),
+    "SAVE_VID": (False, True),
+    "SAVE_CSV": (False, True),
+    "record_on_start": (False, True),
+    "viewer_scene": (False, True),
 }
 
 #: A realistic mistake for each of them.
@@ -248,6 +272,12 @@ MISTAKES = {
     "preset": "fast",
     "pose_estimator": "InstantHMR",
     "instanthmr_model": "medium_commercial",
+    "hand_estimator": "FAH",
+    "hand_boxes": "forearms",
+    "SAVE_VID": "no",            # a text is true: the videos were saved
+    "SAVE_CSV": "False",
+    "record_on_start": "off",
+    "viewer_scene": None,
 }
 
 
@@ -270,6 +300,20 @@ def test_a_value_outside_the_choices_is_an_error(monkeypatch, tmp_path, name, va
     message, path = _load_error(monkeypatch, tmp_path, f"self.{name} = {value!r}")
     assert str(path) in message
     assert f"{name} is {value!r}; expected one of {ALLOWED[name]}" in message
+
+
+@pytest.mark.parametrize("lines, said", [
+    (["self.worn_camera = 4", "self.hand_estimator = None"], "hand_estimator"),
+    (["self.worn_camera = '4'", "self.hand_estimator = 'fah'"], "worn_camera must be None or the calibration id"),
+])
+def test_a_worn_camera_is_an_id_and_needs_the_hands(monkeypatch, tmp_path, lines, said):
+    assert said in _load_error(monkeypatch, tmp_path, *lines)[0]
+
+
+def test_a_worn_camera_loads_with_the_hands(monkeypatch, tmp_path):
+    _use_settings_file(monkeypatch, tmp_path, "mine.py", _changes_text(
+        "worn_camera = 4", 'hand_estimator = "fah"'))
+    assert load_settings().worn_camera == 4
 
 
 def test_every_problem_is_reported_at_once(monkeypatch, tmp_path):
@@ -354,9 +398,10 @@ def test_a_spawned_child_loads_the_settings_silently(monkeypatch, tmp_path, caps
 
 
 def test_a_preset_sets_its_settings(monkeypatch, tmp_path):
-    _use_settings_file(monkeypatch, tmp_path, "settings.py", _changes_text('preset = "budget"'))
+    _use_settings_file(monkeypatch, tmp_path, "settings.py", _changes_text('preset = "standard"'))
     loaded = load_settings()
-    assert (loaded.preset, loaded.detection_trigger, loaded.N) == ("budget", "when_lost", 2)
+    assert (loaded.preset, loaded.detection_trigger, loaded.N) == ("standard", "every_frame", 10)
+    assert loaded.hand_boxes == "detector"
     # What the preset does not name keeps its default.
     assert (loaded.fusion, loaded.mhe_profile) == ("invvar", "realtime")
 
@@ -380,6 +425,18 @@ def test_instanthmr_runs_the_detector_on_every_frame_and_says_so(monkeypatch, tm
             "when a view loses the person\n") in capsys.readouterr().err
 
 
+@pytest.mark.parametrize("asked", ['preset = "budget"', 'hand_boxes = "body"'])
+def test_with_instanthmr_fah_finds_the_hands_with_its_detector_and_says_so(monkeypatch, tmp_path, capsys,
+                                                                          asked):
+    # InstantHMR gives no uncertainty to tell which hands a view sees: at the
+    # end of every forearm, FAH would find a hand, there or not.
+    _use_settings_file(monkeypatch, tmp_path, "settings.py", _changes_text(
+        asked, 'pose_estimator = "instanthmr"', 'hand_estimator = "fah"'))
+    assert load_settings().hand_boxes == "detector"
+    assert ("  hand_boxes = 'detector', not 'body': InstantHMR cannot tell which hands "
+            "a view sees\n") in capsys.readouterr().err
+
+
 def test_a_preset_given_when_loading_replaces_the_files(monkeypatch, tmp_path):
     # As run_ocp_codegen.py loads each preset: the file's other lines still win.
     _use_settings_file(monkeypatch, tmp_path, "settings.py", _changes_text(
@@ -398,13 +455,19 @@ def test_every_preset_passes_the_checks(monkeypatch, name):
 
 def test_the_message_says_what_the_preset_set(monkeypatch, tmp_path, capsys):
     path = _use_settings_file(monkeypatch, tmp_path, "settings.py", _changes_text(
-        'preset = "budget"', "N = 5"))
+        'preset = "standard"', "N = 5"))
     load_settings()
     assert capsys.readouterr().err == (
         f"RT-COSMIK settings from {path}: the defaults, except:\n"
-        "  preset = 'budget' (default 'standard')\n"
-        "  detection_trigger = 'when_lost' (default 'every_frame', set by the preset 'budget')\n"
-        "  N = 5 (default 10)\n")
+        "  preset = 'standard' (default 'budget')\n"
+        "  hand_boxes = 'detector' (default 'body', set by the preset 'standard')\n"
+        "  detection_trigger = 'every_frame' (default 'when_lost', set by the preset 'standard')\n"
+        "  N = 5 (default 2)\n")
+
+
+def test_the_hands_are_on_by_default_with_the_preset_that_keeps_up():
+    defaults = DefaultSettings()
+    assert (defaults.hand_estimator, defaults.preset, defaults.N) == ("fah", "budget", 2)
 
 
 def test_a_misspelled_line_is_an_error(monkeypatch, tmp_path):
@@ -496,6 +559,69 @@ def test_gap_recovery_settings_load(monkeypatch, tmp_path, statement):
 def test_bad_gap_recovery_settings_are_an_error(monkeypatch, tmp_path, statement, problem):
     message, _ = _load_error(monkeypatch, tmp_path, statement)
     assert problem in message
+
+
+@pytest.mark.parametrize("line, problem", [
+    ("human_height = 180", "human_height must be a height in metres, from 0.5 to 2.5 (1.80 for 180 cm); got 180"),
+    ("human_height = '1.80'", "human_height must be a height in metres, from 0.5 to 2.5 (1.80 for 180 cm); got '1.80'"),
+    ("human_height = 0", "human_height must be"),
+    ("human_weight = 0", "human_weight must be a positive number of kilograms; got 0"),
+    ("fs = 0", "fs must be a positive number of images per second; got 0"),
+    ("fs = -40", "fs must be"),
+    ("fs = '40'", "fs must be"),
+    ("fs = True", "fs must be"),
+    ("width = 0", "width must be a whole number, at least 1; got 0"),
+    ("width = '1280'", "width must be"),
+    ("height = 720.0", "height must be"),
+    ("order = 0", "order must be a whole number, at least 1; got 0"),
+    ("N = 1", "N must be a whole number, at least 2; got 1"),
+    ("N = '10'", "N must be"),
+    ("N = 10.0", "N must be"),
+    ("yolo_conf = 20", "yolo_conf must be a confidence from 0 to 1; got 20"),
+    ("yolo_conf = -1", "yolo_conf must be"),
+    ("cutoff_freq = 0", "cutoff_freq must be a positive frequency in hertz; got 0"),
+    ("one_euro_min_cutoff = 0", "one_euro_min_cutoff must be a positive frequency in hertz; got 0"),
+    ("one_euro_beta = -1", "one_euro_beta must be zero or a positive number; got -1"),
+    ("one_euro_beta = float('nan')", "one_euro_beta must be"),
+    ("cameras = 0", "cameras must list the calibration ids of the cameras, each once, such as (0, 2); got 0"),
+    ("cameras = ()", "cameras must list"),
+    ("cameras = (0, 0)", "cameras must list"),
+    ("cameras = ('0', '2')", "cameras must list"),
+    ("cameras = (0, -2)", "cameras must list"),
+    ("cost_weights = [1, 1e-3]", "cost_weights must be 3 numbers, landmarks, state and acceleration, the first "
+                                 "positive and none negative; got [1, 0.001]"),
+    ("cost_weights = [1, -1, 1e-5]", "cost_weights must be"),
+    ("cost_weights = [0, 1, 1]", "cost_weights must be"),
+    ("cost_weights = 1", "cost_weights must be"),
+    ("no_trial = ''", "no_trial must be the name of a folder; got ''"),
+    ("no_trial = 3", "no_trial must be"),
+    ("output_dir = 3", "output_dir must be a path; got 3"),
+    ("nlf_path = 3", "nlf_path must be a path; got 3"),
+])
+def test_a_value_no_run_can_use_is_an_error_that_names_the_setting(monkeypatch, tmp_path, line, problem):
+    """Most of them ran to the end, wrong, or failed far from the setting."""
+    path = _use_settings_file(monkeypatch, tmp_path, "mine.py", _changes_text(line))
+    with pytest.raises(ValueError) as error:
+        load_settings()
+    assert str(path) in str(error.value) and problem in str(error.value)
+
+
+@pytest.mark.parametrize("line, value", [
+    ("cameras = [0, 2]", [0, 2]), ("cameras = (3,)", (3,)), ("fs = 39.5", 39.5), ("human_height = 2", 2),
+    ("no_trial = 'day 2/walk'", "day 2/walk"), ("cost_weights = (1, 0, 0)", (1, 0, 0)), ("N = 2", 2),
+    ("output_dir = Path('/data')", Path("/data")), ("yolo_conf = 0", 0),
+])
+def test_an_unusual_value_a_run_can_use_loads(monkeypatch, tmp_path, line, value):
+    _use_settings_file(monkeypatch, tmp_path, "mine.py", "from pathlib import Path\n" + _changes_text(line))
+    assert getattr(load_settings(), line.split(" =")[0]) == value
+
+
+def test_the_low_pass_filter_needs_its_cutoff_under_half_the_frame_rate(monkeypatch, tmp_path):
+    _use_settings_file(monkeypatch, tmp_path, "mine.py", _changes_text("fs = 20"))
+    assert load_settings().cutoff_freq == 10, "the one-euro filter does not read it"
+    _use_settings_file(monkeypatch, tmp_path, "low.py", _changes_text("fs = 20", 'filter_type = "lowpass"'))
+    with pytest.raises(ValueError, match="cutoff_freq is 10 Hz: the low-pass filter takes less than half of fs, 10 Hz"):
+        load_settings()
 
 
 def test_a_tiled_detector_image_of_another_size_loads(monkeypatch, tmp_path):

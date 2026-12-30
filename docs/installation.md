@@ -7,8 +7,9 @@ the reference for a native install.
 
 ## Requirements
 
-- Linux on x86-64. Ubuntu 22.04 is the tested system.
-- An NVIDIA GPU and its driver. The image uses CUDA 12.1.
+- Linux on x86-64. Ubuntu 24.04 is the tested system.
+- An NVIDIA GPU, Turing (2018) or newer, and its driver, 580 or newer: the image
+  uses CUDA 13.
 - For Docker: [Docker Engine](https://docs.docker.com/engine/install/) and, for
   GPU runs, the [NVIDIA Container Toolkit](https://docs.nvidia.com/datacenter/cloud-native/container-toolkit/latest/install-guide.html).
 - For live capture: USB webcams that stream MJPEG (see
@@ -53,19 +54,8 @@ docker/run.sh --cpu python3 -m pytest tests/unit  # without NVIDIA devices or dr
 The same image supports the standalone toolbox and the ROS 2 bridge, which
 comes with this repository in `ros2/rtcosmik_ros` ([Publish to ROS 2](howto/ros2.md)),
 including RViz, `robot_state_publisher`, TF and the required messages. In the
-container:
-
-```bash
-cd /root/workspace/ros_ws
-colcon build --base-paths /root/workspace/rt-cosmik/ros2
-source install/setup.bash
-ros2 launch rtcosmik_ros start.launch.py
-```
-
-`--base-paths` points colcon at `ros2/` alone: over the whole checkout it would
-stop at RT-COSMIK's own `setup.py` and never find the bridge. The bridge remains
-optional for standalone use. Its build and install directories are local to the
-container; rebuild it in each new session.
+container, `./rtcosmik live --ros` builds and launches it. The bridge remains
+optional: nothing else needs it.
 
 ### What the image contains
 
@@ -74,26 +64,28 @@ they are not minimum requirements or a claim that newer versions are
 incompatible. Source versions are build arguments in `docker/Dockerfile`, and
 Python package pins are in `docker/requirements.txt`. When upgrading, run
 `docker/check.sh` to check imports, solver generation, the sample pipeline and
-the ROS overlay. TensorRT changes also require regenerating detector engines.
+the ROS overlay. After a change of TensorRT, CasADi, fatrop or acados,
+`./rtcosmik setup` builds the engines or the solvers again.
 
 | Component | Version |
 |---|---|
-| Base image | `nvidia/cuda:12.1.1-cudnn8-runtime-ubuntu22.04` |
-| Python, numpy | 3.10, 1.26.4 |
-| PyTorch | 2.4.1 (CUDA 12.1) |
-| TensorRT | 10.15.1.29 |
-| ultralytics (person detector) | 8.4.14 |
-| ROS 2 | Humble (ROS base, RViz and overlay build tools) |
-| CasADi | 3.7.2, with fatrop and IPOPT |
-| fatrop, blasfeo | commits `45ee388`, `9923ac8` |
-| eigenpy, HPP-FCL | ROS Humble binary packages (exact versions in `/opt/manifest/dpkg.txt`) |
-| Pinocchio | 3.9.0, with CasADi and collision support |
-| example-robot-data | commit `9c202b1` (provides the human model) |
-| acados | commit `8e1a6f8` (v0.5.4-20) |
+| Base image | `nvidia/cuda:13.2.0-cudnn-runtime-ubuntu24.04` |
+| Python, numpy | 3.12, 2.5.5 |
+| PyTorch | 2.15.0 (CUDA 13.2) |
+| TensorRT | 10.16.1.11 |
+| ONNX Runtime | 1.32.0 |
+| ultralytics (person detector) | 8.4.263 |
+| ROS 2 | Jazzy (ROS base, RViz and overlay build tools) |
+| CasADi | 3.8.2, with fatrop and IPOPT |
+| fatrop, blasfeo | 1.2.0, 0.1.4.3 |
+| eigenpy, coal | 3.13.0, 3.0.3 |
+| Pinocchio | 4.2.0, with CasADi and collision support |
+| example-robot-data | commit `d40d936` of [its `devel` branch](https://github.com/Gepetto/example-robot-data) (provides the human model, with hands and toes) |
+| acados | commit `94e3cd8` (v0.6.2-58), for CasADi 3.8.2 |
+| FAH (`hand_estimator = "fah"`) | commit `4c0902a`, patched by `docker/patches/fah.patch`; its engine builder's environment `/opt/fah-build`: Python 3.12, PyTorch 2.11 (CPU), nvidia-modelopt 0.49, the image's TensorRT |
 
-Eigenpy and HPP-FCL come from the ROS Humble APT repository. Pinocchio 3.9
-requires the older HPP-FCL interface, which the ROS coal package does not
-expose. Pinocchio is compiled against those libraries with CasADi support,
+Eigenpy and coal are compiled too: ROS's packages are built for numpy 1 and
+crash with numpy 2. Pinocchio is compiled against them with CasADi support,
 which the standard ROS package does not provide. The custom CasADi/fatrop and
 acados builds are kept for the solver backends, together with the pinned
 example-robot-data human model.
@@ -114,7 +106,8 @@ utility updates reuse their large layers. NumPy is installed before compilation
 because its ABI matters to the bindings. The CUDA runtime base omits the CUDA
 compiler, profiler and development
 archives; C/C++ compilers and acados headers remain available for solver generation.
-ONNX Runtime runs InstantHMR; torchaudio is retained for development.
+ONNX Runtime runs InstantHMR; its releases support TensorRT 10, not yet 11.
+PyTorch 2.15 is the last with `torch.jit.load`, which opens NLF's and FAH's models.
 
 Source downloads use Docker
 `ADD`, with release tarballs or pinned commit archives and the required
@@ -141,11 +134,11 @@ until `docker/run.sh true`, run from the host, hands them back.
 ## Native install
 
 Without Docker, follow [`docker/Dockerfile`](https://github.com/Gepetto/rt-cosmik/blob/main/docker/Dockerfile) on Ubuntu
-22.04: it is the tested recipe, step by step. The points that matter:
+24.04: it is the tested recipe, step by step. The points that matter:
 
-1. **numpy below 2**, which the compiled dependencies are built against.
+1. **numpy 2**, which the compiled dependencies are built against.
 2. **PyTorch with CUDA**, then `ultralytics`, `opencv-python`,
-   `viser` (the viewer), `pandas`, `quadprog`, `pynput`, `onnx` and `tensorrt`.
+   `viser` (the viewer), `pandas`, `quadprog`, `onnx` and `tensorrt`.
 3. **Pinocchio with CasADi support** (`-DBUILD_WITH_CASADI_SUPPORT=ON`), and
    **example-robot-data**, which provides the human model.
 4. **acados**, for the default solver backend. `scripts/bash/setup_env.sh --acados`,
@@ -166,13 +159,20 @@ Without Docker, follow [`docker/Dockerfile`](https://github.com/Gepetto/rt-cosmi
    makes `rtcosmik` importable for every interpreter, including ROS 2's, where
    the system setuptools is too old for editable installs.
 
-## Models
+## Models and solver
 
 ```bash
-scripts/bash/fetch_models.sh
+./rtcosmik setup
 ```
 
-This downloads the NLF and YOLO weights into `weights/`: NLF's and yolov10n's
+This prepares what `settings.py` selects: the models, InstantHMR's or FAH's
+files if they are chosen, and the inverse kinematics solver. Run it again after
+changing `settings.py`: what is ready is kept. It calls the scripts below, which
+can also be run by themselves.
+
+### NLF and the person detector
+
+`scripts/bash/fetch_models.sh` downloads the NLF and YOLO weights into `weights/`: NLF's and yolov10n's
 are checked against their checksums, yolo11n and yolo26n come from ultralytics.
 A file already there is kept (if intact, for the checked ones), so running the
 script again downloads nothing new. It then exports a TensorRT
@@ -214,7 +214,7 @@ again does it).
 
 `pose_estimator = "instanthmr"` estimates the landmarks with
 [InstantHMR](https://github.com/Naturalpad-studio/InstantHMR) instead of NLF.
-Its files are downloaded on request only:
+`./rtcosmik setup` downloads its files when it is selected, with:
 
 ```bash
 scripts/bash/fetch_instanthmr.sh     # or: scripts/bash/fetch_models.sh --instanthmr
@@ -232,15 +232,47 @@ installed, else on CUDA, slower, as the log says. The first run builds its
 TensorRT engine for the GPU, about 2.5 minutes, and keeps it in
 `weights/instanthmr/trt_cache/`.
 
-## Inverse kinematics solver
+### FAH (hands)
+
+`hand_estimator = "fah"` adds each hand's 21 joints, from
+[FAH](https://github.com/noahcao/FAH). FAH is in the Docker image, patched to
+run without MANO. When it is selected, `./rtcosmik setup` downloads its files and
+builds its engines, in the container, with the GPU, with:
+
+```bash
+scripts/bash/fetch_fah.sh     # --calib-images DIR: calibrate the engines on your own images
+```
+
+This writes into `weights/fah/` (`fah_dir`) FAH-S, its contact head, its hand
+detector and its hand verifier, from a pinned revision, each checked against its sha256; SAM 3D
+Body's model configuration, which this repository carries
+(`src/rtcosmik/hands/third_party/`); and MHR's body model, from MHR's release.
+It then builds FAH's two TensorRT engines for this GPU, in
+`weights/fah/weights/trt/`, in a few minutes: their fp16 conversion is
+calibrated on frames of the COMFI sample (`scripts/bash/fetch_sample.sh`), or
+on the images with hands of `--calib-images DIR`. The conversion needs a newer
+PyTorch than the pipeline's, so it runs in an environment of its own in the
+image, `/opt/fah-build`, with the pipeline's TensorRT. The engines are kept
+while they match the weights, TensorRT and the GPU; after a change, running
+the script again rebuilds them. Without them, `hand_estimator = "fah"` is
+refused at startup, naming this script.
+
+The FAH weights, and the engines built from them, are for research and
+non-commercial use only ([FAH's weights licence](https://github.com/noahcao/FAH/blob/4c0902aab99edc3d2d20f0faa95b255783dd3913/WEIGHTS_LICENSE)).
+SAM 3D Body's configuration comes under the SAM License
+(`src/rtcosmik/hands/third_party/LICENSE.sam`), MHR under the Apache License 2.0.
+
+### Inverse kinematics solver
 
 ```bash
 python3 scripts/python/core/run_ocp_codegen.py --backend acados --profile realtime
 ```
 
-Only needed for the default moving-horizon inverse kinematics. It generates the
-solver of every preset (their horizons differ), so switching presets needs
-nothing more. One generated solver serves every person; regenerate it after
+`./rtcosmik setup` runs it for the solver and the profile of `settings.py`, when
+the present one no longer matches. Only needed for the default moving-horizon
+inverse kinematics. By itself the script generates the
+solver of every preset (their horizons differ); setup, with `--preset`, the one
+of `settings.py`. One generated solver serves every person; regenerate it after
 changing what it is built from.
 See [Inverse kinematics](inverse-kinematics.md).
 
@@ -281,8 +313,8 @@ Then run the [sample trial](getting-started.md).
 
 | Message or symptom | What to do |
 |---|---|
-| `No '<model>' detector engine for <N> camera(s)` | Build it, as the message says: `YOLO_EXPORT_MODELS=<model> BATCHES=<N> bash scripts/bash/fetch_models.sh`. |
-| `The generated acados OCP in ... does not match the current configuration` | A setting the solver is built from changed (it lists which). Regenerate with `run_ocp_codegen.py`. |
+| `No '<model>' detector engine for <N> camera(s)` | Run `./rtcosmik setup`; or build that one alone, as the message says. |
+| `The generated acados OCP in ... does not match the current configuration` | A setting the solver is built from changed (it lists which). Run `./rtcosmik setup`. |
 | `Camera(s) [...] requested but not attached` | Check the cables and `v4l2-ctl --list-devices`, or request the cameras you have with `--cameras`. See [Live capture](live.md#which-cameras-are-used). |
 | `Camera(s) [...] requested but not available` | Another program is using the camera: close it. `fuser -v /dev/video<n>`, on the computer rather than in the container, finds it. |
 | The viewer page does not load | Use the URL the run prints: its port moves up from 8080 when taken. From another computer, forward it over SSH (`ssh -L 8080:127.0.0.1:8080 <this computer>`): the viewer is served on this computer only. |

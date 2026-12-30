@@ -28,13 +28,13 @@ import numpy as np
 
 from rtcosmik.config_loader import settings
 from rtcosmik.camera.cam_utils import (
-    intrinsics_path, load_cam_params, load_camera_manifest, select_live_cameras)
+    load_camera_manifest, save_camera_manifest, select_live_cameras)
 from rtcosmik.calibration.checkerboard import (
     PAIR_VIEWS_GOAL, ShotSelector, board_bulge, calibrate_intrinsics, calibrate_stereo_pair,
     checkerboard_grid, count_shared_checkerboard_views, find_checkerboard)
 from rtcosmik.calibration.files import (
-    foreign_world_poses, foreign_world_poses_message, remove_stereo_poses, save_camera_manifest,
-    save_intrinsics, save_stereo_pose)
+    foreign_world_poses, foreign_world_poses_message, intrinsics_path, load_cam_params,
+    remove_stereo_poses, save_intrinsics, save_stereo_pose)
 
 # A pair with fewer shared views is not solved.
 MIN_SHARED_VIEWS = 6
@@ -251,9 +251,9 @@ def main():
 
     print(f"\nWritten under {root}")
     if args.no_pairs and len(cameras) > 1:
-        print("Place the cameras next: scripts/python/calibration/calibrate_from_human.py")
+        print("Place the cameras next: ./rtcosmik calibrate walk")
     else:
-        print("Set the world frame next: scripts/python/calibration/set_world_frame.py")
+        print("Set the world frame next: ./rtcosmik calibrate world")
 
 
 if __name__ == "__main__":

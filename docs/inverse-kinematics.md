@@ -27,6 +27,11 @@ $\boldsymbol{\theta}$ the person's anthropometry, $\bar{\mathbf{x}}$ the
 previous estimate and $\boldsymbol{\alpha}$ the joint angles. The weights
 $(w_y, w_x, w_u)$ are `cost_weights` in `settings.py`, and the horizon is `N`.
 
+The pelvis's orientation is a quaternion, set back to length 1 after every solve
+(fatrop's problem also constrains it): at another length its rotation is
+stretched, and the fit would use that to follow landmarks the model does not
+reach.
+
 ## Shoulder branch
 
 The shoulder's three angles, flexion $z$, abduction $x$ and rotation $y$ in that
@@ -151,8 +156,8 @@ who walked for a tenth of a second may. On 431 simulated gaps in COMFI walking
 and welding trials of three subjects, the rule restarted after 1 of the 117
 gaps of one or two frames, and after most gaps during which the person walked.
 Over the 40 frames after each gap, the frames more than 5° off fell from 1370
-to 198. The threshold was set with the default moving-horizon solver and
-low-pass filter.
+to 198. The threshold was set with the default moving-horizon solver and the
+Butterworth filter, the default then.
 
 A restart costs about 180 ms on its frame. Live, the camera frames that arrive
 meanwhile are skipped, not queued. Two restarts are at least `restart_interval`
@@ -160,6 +165,87 @@ apart (default 1 s); a restart the interval withholds is logged as a warning,
 and that frame keeps the stepped pose. With `restart_residual = None` the
 inverse kinematics never restarts, and the filter still restarts after every
 gap. A restart keeps the calibration, so it assumes the same person came back.
+
+## Hands
+
+With `hand_estimator = "fah"`, the model gains a chain of fingers under each
+hand, 20 degrees of freedom a hand, and every inverse kinematics (`"mhe"` with
+either backend, and `"sbs"`) fits them with the body, to FAH's 21 joints a hand ([Outputs](outputs.md#markerscsv)). The finger
+angles are written after the body's ([Outputs](outputs.md#joint_anglescsv)).
+
+- **The body goes to its hands first.** The pose estimator guesses how far a
+  person is, and the fused body stands beside them. A hand two or more cameras
+  see is where their rays meet, so all the landmarks are moved, before the
+  filter, for the wrists to be there: the body by the mean of the two sides, each
+  wrist and hand by its own, each elbow half-way. Each direction counts for what
+  the cameras tell of it: two cameras close together correct sideways and hardly
+  in depth. A camera whose hand is turned away from the other cameras' counts
+  less: FAH draws a hand even where an object hides it. A hand fewer than two
+  cameras see moves nothing, and a body whose hands are hidden goes back to
+  where it was fused in a few seconds. It relies on the cameras' calibration
+  where the person stands ([ADR-0009](https://github.com/Gepetto/rt-cosmik/blob/main/docs/adr/0009-the-body-is-moved-onto-the-hands-the-cameras-see.md)).
+- **At the model's size.** The chain is sized from the person's height and sex, with
+  FAH's proportions, the same for everyone: at a CT study's, its knuckles stood 15 to
+  19 mm from where they were seen, instead of 6 to 10 (a lab recording). On each frame, a hand whose 21 joints were all seen is rebuilt at the chain's
+  lengths, keeping the directions FAH gave its bones, with its wrist where it was
+  seen. FAH's lengths vary from frame to frame and from FAH's hand to the
+  person's: fitted as they are, they curl or stretch the fingers.
+- **A thumb on a finger stays on it.** Fingers of slightly other lengths, bent alike,
+  do not meet: a thumb that touched a finger's tip would miss it by 7 to 10 mm. Below
+  5 cm from a fingertip, and fully below 2.5 cm, the thumb goes where it was seen
+  from that tip, and in the moving-horizon problem both tips weigh up to 13 times
+  more: it misses by 2 to 3 mm (a lab recording). FAH itself has tips that touch
+  2 to 2.5 cm apart, and the model shows them so, unless a worn camera tells the touch.
+- **Tips seen to touch meet.** In a worn camera's image, a thumb touches the finger whose
+  tip is under 4 to 6.5 cm from its own in space, near it in the image too, and not
+  curled as in a fist. The moving-horizon problem then holds the two tips 8 mm apart,
+  as when the pads meet, by a term of its own, and the thumb and the finger are first
+  turned towards each other from their base, so that the last joint does not bend alone.
+  Not while FAH's contact head says the hand is on an object: the fingers hold it, not each
+  other. The sample-by-sample IK has no such term.
+- **The forearm rolls with the hand.** The wrist cannot turn about the forearm's
+  axis, so the hand also tells the forearm's rotation, better than the body's
+  two wrist landmarks, a few centimetres apart. While the hand is seen, it places
+  the wrist, and those two weigh in the fit what the hand does not: 0 once
+  it weighs fully, 1 when it is not seen.
+- **The body's hand landmarks weigh less.** `THU`, `MID` and `PIN` sit on the
+  fingers, on a hand the body model keeps flat, and bend it. While the hand is
+  seen they weigh a tenth; when it is not, they weigh fully.
+- **Weighed where seen.** In the moving-horizon problem, a hand's markers weigh
+  nothing at the frames of the horizon that did not see the hand. Once no frame
+  of the horizon saw it, its fingers keep their last angles.
+- **Weighed in, and out.** A hand seen again weighs `k / 16` (0.4 s at 40 fps) at the
+  `k`-th camera frame since, processed or not, so the fingers ease to where FAH now puts them instead of
+  jumping there. On a lab recording, over 82 returns of a hand, the largest
+  change of its finger angles from the last frame it was seen to the first frame
+  back fell from 72° to 46° (90th percentile 40° to 22°).
+  A hand lost keeps its last shape, at the model's wrist, and loses its weight by
+  the same steps; seen again before that, it goes on from the weight it had. A
+  hand in plain view is often lost for a few frames: on a lab recording,
+  the palm of the hand most often lost turned by more than 15° in a frame 11
+  times per 1000 frames instead of 36.
+  The sample-by-sample IK has no weights: it is given the hand that fraction of
+  the way from the model's hand to the measured one, the body's hand landmarks
+  their weight of it, and the two wrist landmarks until the hand counts fully.
+- **Calibration** fits the body as without hands. The fingers start from the
+  hand flat (all angles 0) and settle over the first two seconds.
+
+With hands, a short horizon: the fingers make the problem much longer to solve.
+Live, on a lab recording of two cameras, the inverse kinematics took 4.3 ms a
+frame at `N = 2` (the `"budget"` preset) and 38 ms at `N = 10`, where the
+pipeline kept 38 % of the camera frames instead of all of them
+([Throughput](throughput.md#presets)). The solver warns at `N` above 2 and
+still runs.
+
+The hands also move the body: its wrist and forearm angles are fitted to the
+hands too. Against COMFI's motion capture (six trials, 12 forearms, the
+`"budget"` preset), the forearm's pronation was 20° median RMSE against 56°
+without hands, the wrist's flexion 9° against 16°, and its radial and ulnar
+deviation 15° against 11°. The deviation is the one that gets worse: about 6° of
+it is a difference of definition, the hand pointing to the middle finger's
+knuckle here and midway between the index and little fingers' in COMFI. COMFI's motion capture has no finger markers, so the finger angles
+themselves are not validated; the accuracy of [Accuracy](accuracy.md) is the
+body's, without hands.
 
 ## Backends
 
@@ -173,7 +259,9 @@ gap. A restart keeps the calibration, so it assumes the same person came back.
 ## Generating the solver
 
 Only for `ik_type = "mhe"`. Like the detector engines, these are compiled
-artefacts: generated once, gitignored, never committed.
+artefacts: generated once, gitignored, never committed. `./rtcosmik setup`
+generates the one `settings.py` selects, when the present one no longer matches;
+by hand:
 
 ```bash
 python3 scripts/python/core/run_ocp_codegen.py                 # everything
@@ -182,7 +270,10 @@ python3 scripts/python/core/run_ocp_codegen.py --check         # up to date?
 ```
 
 Output goes to `ocp/<backend>/<profile>/N<N>/`, one per horizon: by default the
-script generates both presets' (N = 10 and N = 2; `--preset` picks one). Expect
+script generates both presets' (N = 10 and N = 2; `--preset` picks one). With
+`hand_estimator` set, it also generates the model with the hands' chains, under
+`ocp/hands/<backend>/<profile>/N<N>/`: about 40 s for an acados artefact, 90 s
+for a fatrop one at N = 2, but 27 min and 15 GB of memory at N = 10. Expect
 ~55 s per acados artefact and ~4 min per fatrop one, which compiles a 26 MB C
 file.
 

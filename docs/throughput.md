@@ -56,18 +56,44 @@ of `settings.py` still wins over the preset.
 
 | Preset | What it sets | Turns/s | Joint angles | Markers |
 |---|---|---|---|---|
-| `"standard"` (the default) | the defaults | 58 | 10.70 deg | 56.3 mm |
-| `"budget"` | `detection_trigger = "when_lost"`, `N = 2` | 124 | 10.66 deg | 56.6 mm |
+| `"budget"` (the default) | `detection_trigger = "when_lost"`, `N = 2` | 124 | 10.66 deg | 56.6 mm |
+| `"standard"` | `detection_trigger = "every_frame"`, `N = 10` | 58 | 10.70 deg | 56.3 mm |
 
-Turns/s: the sample replayed live as above, both measured the same day. Joint
+Without hands. Turns/s: the sample replayed live as above, both measured the same day. Joint
 angles and markers: mean error against COMFI's motion capture over 36 trials (6
 participants, 6 tasks), both presets run the same day too; the release's own
 figures, from a later run of the defaults, are on the [Accuracy](accuracy.md)
 page. With `"budget"`, no trial's joint angles were worse by
 more than 0.22 deg. Its inverse kinematics fits 2 frames at a time instead of
 10: 0.8 ms per frame instead of 6, with 15 to 25 % more jitter from one frame
-to the next in the joint angles (6 trials). `scripts/python/core/run_ocp_codegen.py`
-generates the solver of both presets, so switching needs nothing more.
+to the next in the joint angles (6 trials). Run `./rtcosmik setup` after switching:
+it generates the chosen preset's solver.
+
+With hands (`hand_estimator = "fah"`), `"budget"` also sets `hand_boxes = "body"`:
+FAH looks for each hand at the end of its forearm instead of running its hand
+detector. On a lab recording of two 1280 x 720 cameras (1516 frame sets, the two
+ways in turn on each, the GPU above), the hands took 10.0 ms per frame instead of
+21.3 (p90 15.7 instead of 30.3). Where both saw a hand in two cameras, the
+cameras agreed on its joints within 4.9 px instead of 3.5 (right hand) and 5.1
+instead of 3.9 (left): the forearm's box fits the hand more loosely than the
+detector's. The right hand was seen in 1262 frames instead of 1321, the left in
+1483 instead of 1450.
+
+The inverse kinematics fits the fingers too
+([Inverse kinematics](inverse-kinematics.md#hands)), which costs most with a long
+horizon. Replayed live with hands, the GPU and the machine above otherwise idle,
+medians after the first 10 s:
+
+| Recording | Preset | Turns/s | Camera frames processed | Hands ms | IK ms |
+|---|---|---|---|---|---|
+| lab, 2 cameras | `"budget"` | 51 | 100 % | 8.3 | 4.5 |
+| lab, 1 camera and a worn one | `"budget"` | 50 | 99 % | 8.7 | 4.7 |
+| lab, 2 cameras | `"standard"` | 21 | 50 % | 11.8 | 25 |
+| the sample, 4 cameras | `"budget"` | 26 | 62 % | 23 | 5.3 |
+
+With four cameras the hands take more than half of a turn (23 of 38 ms), and the
+pipeline falls below the cameras' 40 fps: with four cameras, set `hand_estimator = None`
+to keep every image. With hands, keep `"budget"`, or at least `N = 2`.
 
 ## Pose estimator
 
@@ -76,14 +102,14 @@ of NLF, after the same detection ([Installation](installation.md#instanthmr)).
 
 | Pose estimator | Preset | Turns/s | Pose ms | Joint angles | Pelvis | Markers |
 |---|---|---|---|---|---|---|
-| NLF (the default) | `"standard"` | 58 | 9.2 | 10.86 deg | 26.7 mm | 56.0 mm |
-| InstantHMR | `"standard"` | 48 | 12.8 | 11.12 deg | 22.0 mm | 58.5 mm |
+| NLF (the default) | `"standard"` | 58 | 9.2 | 10.73 deg | 26.2 mm | 56.3 mm |
+| InstantHMR | `"standard"` | 48 | 12.8 | 11.11 deg | 23.0 mm | 58.5 mm |
 
 Turns/s and pose: the sample replayed live as above, measured the same day;
 both keep up with the cameras. Joint angles, pelvis and markers: mean
-error against COMFI's motion capture over 21 trials (4 participants, 6 tasks),
-NLF's over the same trials. InstantHMR was better than NLF on 12 of the 21
-trials, but worse by more than 1 deg on 4, three of them squats, by up to
+error against COMFI's motion capture over 36 trials (6 participants, 6 tasks),
+both run the same day. InstantHMR was better than NLF on 13 of the 36
+trials, but worse by more than 1 deg on 7, all six squats among them, by up to
 5.7 deg (both arms' flexion, on one).
 
 InstantHMR's fit network takes one person per call: each view runs on its own
@@ -106,4 +132,4 @@ asks: with `preset = "budget"` only the shorter horizon (`N = 2`) applies.
 - **Fewer cameras** mean less work per frame: each view is detected and cropped.
 
 The TensorRT engines are built for the GPU they run on, by
-`scripts/bash/fetch_models.sh` (see [Installation](installation.md#models)).
+`./rtcosmik setup` (see [Installation](installation.md#models-and-solver)).

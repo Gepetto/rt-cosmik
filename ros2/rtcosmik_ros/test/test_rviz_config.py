@@ -25,7 +25,7 @@ rclpy = pytest.importorskip("rclpy", reason="ROS 2 is not sourced")
 if not (shutil.which("Xvfb") and shutil.which("rviz2")):
     pytest.skip("needs Xvfb and rviz2", allow_module_level=True)
 
-TOPICS = ("/rtcosmik/markers", "/rtcosmik/collision_markers")
+TOPICS = ("/rtcosmik/markers", "/rtcosmik/hand_markers", "/rtcosmik/collision_markers")
 
 
 def _free_display():

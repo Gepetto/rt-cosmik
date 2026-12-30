@@ -15,7 +15,7 @@ from typing import NamedTuple, Optional
 
 from rtcosmik.calibration import Calibration
 from rtcosmik.camera.cam_utils import recorded_videos
-from rtcosmik.config_loader import DefaultSettings, settings
+from rtcosmik.config_loader import DefaultSettings, number_problem, settings
 from rtcosmik.utils.read_write_utils import read_subject_yaml
 
 LOGGER = logging.getLogger(__name__)
@@ -26,7 +26,7 @@ LOGGER = logging.getLogger(__name__)
 # -----------------------
 
 # A recording is laid out the same way whether or not it comes from COMFI:
-#   <dataset>/cam_params/<participant>/          calibration, see cam_utils
+#   <dataset>/cam_params/<participant>/          calibration, see calibration.files
 #   <dataset>/videos/<participant>/<task>/camera_<i>.mp4
 #   <dataset>/metadata/<participant>.yaml        id, height, weight, gender
 # --dataset/--participant/--task is shorthand for the three explicit paths;
@@ -36,10 +36,10 @@ def run_variant(cameras, landmarks=None):
     """Short tag naming the settings that distinguish one run from another.
 
     Offline results are indexed by it, so changing the IK method, the camera
-    count, the pose estimator or the preset writes to a new directory instead
+    count, the pose estimator, the preset or the hands writes to a new directory instead
     of overwriting the previous run, and the variants stay directly comparable.
-    The camera count and the IK are always named; the pose estimator and the
-    preset only when they are not the defaults, so a default run keeps its
+    The camera count and the IK are always named; the pose estimator, the
+    preset and the hands only when they are not the defaults, so a default run keeps its
     name. A run replaying ``landmarks`` (a folder of landmark files, as
     ``run_pipeline.py --landmarks`` takes) is named by that folder instead of
     the estimator. The full configuration is recorded in each run's
@@ -54,6 +54,8 @@ def run_variant(cameras, landmarks=None):
         parts.append(settings.pose_estimator)
     if settings.preset != DefaultSettings.preset:
         parts.append(settings.preset)
+    if settings.hand_estimator != DefaultSettings.hand_estimator:
+        parts.append("nohands" if settings.hand_estimator is None else "hands")
     return "_".join(parts)
 
 
@@ -143,6 +145,10 @@ def load_subject(subject_path):
         return settings.human_height, settings.human_weight, settings.human_gender
 
     _, height, weight, gender = read_subject_yaml(subject_path)
+    for key, value in (("height", height), ("weight", weight)):
+        problem = number_problem(f"human_{key}", value)
+        if problem:
+            raise ValueError(f"{subject_path}: {key} {problem}")
 
     # The model's anthropometric regressions test `gender == 'm'`, so a spelled
     # out "male" would silently select the female scaling for every subject.

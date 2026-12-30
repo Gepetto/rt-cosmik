@@ -11,6 +11,10 @@ commands:
 
 Joint angles need only the first. Calibrate again when a camera has moved.
 
+A camera the person wears ([A worn camera](live.md#a-worn-camera)) needs only its lens
+calibrated, with the checkerboard; the wand, laid in the scene, then tells where it is
+during the run.
+
 ## The checkerboard
 
 ![The recommended checkerboard: 8 by 7 squares of 108 mm, 864 by 756 mm in all, which makes 7 by 6 inner corners, with a white border, on a stiff flat panel](assets/calibration/checkerboard_diagram.svg)
@@ -63,11 +67,11 @@ patterns in the background are sometimes mistaken for a marker.
 
 ## 1. Show the checkerboard to the cameras
 
-In the container, with a display, the cameras' ids in the order they stand
-(each is paired with the next):
+In `settings.py`, set `cameras` to their ids, in the order they stand (each is
+paired with the next). Then, in the container, with a display:
 
 ```bash
-python3 scripts/python/calibration/calibrate_cameras.py --cameras 0 2 4 6
+./rtcosmik calibrate cameras
 ```
 
 A window shows every camera. Move the board slowly, and hold it still for a
@@ -102,9 +106,9 @@ cameras, and 0.31 px for the pair. Around 1 px or more, something is wrong: see
 
 ```bash
 # a frame marked on the floor
-python3 scripts/python/calibration/set_world_frame.py --cameras 0 2 4 6
+./rtcosmik calibrate world
 # or the base of a robot
-python3 scripts/python/calibration/set_world_frame.py --cameras 0 2 4 6 --robot
+./rtcosmik calibrate world --robot
 ```
 
 Point the tip at each position in turn, in this order, and hold it still for
@@ -146,7 +150,7 @@ the camera pairs.
 - **The picture.** `config/cam_params/world_frame_check.png` has the world axes
   drawn in each view: x red, y green, z blue. They must sit on the place you
   pointed at, in every view.
-- **The camera's position.** `set_world_frame.py` prints where the first camera
+- **The camera's position.** `calibrate world` prints where the first camera
   is in the world, in metres. Compare it with the room.
 - **The agreement.** It also prints how far, in pixels, the marker each camera
   saw is from the one they all agree on: a few tenths on a sound rig, and a
@@ -184,9 +188,9 @@ Show the board to each camera in turn for its intrinsics, then walk:
 
 ```bash
 # checkerboard: each camera on its own
-python3 scripts/python/calibration/calibrate_cameras.py --cameras 0 2 4 6 --no-pairs
+./rtcosmik calibrate cameras --no-pairs
 # the person walks; 'q' or Ctrl-C finishes
-python3 scripts/python/calibration/calibrate_from_human.py --cameras 0 2 4 6
+./rtcosmik calibrate walk
 ```
 
 ![One person alone walks normally in a loop about 2 m across, whole body and feet in every view, towards the cameras and away from them, for a minute, half of it each way round](assets/calibration/walk_diagram.svg)
@@ -204,7 +208,7 @@ helps. A walk that stays in one place is refused.
 The cameras and a world frame are written into `config/cam_params/`
 (`--cam-params`), replacing its camera pairs and world frame: z up from the
 floor, x along the first camera's viewing direction, origin on the floor under
-that camera. Run `set_world_frame.py` afterwards for another world frame.
+that camera. Run `./rtcosmik calibrate world` afterwards for another world frame.
 
 **How accurate it is.** On the walk of the video, the second camera was placed
 1.0° and 4 cm from where the checkerboard puts it, the two being 0.83 m apart.
