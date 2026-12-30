@@ -77,11 +77,10 @@ The sample includes the marker-based reference of the same trial:
     --plots output/2112/eval
 ```
 
-It prints the error of every joint angle and marker (about 9° and 80 mm on
-average on this trial, whose supplied camera poses are 2 to 4 cm off:
-[Accuracy](accuracy.md)) and draws them in `output/2112/eval/`. Comparisons of
-several runs, and processing of whole datasets, are covered in
-[Recorded data and evaluation](offline.md).
+It prints the error of every joint angle and marker (about 8.4° and 50 mm on
+average on this trial: [Accuracy](accuracy.md)) and draws them in
+`output/2112/eval/`. Comparisons of several runs, and processing of whole
+datasets, are covered in [Recorded data and evaluation](offline.md).
 
 ## Next
 
