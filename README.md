@@ -329,6 +329,7 @@ The [RT-COSMIK book](https://gepetto.github.io/rt-cosmik/) gathers the guides,
 how-tos and the API reference generated from the code. Its pages can also be
 read here:
 
+- [Changelog](CHANGELOG.md): what changed in each version, and what to do when upgrading
 - [Quick start](docs/getting-started.md): the sample trial, from the install to the comparison with motion capture
 - [Your own cameras](docs/own-cameras.md): placing, calibrating and running a rig
 - [Installation](docs/installation.md): the Docker image, the VS Code dev container, a native install
