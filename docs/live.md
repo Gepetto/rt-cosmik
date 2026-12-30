@@ -18,7 +18,8 @@ first frame. This is what you should then see:
 <video controls preload="metadata" width="100%" src="assets/live.mp4"></video>
 
 ([Download the video](assets/live.mp4) if it does not play here. It shows a
-session recorded with two cameras, replayed through the live path.)
+session recorded with two cameras, replayed through the live path; after 10 s, the box
+`close-up of the hands` is ticked.)
 
 The body follows the person in real time: about 0.1 s from the capture to the
 page, measured on the computer that runs the pipeline. The panel shows the

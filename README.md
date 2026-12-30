@@ -32,9 +32,9 @@
 
 RT-COSMIK estimates the joint angles and the global pose of a whole-body
 biomechanical model, down to the fingers, from synchronized RGB cameras, live,
-at the camera rate. It was built for the workplace: continuous ergonomic monitoring of operators, and
-human–robot collaboration, where the robot needs to know where the operator's
-body is.
+at the camera rate. It was built for the workplace: continuous ergonomic
+monitoring of operators, and human–robot collaboration, where the robot needs to
+know where the operator's body is.
 
 - **Real time.** 40 Hz on a single workstation, from the images of 720p webcams to
   joint angles: with two of them, hands included, or with four for the body alone.
@@ -173,8 +173,8 @@ The joint names, their order and the model are described in
 
 **What you need**
 
-- **A computer** running Linux, with an NVIDIA GPU. 40 Hz with four cameras was
-  measured with an RTX 4500 Ada and an Intel i9-14900K.
+- **A computer** running Linux, with an NVIDIA GPU. 40 Hz with two cameras, or four
+  without the hands, was measured with an RTX 4500 Ada and an Intel i9-14900K.
 - **One to four USB webcams** streaming 1280×720 MJPEG at 40 fps. Other
   resolutions and rates work after setting `width`, `height` and `fs` in
   `settings.py`.

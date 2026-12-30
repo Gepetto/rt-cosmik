@@ -10,8 +10,8 @@ and two operators tracked live next to a robot.
 
 ## What you need
 
-- **A computer** running Linux, with an NVIDIA GPU. 40 Hz with four cameras was
-  measured with an RTX 4500 Ada and an Intel i9-14900K.
+- **A computer** running Linux, with an NVIDIA GPU. 40 Hz with two cameras, or four
+  without the hands, was measured with an RTX 4500 Ada and an Intel i9-14900K.
 - **One to four USB webcams** streaming 1280×720 MJPEG at 40 fps. Other
   resolutions and rates work after setting `width`, `height` and `fs` in
   `settings.py`, and regenerating the solver (its time step depends on `fs`).

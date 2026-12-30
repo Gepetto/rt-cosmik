@@ -5,7 +5,8 @@ model. For every frame, it returns the configuration of a whole-body human
 model: the position and orientation of the pelvis in the world, and 36 joint
 angles defined as the International Society of Biomechanics recommends. It also
 returns the 43 3D landmarks the model was fitted to. Both are produced at the
-camera rate, 40 Hz with four 720p webcams on one workstation.
+camera rate, 40 Hz on one workstation with two 720p webcams, or four without the
+hands ([Throughput](throughput.md)).
 
 It can follow the fingers too: with `hand_estimator = "fah"`, each hand's 21 joints
 are estimated in the same images and fitted with the body, 20 more joint angles a
