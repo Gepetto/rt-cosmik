@@ -19,6 +19,7 @@
 </p>
 
 <p align="center">
+  <a href="https://cosmik-gepetto.github.io/">Project page</a> ·
   <a href="#quick-start">Quick start</a> ·
   <a href="#use-your-own-cameras">Your own cameras</a> ·
   <a href="#accuracy">Accuracy</a> ·
